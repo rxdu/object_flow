@@ -37662,6 +37662,241 @@
   "could_violate": {}
  },
  {
+  "label": "reached_state_plants: a follower's call marks the slot followed done",
+  "files": [
+   [
+    "hub.yaml",
+    "2602130e56a00c1b"
+   ],
+   [
+    "holds.yaml",
+    "36919505fbf15f0d"
+   ],
+   [
+    "holds.examples.yaml",
+    "c14c0e436f45a2df"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.examples.yaml",
+    8,
+    "notice",
+    "coverage",
+    "no example requests 1 transition of holds as the request under test, which only a setup, a step or an expected cascade takes: Hold.take"
+   ],
+   [
+    "holds.examples.yaml",
+    8,
+    "notice",
+    "coverage",
+    "no example takes 1 transition of holds, by its request, a step, a setup or a cascade it expects: Hold.give_back"
+   ]
+  ],
+  "analysed": {
+   "Hold": [
+    0,
+    0
+   ],
+   "Slot": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "reached_state_plants: a keeper's call marks the slot handed to them done",
+  "files": [
+   [
+    "yard.yaml",
+    "835ee7962ff88607"
+   ],
+   [
+    "yard.examples.yaml",
+    "07c5514aa03a4539"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "yard.examples.yaml",
+    2,
+    "notice",
+    "coverage",
+    "no example requests 2 transitions of yard as the request under test, which only a setup, a step or an expected cascade takes: Keeper.start, Slot.open"
+   ],
+   [
+    "yard.examples.yaml",
+    2,
+    "notice",
+    "coverage",
+    "no example takes 3 transitions of yard, by its request, a step, a setup or a cascade it expects: Keeper.close_out, Keeper.retire, Slot.done"
+   ]
+  ],
+  "analysed": {
+   "Keeper": [
+    0,
+    0
+   ],
+   "Slot": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "reached_state_plants: a call over referrers, typed by nothing, marks the slot done",
+  "files": [
+   [
+    "yard.yaml",
+    "d1a4667a146c7aec"
+   ],
+   [
+    "yard.examples.yaml",
+    "edc398a01f91ac8a"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "yard.examples.yaml",
+    2,
+    "notice",
+    "coverage",
+    "no example requests 2 transitions of yard as the request under test, which only a setup, a step or an expected cascade takes: Keeper.start, Slot.open"
+   ],
+   [
+    "yard.examples.yaml",
+    2,
+    "notice",
+    "coverage",
+    "no example takes 3 transitions of yard, by its request, a step, a setup or a cascade it expects: Keeper.close_out, Keeper.retire, Slot.done"
+   ]
+  ],
+  "analysed": {
+   "Keeper": [
+    0,
+    0
+   ],
+   "Slot": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "reached_state_plants: a state of the follower's type, not the slot's, refused",
+  "files": [
+   [
+    "hub.yaml",
+    "2602130e56a00c1b"
+   ],
+   [
+    "holds.yaml",
+    "36919505fbf15f0d"
+   ],
+   [
+    "holds.examples.yaml",
+    "df6afff1b4665ab4"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.examples.yaml",
+    13,
+    "fatal",
+    "names",
+    "Slot.note_ended does not leave an object in RETURNED"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "reached_state_plants: a state no transition reached leaves it in, refused",
+  "files": [
+   [
+    "yard.yaml",
+    "835ee7962ff88607"
+   ],
+   [
+    "yard.examples.yaml",
+    "22db0d9db4377ca0"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "yard.examples.yaml",
+    9,
+    "fatal",
+    "names",
+    "Slot.keep does not leave an object in OPEN"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "reached_state_plants: a state reached, but not the one the run leaves, failed by the run",
+  "files": [
+   [
+    "yard.yaml",
+    "835ee7962ff88607"
+   ],
+   [
+    "yard.examples.yaml",
+    "046176293277dfa9"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "yard.examples.yaml",
+    2,
+    "notice",
+    "coverage",
+    "no example requests 2 transitions of yard as the request under test, which only a setup, a step or an expected cascade takes: Keeper.start, Slot.open"
+   ],
+   [
+    "yard.examples.yaml",
+    2,
+    "notice",
+    "coverage",
+    "no example takes 3 transitions of yard, by its request, a step, a setup or a cascade it expects: Keeper.close_out, Keeper.retire, Slot.done"
+   ],
+   [
+    "yard.examples.yaml",
+    3,
+    "fatal",
+    "example",
+    "kept: expected the object in KEPT, and it is in DONE"
+   ]
+  ],
+  "analysed": {
+   "Keeper": [
+    0,
+    0
+   ],
+   "Slot": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
   "label": "history_plants: an owned whole and its parts alike, its identifier unique",
   "files": [
    [

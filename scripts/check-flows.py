@@ -1500,8 +1500,9 @@ def composite_parts(tn, kinds):
 def beyond(kinds, tn, xn):
     """The transitions a request of tn.xn reaches beyond its own, as (type, transition): those its cascades and follows
     drive, at any depth, whose refusal is the request's own, its clause qualified; and those past a call or a creation,
-    whose refusal is answered call_refused (DESIGN.md §5.5, issue #83)."""
-    cascaded, called = [], []
+    whose refusal is answered call_refused (DESIGN.md §5.5, issue #83); and whether it reaches a call whose target's
+    type cannot be known, which may act on any object (issue #125)."""
+    cascaded, called, blind = [], [], False
     followed = followed_by(kinds)
     todo, seen = [(tn, xn, False)], {(tn, xn, False)}
     while todo:
@@ -1518,13 +1519,34 @@ def beyond(kinds, tn, xn):
                 body = st[kind]
                 target = (call_target(kinds, kinds[k], k, x, body, binders(kinds, k, x, path)) if kind == "call"
                           else body.get("type"))
+                blind |= target is None
                 nexts.append((target, body.get("transition"), True))
         for n in nexts:
             if n[0] and n not in seen:
                 seen.add(n)
                 todo.append(n)
                 (called if n[2] else cascaded).append(n[:2])
-    return cascaded, called
+    return cascaded, called, blind
+
+
+def left_in(kinds, tn, xn, x):
+    """The states a request of tn.xn may leave its object in (flow-format.md §11.4): those the transition leaves it in,
+    and the target of each external transition of its type, or of a base, that the request reaches beyond its own at
+    any depth, since a call among them may act back on the object (issue #125); every state of the type where it
+    reaches a call whose target's type cannot be known, or the transition is of a kind not read. It over-reads where a
+    transition of the type is reached on another object, a part or a follower, and the run decides."""
+    states = set(kinds[tn].get("states") or {})
+    own = ({x["to"]} if x["kind"] in ("initial", "external") else set(sources(x)) if x["kind"] == "internal"
+           else set(targets(x)) if x["kind"] == "assertion" else None)
+    cascaded, called, blind = beyond(kinds, tn, xn)
+    if own is None or blind:
+        return states
+    mine = {tn, *bases(tn, kinds)}
+    for k, t in cascaded + called:
+        y = ((kinds.get(k) or {}).get("transitions") or {}).get(t) or {}
+        if k in mine and y.get("kind") == "external":
+            own.add(y["to"])
+    return own
 
 
 def personal_inputs(kinds, tn, x):
@@ -7383,9 +7405,7 @@ def example_errors(doc, kinds, modules):
                 out.append((here, "names", "an applied request's example states the state its object reaches"))
             else:
                 st = want["state"]
-                allowed = ({x["to"]} if x["kind"] in ("initial", "external") else set(sources(x)) if x["kind"] == "internal"
-                           else set(targets(x)) if x["kind"] == "assertion" else set(kinds[tn].get("states") or {}))
-                if st not in allowed:
+                if st not in left_in(kinds, tn, xn, x):
                     out.append((here + ("state",), "names", f"{tn}.{xn} does not leave an object in {st}"))
             attrs = kinds[tn].get("attributes") or {}
             for k in (want.get("values") or {}):
@@ -7428,7 +7448,7 @@ def example_errors(doc, kinds, modules):
                 return remedy == "temporal" and any(re.search(rf"\b{re.escape(f)}\(", text) for f in functions)
             # the refusal names the transition's own guard bare, and a guard of a part a cascade drives qualified by
             # its type; a guard past a call or a creation refuses the request as call_refused (issue #83)
-            cascaded, called = beyond(kinds, tn, xn)
+            cascaded, called, _blind = beyond(kinds, tn, xn)
 
             def guards(k, t):
                 return (((kinds.get(k) or {}).get("transitions") or {}).get(t) or {}).get("guards") or {}
@@ -14358,6 +14378,104 @@ def follows_plants():
     return ok
 
 
+def reached_state_plants():
+    """An applied example states a state its request may leave its object in: one the transition leaves it in, or the
+    target of a transition of its type the request reaches by a follow, a call or a creation, any of which may act back
+    on the object (issue #125, D708). Clean where a follower's call marks the slot followed done, where a keeper's call
+    does, and where a call over `referrers`, whose target's type cannot be known, does; a state no path reaches is still
+    refused at step 3, and a state the run does not leave is still failed by it."""
+    hub = (
+        "module: hub\ncategories: [live, closed]\ntypes:\n"
+        "  Slot:\n    description: A slot work is planned in.\n    tracking: record\n"
+        "    attributes:\n      label: { type: string, description: Its label. }\n"
+        "    states:\n      OPEN: { description: Open., category: live }\n"
+        "      DONE: { description: Its work is done., category: closed, final: true }\n"
+        "    transitions:\n      open: { kind: initial, to: OPEN, required_inputs: [label], description: Opens it. }\n"
+        "      note_ended: { kind: internal, from: [OPEN], description: Notes that its work ended. }\n"
+        "      done: { kind: external, from: [OPEN], to: DONE, description: Marks its work done. }\n")
+    holds = (
+        "module: holds\nimports: { hub: [Slot] }\ncategories: [live, closed]\ntypes:\n"
+        "  Hold:\n    description: A hold on a slot.\n    tracking: record\n"
+        "    attributes:\n      slot:\n        reference: Slot\n        description: The slot held.\n        follows:\n"
+        "          - { on: [note_ended], transition: give_back, limit: 5 }\n"
+        "    states:\n      HELD: { description: Held., category: live }\n"
+        "      RETURNED: { description: Given back., category: closed, final: true }\n"
+        "    transitions:\n      take: { kind: initial, to: HELD, required_inputs: [slot], description: Takes it. }\n"
+        "      give_back:\n        kind: external\n        from: [HELD]\n        to: RETURNED\n"
+        "        description: Gives it back, its slot's work done.\n"
+        "        effect:\n          - call: { target: slot, transition: done }\n")
+    ended = (
+        "examples_for: holds\nsetups:\n  held:\n    description: A slot with a hold on it.\n    steps:\n"
+        "      - request: { type: Slot, transition: open, as: s, inputs: { label: '\"A\"' } }\n"
+        "      - request: { type: Hold, transition: take, as: h, inputs: { slot: s } }\nexamples:\n  ended:\n"
+        "    description: Noting the slot's work ended gives its hold back, which marks the slot done.\n"
+        "    given: held\n    request: { object: s, transition: note_ended }\n"
+        "    expect: { verdict: applied, state: DONE }\n")
+    # one module: a slot handed to a keeper, typed by the input, or to whoever refers to it, typed by nothing, and
+    # the keeper's own transition closing the slot handed over
+    yard = (
+        "module: yard\ncategories: [live, closed]\ntypes:\n"
+        "  Slot:\n    description: A slot work is planned in.\n    tracking: record\n"
+        "    attributes:\n      label: { type: string, description: Its label. }\n"
+        "    states:\n      OPEN: { description: Open., category: live }\n"
+        "      KEPT: { description: Kept., category: live }\n"
+        "      DONE: { description: Its work is done., category: closed, final: true }\n"
+        "    transitions:\n      open: { kind: initial, to: OPEN, required_inputs: [label], description: Opens it. }\n"
+        "      keep:\n        kind: external\n        from: [OPEN]\n        to: KEPT\n"
+        "        inputs: { keeper: { reference: Keeper, description: Who keeps it. } }\n"
+        "        description: Gives it to a keeper, who closes it at once.\n"
+        "        effect:\n          - call: { target: inputs.keeper, transition: close_out, inputs: { slot: this } }\n"
+        "      done: { kind: external, from: [KEPT], to: DONE, description: Marks its work done. }\n"
+        "  Keeper:\n    description: Someone who keeps slots.\n    tracking: record\n"
+        "    attributes:\n      slot: { reference: Slot, optional: true, description: A slot they watch. }\n"
+        "    states:\n      ON: { description: Keeping., category: live }\n"
+        "      OFF: { description: Retired., category: closed, final: true }\n"
+        "    transitions:\n      start: { kind: initial, to: ON, optional_inputs: [slot], description: Starts. }\n"
+        "      retire: { kind: external, from: [ON], to: OFF, description: Retires. }\n"
+        "      close_out:\n        kind: internal\n        from: [ON]\n"
+        "        inputs: { slot: { reference: Slot, description: The slot to close. } }\n"
+        "        description: Closes a slot handed to them.\n"
+        "        effect:\n          - call: { target: inputs.slot, transition: done }\n")
+    typed = "          - call: { target: inputs.keeper, transition: close_out, inputs: { slot: this } }\n"
+    blind = yard.replace(typed, "          - foreach: { item: r, array: referrers, limit: 5, steps: [ { call: { target: r, "
+                                "transition: close_out, inputs: { slot: this } } } ] }\n") \
+        .replace("        inputs: { keeper: { reference: Keeper, description: Who keeps it. } }\n", "")
+    assert blind.count("referrers") == 1 and "keeper:" not in blind
+
+    def kept(state, handed=True):
+        return ("examples_for: yard\nexamples:\n  kept:\n    description: Handing the slot over closes it.\n    steps:\n"
+                "      - request: { type: Slot, transition: open, as: s, inputs: { label: '\"A\"' } }\n"
+                + ("      - request: { type: Keeper, transition: start, as: k }\n"
+                   "    request: { object: s, transition: keep, inputs: { keeper: k } }\n" if handed else
+                   "      - request: { type: Keeper, transition: start, inputs: { slot: s } }\n"
+                   "    request: { object: s, transition: keep }\n")
+                + f"    expect: {{ verdict: applied, state: {state} }}\n")
+    cases = [
+        ("a follower's call marks the slot followed done",
+         [("hub.yaml", hub), ("holds.yaml", holds), ("holds.examples.yaml", ended)], []),
+        ("a keeper's call marks the slot handed to them done", [("yard.yaml", yard), ("yard.examples.yaml", kept("DONE"))], []),
+        ("a call over referrers, typed by nothing, marks the slot done",
+         [("yard.yaml", blind), ("yard.examples.yaml", kept("DONE", handed=False))], []),
+        ("a state of the follower's type, not the slot's, refused",
+         [("hub.yaml", hub), ("holds.yaml", holds), ("holds.examples.yaml", ended.replace("state: DONE", "state: RETURNED"))],
+         [("holds.examples.yaml", "names", "Slot.note_ended does not leave an object in RETURNED")]),
+        ("a state no transition reached leaves it in, refused",
+         [("yard.yaml", yard), ("yard.examples.yaml", kept("OPEN"))],
+         [("yard.examples.yaml", "names", "Slot.keep does not leave an object in OPEN")]),
+        ("a state reached, but not the one the run leaves, failed by the run",
+         [("yard.yaml", yard), ("yard.examples.yaml", kept("KEPT"))],
+         [("yard.examples.yaml", "example", "kept: expected the object in KEPT, and it is in DONE")]),
+    ]
+    ok = True
+    for name, files, want in cases:
+        found, _notes = check(files)
+        got = sorted((x[0], x[3], x[4]) for x in found)
+        hit = got == sorted(want)
+        ok &= hit
+        print(f"  a state reached, {name}: {'as expected' if hit else 'NOT: ' + str(got)}")
+    return ok
+
+
 def history_plants():
     """A type's history before a freeze at step 3 (issue #89, ADR-0272): clean on an owned whole and its parts that
     declare the same, an identifier minted on it unique or unique in scope; refused on a mirror, naming no instant,
@@ -15174,6 +15292,7 @@ def main():
     ok &= rest_sets_and_chains_plants()
     ok &= each_plants()
     ok &= follows_plants()
+    ok &= reached_state_plants()
     ok &= history_plants()
     ok &= history_pair_plants()
     ok &= type_loop_plants()

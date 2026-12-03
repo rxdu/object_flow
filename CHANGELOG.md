@@ -2,6 +2,12 @@
 
 What each release of ObjectFlow's engine changed, for whoever runs it or builds on it. Releases follow semantic versioning (ADR-0180 decision 6), and from 1.0.0 the wire `/v1`, flow format 1 and the store's upgrade are held to ADR-0180's promise; a change that may refuse what an earlier release accepted is listed under its own heading. Each release is tagged `v<version>`, its service built from the tag with a SHA-256 checksum (`.github/workflows/release.yml`), from 0.3.0 on; 0.1.0 and 0.2.0 were never tagged.
 
+## Unreleased
+
+### Fixed
+
+- An applied example may state the state its object reaches through a transition its request reaches, by a call, a creation, a cascade or a follow, such as a follower's own transition calling back the object it follows. The checks allowed only the states the transition itself leaves its object in, while the run moved the object on, so no state the example could state was accepted by both. A state no transition the request reaches leaves the object in is still refused (issue #125, D708).
+
 ## 0.33.1, 2026-11-26
 
 A release before 1.0.0, as 0.33.0 was (ADR-0214), and a patch. It fixes the checks of a type moved to another module under a new name, which noted it gone from the module it left (issue #117, D707). It refuses nothing 0.33.0 accepted. It changes neither the store's own tables nor its built-ins, so its step from 0.33.0 records the release alone.

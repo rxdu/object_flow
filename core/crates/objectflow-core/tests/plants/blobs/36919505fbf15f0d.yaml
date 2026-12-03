@@ -1,0 +1,25 @@
+module: holds
+imports: { hub: [Slot] }
+categories: [live, closed]
+types:
+  Hold:
+    description: A hold on a slot.
+    tracking: record
+    attributes:
+      slot:
+        reference: Slot
+        description: The slot held.
+        follows:
+          - { on: [note_ended], transition: give_back, limit: 5 }
+    states:
+      HELD: { description: Held., category: live }
+      RETURNED: { description: Given back., category: closed, final: true }
+    transitions:
+      take: { kind: initial, to: HELD, required_inputs: [slot], description: Takes it. }
+      give_back:
+        kind: external
+        from: [HELD]
+        to: RETURNED
+        description: Gives it back, its slot's work done.
+        effect:
+          - call: { target: slot, transition: done }

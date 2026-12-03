@@ -1,0 +1,9 @@
+examples_for: yard
+examples:
+  kept:
+    description: Handing the slot over closes it.
+    steps:
+      - request: { type: Slot, transition: open, as: s, inputs: { label: '"A"' } }
+      - request: { type: Keeper, transition: start, inputs: { slot: s } }
+    request: { object: s, transition: keep }
+    expect: { verdict: applied, state: DONE }

@@ -1,0 +1,40 @@
+module: yard
+categories: [live, closed]
+types:
+  Slot:
+    description: A slot work is planned in.
+    tracking: record
+    attributes:
+      label: { type: string, description: Its label. }
+    states:
+      OPEN: { description: Open., category: live }
+      KEPT: { description: Kept., category: live }
+      DONE: { description: Its work is done., category: closed, final: true }
+    transitions:
+      open: { kind: initial, to: OPEN, required_inputs: [label], description: Opens it. }
+      keep:
+        kind: external
+        from: [OPEN]
+        to: KEPT
+        description: Gives it to a keeper, who closes it at once.
+        effect:
+          - foreach: { item: r, array: referrers, limit: 5, steps: [ { call: { target: r, transition: close_out, inputs: { slot: this } } } ] }
+      done: { kind: external, from: [KEPT], to: DONE, description: Marks its work done. }
+  Keeper:
+    description: Someone who keeps slots.
+    tracking: record
+    attributes:
+      slot: { reference: Slot, optional: true, description: A slot they watch. }
+    states:
+      ON: { description: Keeping., category: live }
+      OFF: { description: Retired., category: closed, final: true }
+    transitions:
+      start: { kind: initial, to: ON, optional_inputs: [slot], description: Starts. }
+      retire: { kind: external, from: [ON], to: OFF, description: Retires. }
+      close_out:
+        kind: internal
+        from: [ON]
+        inputs: { slot: { reference: Slot, description: The slot to close. } }
+        description: Closes a slot handed to them.
+        effect:
+          - call: { target: inputs.slot, transition: done }

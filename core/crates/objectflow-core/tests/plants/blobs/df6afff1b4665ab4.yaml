@@ -1,0 +1,13 @@
+examples_for: holds
+setups:
+  held:
+    description: A slot with a hold on it.
+    steps:
+      - request: { type: Slot, transition: open, as: s, inputs: { label: '"A"' } }
+      - request: { type: Hold, transition: take, as: h, inputs: { slot: s } }
+examples:
+  ended:
+    description: Noting the slot's work ended gives its hold back, which marks the slot done.
+    given: held
+    request: { object: s, transition: note_ended }
+    expect: { verdict: applied, state: RETURNED }

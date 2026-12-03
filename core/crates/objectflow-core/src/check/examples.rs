@@ -67,9 +67,11 @@ type Pairs = Vec<(String, String)>;
 /// The transitions a request of `tn.xn` reaches beyond its own: those its
 /// cascades and follows drive, at any depth, whose refusal is the request's own, its
 /// clause qualified; and those past a call or a creation, whose refusal is
-/// answered `call_refused` (`DESIGN.md` §5.5, issue #83).
-fn beyond(kinds: &Obj, tn: &str, xn: &str) -> (Pairs, Pairs) {
-    let (mut cascaded, mut called) = (Vec::new(), Vec::new());
+/// answered `call_refused` (`DESIGN.md` §5.5, issue #83); and whether it
+/// reaches a call whose target's type cannot be known, which may act on any
+/// object (issue #125).
+fn beyond(kinds: &Obj, tn: &str, xn: &str) -> (Pairs, Pairs, bool) {
+    let (mut cascaded, mut called, mut blind) = (Vec::new(), Vec::new(), false);
     let followed = super::names::followed_by(kinds);
     let start = (tn.to_string(), xn.to_string(), false);
     let mut todo = std::collections::VecDeque::from([start.clone()]);
@@ -116,6 +118,7 @@ fn beyond(kinds: &Obj, tn: &str, xn: &str) -> (Pairs, Pairs) {
                 } else {
                     body.get("type").map(py_str)
                 };
+                blind |= target.is_none();
                 let transition = body.get("transition").map(py_str).unwrap_or_default();
                 nexts.push((target, transition, true));
             }
@@ -131,7 +134,42 @@ fn beyond(kinds: &Obj, tn: &str, xn: &str) -> (Pairs, Pairs) {
             }
         }
     }
-    (cascaded, called)
+    (cascaded, called, blind)
+}
+
+/// The states a request of `tn.xn` may leave its object in (`flow-format.md`
+/// §11.4): those the transition leaves it in, and the target of each external
+/// transition of its type, or of a base, that the request reaches beyond its
+/// own at any depth, since a call among them may act back on the object
+/// (issue #125); every state of the type where it reaches a call whose
+/// target's type cannot be known, or the transition is of a kind not read. It
+/// over-reads where a transition of the type is reached on another object, a
+/// part or a follower, and the run decides (`check-flows.py`'s `left_in`).
+fn left_in(kinds: &Obj, tn: &str, xn: &str, x: &Value) -> BTreeSet<String> {
+    let t = kinds.get(tn).unwrap_or(&super::doc::NULL);
+    let states: BTreeSet<String> = keys(t, "states").into_iter().collect();
+    let mut own: BTreeSet<String> = match kind(x) {
+        "initial" | "external" => [str_or(x, "to", "None")].into(),
+        "internal" => sources(x).into_iter().collect(),
+        "assertion" => targets(x).into_iter().collect(),
+        _ => return states,
+    };
+    let (cascaded, called, blind) = beyond(kinds, tn, xn);
+    if blind {
+        return states;
+    }
+    for (k, y) in cascaded.iter().chain(&called) {
+        let reached = kinds
+            .get(k)
+            .and_then(|v| v.get("transitions"))
+            .and_then(|v| v.get(y));
+        if let Some(y) = reached.filter(|y| kind(y) == "external")
+            && is_a(tn, k, kinds)
+        {
+            own.insert(str_or(y, "to", "None"));
+        }
+    }
+    own
 }
 
 fn is_a(tn: &str, want: &str, kinds: &Obj) -> bool {
@@ -1262,13 +1300,7 @@ fn expect_errors(
                 "an applied request's example states the state its object reaches".to_string(),
             )),
             Some(st) => {
-                let allowed: BTreeSet<String> = match kind(x) {
-                    "initial" | "external" => [str_or(x, "to", "None")].into(),
-                    "internal" => sources(x).into_iter().collect(),
-                    "assertion" => targets(x).into_iter().collect(),
-                    _ => keys(t, "states").into_iter().collect(),
-                };
-                if !allowed.contains(&st) {
+                if !left_in(&c.kinds, tn, xn, x).contains(&st) {
                     c.out.push(finding(
                         ext(here, segs!["state"]),
                         "names",
@@ -1397,7 +1429,7 @@ fn expect_errors(
             // a part a cascade drives qualified by its type; a guard past a
             // call or a creation refuses the request as call_refused (issue #83)
             let kinds = &c.kinds;
-            let (cascaded, called) = beyond(kinds, tn, xn);
+            let (cascaded, called, _blind) = beyond(kinds, tn, xn);
             let transition = |k: &str, t: &str| {
                 kinds
                     .get(k)

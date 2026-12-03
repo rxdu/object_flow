@@ -1,0 +1,15 @@
+module: hub
+categories: [live, closed]
+types:
+  Slot:
+    description: A slot work is planned in.
+    tracking: record
+    attributes:
+      label: { type: string, description: Its label. }
+    states:
+      OPEN: { description: Open., category: live }
+      DONE: { description: Its work is done., category: closed, final: true }
+    transitions:
+      open: { kind: initial, to: OPEN, required_inputs: [label], description: Opens it. }
+      note_ended: { kind: internal, from: [OPEN], description: Notes that its work ended. }
+      done: { kind: external, from: [OPEN], to: DONE, description: Marks its work done. }
