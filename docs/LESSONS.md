@@ -1108,3 +1108,13 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Pattern:** Each request's digest read the names the library marks personal from `personal_names`, which judges every input of every transition. 0.32.0's #103 fixes added a hop to each judgment that tested every type for each composite part, so each request paid about fifteen times what it had. A dry run, which runs every example's requests, took twice as long on a library with composite parts (D706, issue #116). The fixes were tested for what they judged, and nobody counted how often the judgment ran.
 - **Correction:** Before making a function of the library dearer, count its callers' calls on a dry run (callgrind's caller tree gives them). Compute what depends on the library alone once a library, as `PersonalMemo` does, and start it again where the library changes after its load.
 - **Context:** The core's functions taking `&Library` on the request path; any judgment over a declaration that a hot path calls.
+
+### A decision record drafted from memory drifts from the recommendation the author decided
+- **Pattern:** The author decided a set of recommendations put in conversation ("go with your recommendations"), among them "evaluate `where` once per clause when the clause starts" and "an unmatched follower's refusal names the follow". Drafting ADR-0295, the record fixed the selection once per reference and refused with `unavailable`, naming no follow, and its rejected alternatives rejected what had been approved. Only the specialist look caught it, by finding that the per-reference selection changed what two clauses do today.
+- **Correction:** Before writing a decided record, copy each recommendation as it was put, word for word, and check each decision against it. A change found worth making after the decision is a question for the author, or a decision settled in advance under the author's direction and said so in the status, never a silent rewrite.
+- **Context:** Any ADR recording what the author decided on recommendations put in a session.
+
+### The flow checker run by the system Python gives findings the gate does not
+- **Pattern:** `python3 scripts/check-flows.py` on a machine without `scripts/.venv` used jsonschema 4.26, whose schema messages differ ("[] should be non-empty"), so two plants missed and the self-test failed for no change of the tree.
+- **Correction:** Run the repository's scripts with `scripts/.venv/bin/python`, built by `scripts/setup/python-env` from the pinned requirements, as `scripts/check-all` does; on a new machine build it before reading any checker's result.
+- **Context:** `scripts/check-flows.py` and every script `scripts/check-all` runs with `$PY`.
