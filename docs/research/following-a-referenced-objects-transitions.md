@@ -24,6 +24,10 @@ A foreign key is written on the referencing table, `REFERENCES reftable [ ( refc
 
 `has_many :books, dependent: :destroy` is declared on the parent, and "Controls what happens to the associated object when its owner is destroyed". With `:destroy`, the children's callbacks run, and "The whole callback chain is wrapped in a transaction. If any callback raises an exception, the execution chain gets halted and a rollback is issued". With `:destroy_async`, "an ActiveRecord::DestroyAssociationAsyncJob job is enqueued", outside that transaction.
 
+### SCXML, added for issue #123: an event takes the first transition whose condition holds
+
+Added 2026-12-03, when issue #123 asked that a follow clause select its followers by a condition. A state chooses among the transitions an event matches by their conditions, in document order: "If more than one transition matches, the first one in document order will be taken." (§3.1.1). A transition is enabled where "T lacks a 'cond' attribute or its 'cond' attribute evaluates to "true"" (§3.13). An event no transition takes is dropped: "If no transition matches in any state, the event is discarded." (§3.1.2, informative). The normative §3.13 and the algorithm of Appendix D say the same by taking the next event while the set of enabled transitions is empty. UML 2.5.1's §14.2.3.9 was not read: its PDF is past the fetch's size limit.
+
 ## What the sources share, and where they part
 
 | System | Declared on | Referenced side declares it? | Atomic with the change? | Referring side's rules can refuse? |
@@ -66,4 +70,5 @@ Each retrieved 2026-11-21. Salesforce's help and developer pages served only a s
 | Salesforce, data modeling | https://trailhead.salesforce.com/content/learn/modules/data_modeling/object_relationships | Trailhead |
 | Salesforce, Apex triggers | https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_triggers_ignoring_operations.htm | API 68.0 |
 | Rails, associations | https://guides.rubyonrails.org/association_basics.html | 8.1.4 |
+| W3C SCXML, retrieved 2026-12-03 | https://www.w3.org/TR/scxml/ | Recommendation, 1 September 2015 |
 | Rails, callbacks | https://guides.rubyonrails.org/active_record_callbacks.html | 8.1.4 |

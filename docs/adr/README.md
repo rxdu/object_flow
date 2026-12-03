@@ -153,7 +153,7 @@
 | [0149](0149-the-flow-studio-is-the-first-application-built-on-the-engine.md) | The Flow Studio is the first application built on the engine | Accepted by the author — later refined by ADR-0150 |
 | [0150](0150-the-services-wire-and-the-flow-studios-stack.md) | The service's wire, and the Flow Studio's stack | Accepted by the author (decisions 1, 3 to 5), and at the author's direction (decision 2) — later refined by ADR-0151 |
 | [0151](0151-a-caller-reads-the-events-its-request-appended.md) | A caller reads the events its request appended, and an invariant failure names its object's type | Accepted by the author |
-| [0152](0152-what-an-offer-decides.md) | What an offer decides, before its inputs are given | Accepted by the author |
+| [0152](0152-what-an-offer-decides.md) | What an offer decides, before its inputs are given | Accepted by the author; refined by ADR-0296 |
 | [0153](0153-the-cores-first-slice.md) | The core's first slice | At the author's direction |
 | [0154](0154-the-cores-import.md) | The core's import | At the author's direction |
 | [0155](0155-the-cores-publishing.md) | The core's publishing, and its first slice | Accepted by the author — later refined by ADR-0161 |
@@ -240,7 +240,7 @@
 | [0237](0237-no-more-round-trips-are-cut-before-the-first-deployment-measures.md) | No more round trips are cut from a write before the first deployment measures its peak | Decided under the author's direction |
 | [0238](0238-a-batchs-request-names-what-an-earlier-one-creates.md) | A request of a batch names what an earlier one creates, by the lid it gave | Decided under the author's direction; built |
 | [0239](0239-a-file-says-which-media-types-it-takes.md) | A file attribute or input says which media types it takes, and an expression reads a file's media type and size | Decided under the author's direction; built |
-| [0240](0240-a-creation-says-on-which-object-it-is-offered.md) | A creation says on which object it is offered, and that object's offer decides it | Decided under the author's direction; built |
+| [0240](0240-a-creation-says-on-which-object-it-is-offered.md) | A creation says on which object it is offered, and that object's offer decides it | Decided under the author's direction; built; refined by ADR-0296 |
 | [0241](0241-a-state-may-say-its-actor-does-not-act.md) | A state that is not final may say its actor does not act | Decided under the author's direction; built |
 | [0242](0242-a-batchs-request-names-what-its-effect-creates.md) | A request of a batch names what its effect creates, as an example's step does | Decided under the author's direction; built |
 | [0243](0243-history-reads-newest-first-by-an-index-on-position.md) | `history` reads newest first, and an object's events are indexed by their position | Decided under the author's direction; built |
@@ -292,7 +292,9 @@
 | [0289](0289-a-query-orders-by-its-objects-state.md) | A query orders by its objects' state | Decided under the author's direction; built |
 | [0290](0290-an-act-creates-an-object-for-each-entry-it-is-given.md) | An act creates an object for each entry it is given | Decided by the author; built |
 | [0291](0291-an-entrys-faults-its-lists-default-and-its-redaction-on-the-wire.md) | An entry's faults, its list's default and its redaction on the wire | Decided under the author's direction; built |
-| [0292](0292-an-object-follows-a-transition-of-the-object-it-refers-to.md) | An object follows a transition of the object it refers to | Decided by the author; built |
+| [0292](0292-an-object-follows-a-transition-of-the-object-it-refers-to.md) | An object follows a transition of the object it refers to | Decided by the author; built; refined by ADR-0295 |
 | [0293](0293-a-follows-refused-arithmetic-its-missing-limit-and-a-machines-reference.md) | A follow's refused arithmetic, its missing limit and a machine's reference | Decided under the author's direction; built |
 | [0294](0294-a-creation-refused-for-an-entry-names-the-fields-its-rule-reads.md) | A creation refused for an entry names the fields its rule reads | Decided under the author's direction; built |
+| [0295](0295-a-follow-clause-selects-its-followers-by-a-condition.md) | A follow clause selects its followers by a condition, and a follower no clause selects still refuses | Decided by the author |
+| [0296](0296-an-offer-is-decided-with-the-inputs-its-client-gives.md) | An offer is decided with the inputs its client gives | Decided by the author |
 | [0183](0183-production-readiness-the-authors-four-decisions-and-the-services-hardening.md) | Production readiness: the author's four decisions, and the service's hardening | Decisions 1–4 decided by the author; 5–10 built under them; SIGTERM's dependency put to the author |

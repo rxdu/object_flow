@@ -2,6 +2,7 @@
 
 - **Status:** **Decided** 2026-11-01 under the author's direction ("go with your recommendations"), on the recommendation given the same day for issue #54; built the same day.
 - **Date:** 2026-11-01
+- **Refined by:** ADR-0296 — decision 2: inputs the client gives to `availability` are decided as the bound one is, for the object's own transitions too.
 - **Refines:** ADR-0152 (what an offer decides before its inputs are given), decision 5 (`record` offered on a subject); ADR-0176 decision 2 (an offer simulated whole for who asks)
 - **Relates to:** PRD F3; ADR-0217 (`only_via`); `docs/research/offering-creations-on-a-record.md`
 
