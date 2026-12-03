@@ -564,8 +564,8 @@ def analyse(text, base=0, capdecl=None, catdecl=None, reserved=None, world=None)
                                          "\n".join(v[1] for v in t.rels.values()))
                     # or a follows clause on this type's reference to the parent's type (ADR-0292 decision 7)
                     cascades = cascades or any(
-                        re.match(r"follows on\s+(?:\{[^}]*\b" + tr + r"\b[^}]*\}|" + tr + r"\b)\s+to\s+" + d.name
-                                 + r"\." + tn + r"\b", cl)
+                        re.match(r"follows on\s+(?:\{[^}]*\b" + tr + r"\b[^}]*\}|" + tr + r"\b)\s+(?:where\s+.*?\s+)?to\s+"
+                                 + d.name + r"\." + tn + r"\b", cl)
                         for target, clauses, _l in d.follows.values() if target == ty for cl in clauses)
                     if pt is None and not cascades:
                         add(13, f"{d.name}.{tn} names parent {ty}.{tr}, which does not exist", ln); continue

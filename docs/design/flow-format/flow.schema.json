@@ -1768,10 +1768,14 @@
           },
           "description": "The inputs passed to each follower's transition, each an expression over the follower, inputs.<name> reading the triggering transition's inputs."
         },
+        "where": {
+          "$ref": "#/definitions/expression",
+          "description": "The followers the clause drives: an expression over the follower, read once when the clause starts; one it does not hold for is passed over and not counted, and a live follower none of its reference's clauses drives refuses the request (ADR-0295)."
+        },
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "description": "The most objects the follow may drive in one request, those passed over in a final state not counted; a request that would drive more is refused with over-limit."
+          "description": "The most objects the clause may drive in one request, those passed over in a final state or by its where not counted; a request that would drive more is refused with over-limit."
         }
       }
     },

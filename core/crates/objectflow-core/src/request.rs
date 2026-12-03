@@ -23,8 +23,8 @@ use serde_json::{Value as Json, json};
 use crate::eval::{Evaluator, NotRun, Reading, Who, truth};
 use crate::expr::{BinOp, Expr};
 use crate::model::{
-    DECLARATION_CHANGE, Declared, Enforce, From, Kind, Library, PROPOSAL, Remedy, Step, Transition,
-    Type, Unique,
+    DECLARATION_CHANGE, Declared, Enforce, Followed, From, Kind, Library, PROPOSAL, Remedy, Step,
+    Transition, Type, Unique,
 };
 use crate::store::{Allocator, Change, Event};
 use crate::value::{Decimal, Value, parse_duration};
@@ -6249,10 +6249,13 @@ fn cascades(
 /// it, in the order the flow declares them, each object holding the clause's
 /// reference to this one, read by the index on the reference's column as
 /// `referrers` reads it, in creation order, those already in a final state
-/// passed over and not counted; each driven as a cascade's part is, its
-/// clause's inputs read over it, `inputs.<name>` the triggering transition's
-/// (ADR-0292 decisions 2, 6 and 7). A transition no clause names reads
-/// nothing.
+/// passed over and not counted, and those its `where` does not hold for, read
+/// once as the clause starts (ADR-0295 decision 4); each driven as a
+/// cascade's part is, its clause's inputs read over it, `inputs.<name>` the
+/// triggering transition's (ADR-0292 decisions 2, 6 and 7). Once a reference's
+/// last clause for the transition has run, a live follower still holding it
+/// that none of them drove refuses, `<Type>.<reference>_followed` (ADR-0295
+/// decisions 2 and 7). A transition no clause names reads nothing.
 fn follows(
     ctx: &mut Ctx<'_>,
     alloc: &mut Allocator,
@@ -6266,99 +6269,173 @@ fn follows(
     let Some(clauses) = lib.followed.get(t.name.as_str()).and_then(|by| by.get(xn)) else {
         return Ok(());
     };
-    let target = Value::Object(id.to_string());
     let on_erasure = t.transition(xn).is_some_and(|x| x.kind == Kind::Erasure);
-    for f in clauses {
-        let Some((ft, clause)) = lib.type_(&f.type_).and_then(|ft| {
-            ft.attribute(&f.reference)
-                .and_then(|a| a.follows.get(f.clause))
-                .map(|c| (ft, c))
-        }) else {
-            continue;
-        };
-        // a follow naming an erasure, which both checkers refuse and only a
-        // library loaded without them holds, is not run: no erasure taken,
-        // nor followers driven inside one, that no request asked for
-        // (ADR-0292 decision 4; the integrity review's finding 4)
-        if on_erasure
-            || ft
-                .transition(&clause.transition)
-                .is_some_and(|x| x.kind == Kind::Erasure)
-        {
-            return stop_not_run(format!(
-                "a follow naming an erasure ({}.{} following {}.{xn})",
-                f.type_, clause.transition, t.name
-            ));
-        }
-        let mut driven: Vec<(i64, String)> = Vec::new();
-        for o in ctx.work.with_key(
-            &f.type_,
-            std::slice::from_ref(&f.reference),
-            std::slice::from_ref(&target),
-        )? {
-            // each holder the lookup found is read, so a refusal its
-            // followers make replays over its record (ADR-0210 decision 5;
-            // the integrity review's finding 3)
-            ctx.effect_read
-                .borrow_mut()
-                .objects
-                .insert(o.id.clone(), o.version);
-            let open = lib
-                .type_(&o.type_)
-                .and_then(|ot| ot.state(&o.state))
-                .is_none_or(|s| !s.is_final);
-            if open && o.id != id {
-                driven.push((o.order, o.id.clone()));
-            }
-        }
-        driven.sort();
-        if driven.is_empty() {
+    let mut drove = BTreeSet::new();
+    for (k, f) in clauses.iter().enumerate() {
+        follow_clause(
+            ctx, alloc, t, xn, id, inputs, depth, f, on_erasure, &mut drove,
+        )?;
+        let same = |g: &Followed| g.type_ == f.type_ && g.reference == f.reference;
+        if clauses.get(k + 1).is_some_and(same) {
             continue;
         }
-        if let Some(limit) = clause.limit
-            && i64::try_from(driven.len()).unwrap_or(i64::MAX) > limit
-        {
-            return refused(Verdict::OverLimit {
-                loop_: format!("the follow on {}.{}", f.type_, f.reference),
-                bound: limit,
-            });
-        }
-        for (_, p) in driven {
-            let mut values = BTreeMap::new();
-            for (k, e) in &clause.inputs {
-                let ev = Evaluator::new(&ctx.work, Some(ft), Some(&p))
-                    .with_committed(&ctx.before)
-                    .with_inputs(inputs)
-                    .with_actor(&ctx.who)
-                    .with_reading(&ctx.effect_read, EFFECT);
-                let v = ev.eval(e)?;
-                // an input a division by zero left with none refuses, naming
-                // the follower its expression is read over, as a cascade's
-                // names its whole (ADR-0185, ADR-0277)
-                if v.is_absent() && ev.failed_arithmetic.get() {
+        let selective = clauses.iter().filter(|g| same(g)).any(|g| {
+            lib.type_(&g.type_)
+                .and_then(|ft| ft.attribute(&g.reference))
+                .and_then(|a| a.follows.get(g.clause))
+                .is_some_and(|c| c.filter.is_some())
+        });
+        if selective {
+            for (_, o) in holders(ctx, f, id)? {
+                if !drove.contains(&o) {
                     return refused_naming(
                         Verdict::Unsatisfied {
-                            clause: "value_in_range".into(),
-                            remedy: Some(Remedy::UnreachableFromHere),
+                            clause: format!("{}.{}_followed", f.type_, f.reference),
+                            remedy: Some(Remedy::Dependent),
                         },
-                        &p,
+                        &o,
                     );
                 }
-                if !v.is_absent() {
-                    values.insert(k.clone(), v);
-                }
             }
-            take(
-                ctx,
-                alloc,
-                &f.type_,
-                &clause.transition,
-                Some(p),
-                values,
-                depth + 1,
-            )
-            .map_err(|s| as_part(s, &f.type_))?;
         }
+        drove.clear();
+    }
+    Ok(())
+}
+
+/// The live objects holding a follows clause's reference to `id`, but `id`
+/// itself, in creation order, each read so a refusal its followers make
+/// replays over its record.
+fn holders(ctx: &Ctx<'_>, f: &Followed, id: &str) -> Result<Vec<(i64, String)>, Stop> {
+    let lib = ctx.work.lib;
+    let target = Value::Object(id.to_string());
+    let mut driven: Vec<(i64, String)> = Vec::new();
+    for o in ctx.work.with_key(
+        &f.type_,
+        std::slice::from_ref(&f.reference),
+        std::slice::from_ref(&target),
+    )? {
+        // each holder the lookup found is read, so a refusal its
+        // followers make replays over its record (ADR-0210 decision 5;
+        // the integrity review's finding 3)
+        ctx.effect_read
+            .borrow_mut()
+            .objects
+            .insert(o.id.clone(), o.version);
+        let open = lib
+            .type_(&o.type_)
+            .and_then(|ot| ot.state(&o.state))
+            .is_none_or(|s| !s.is_final);
+        if open && o.id != id {
+            driven.push((o.order, o.id.clone()));
+        }
+    }
+    driven.sort();
+    Ok(driven)
+}
+
+/// One follows clause's followers driven, each it drives added to `drove`
+/// (ADR-0292, ADR-0295).
+#[allow(clippy::too_many_arguments)]
+fn follow_clause(
+    ctx: &mut Ctx<'_>,
+    alloc: &mut Allocator,
+    t: &Type,
+    xn: &str,
+    id: &str,
+    inputs: &BTreeMap<String, Value>,
+    depth: usize,
+    f: &Followed,
+    on_erasure: bool,
+    drove: &mut BTreeSet<String>,
+) -> Result<(), Stop> {
+    let lib = ctx.work.lib;
+    let Some((ft, clause)) = lib.type_(&f.type_).and_then(|ft| {
+        ft.attribute(&f.reference)
+            .and_then(|a| a.follows.get(f.clause))
+            .map(|c| (ft, c))
+    }) else {
+        return Ok(());
+    };
+    // a follow naming an erasure, which both checkers refuse and only a
+    // library loaded without them holds, is not run: no erasure taken, nor
+    // followers driven inside one, that no request asked for (ADR-0292
+    // decision 4; the integrity review's finding 4)
+    if on_erasure
+        || ft
+            .transition(&clause.transition)
+            .is_some_and(|x| x.kind == Kind::Erasure)
+    {
+        return stop_not_run(format!(
+            "a follow naming an erasure ({}.{} following {}.{xn})",
+            f.type_, clause.transition, t.name
+        ));
+    }
+    let mut driven = holders(ctx, f, id)?;
+    // read once as the clause starts, an unknown one not holding, as a
+    // loop's filter (ADR-0295 decision 4)
+    if let Some(filter) = &clause.filter {
+        let mut kept = Vec::new();
+        for (order, p) in driven {
+            let ev = Evaluator::new(&ctx.work, Some(ft), Some(&p))
+                .with_committed(&ctx.before)
+                .with_inputs(inputs)
+                .with_actor(&ctx.who)
+                .with_answers(&ctx.answers)
+                .with_reading(&ctx.effect_read, EFFECT);
+            if truth(&ev.filtering().eval(filter)?)? == Some(true) {
+                kept.push((order, p));
+            }
+        }
+        driven = kept;
+    }
+    drove.extend(driven.iter().map(|(_, p)| p.clone()));
+    if driven.is_empty() {
+        return Ok(());
+    }
+    if let Some(limit) = clause.limit
+        && i64::try_from(driven.len()).unwrap_or(i64::MAX) > limit
+    {
+        return refused(Verdict::OverLimit {
+            loop_: format!("the follow on {}.{}", f.type_, f.reference),
+            bound: limit,
+        });
+    }
+    for (_, p) in driven {
+        let mut values = BTreeMap::new();
+        for (k, e) in &clause.inputs {
+            let ev = Evaluator::new(&ctx.work, Some(ft), Some(&p))
+                .with_committed(&ctx.before)
+                .with_inputs(inputs)
+                .with_actor(&ctx.who)
+                .with_reading(&ctx.effect_read, EFFECT);
+            let v = ev.eval(e)?;
+            // an input a division by zero left with none refuses, naming
+            // the follower its expression is read over, as a cascade's
+            // names its whole (ADR-0185, ADR-0277)
+            if v.is_absent() && ev.failed_arithmetic.get() {
+                return refused_naming(
+                    Verdict::Unsatisfied {
+                        clause: "value_in_range".into(),
+                        remedy: Some(Remedy::UnreachableFromHere),
+                    },
+                    &p,
+                );
+            }
+            if !v.is_absent() {
+                values.insert(k.clone(), v);
+            }
+        }
+        take(
+            ctx,
+            alloc,
+            &f.type_,
+            &clause.transition,
+            Some(p),
+            values,
+            depth + 1,
+        )
+        .map_err(|s| as_part(s, &f.type_))?;
     }
     Ok(())
 }
@@ -22818,6 +22895,163 @@ types:
         ])
         .unwrap();
         Store::sandbox(lib, 1_767_225_600).unwrap()
+    }
+
+    /// Holds whose follows on a slot's cancel each select by `where`: one
+    /// held and not lapsed released, at most one; one held and lapsed kept by
+    /// a transition that changes nothing; one waiting withdrawn (ADR-0295).
+    const SELECTED_HOLDS: &str = r#"
+module: holds
+imports: { hub: [Slot] }
+categories: [live, closed]
+types:
+  Hold:
+    attributes:
+      slot:
+        reference: Slot
+        follows:
+          - { on: [cancel], where: state == HELD and not lapsed, transition: release, limit: 1 }
+          - { on: [cancel], where: state == HELD and lapsed, transition: kept, limit: 5 }
+          - { on: [cancel], where: state == WAITING, transition: withdraw, limit: 5 }
+      lapsed: { type: bool, optional: true }
+    states:
+      WAITING: { category: live }
+      HELD: { category: live }
+      PAUSED: { category: live }
+      RELEASED: { category: closed, final: true }
+      WITHDRAWN: { category: closed, final: true }
+    transitions:
+      take: { kind: initial, to: WAITING, required_inputs: [slot], optional_inputs: [lapsed] }
+      confirm: { kind: external, from: [WAITING], to: HELD }
+      pause: { kind: external, from: [HELD], to: PAUSED }
+      resume: { kind: external, from: [PAUSED], to: HELD }
+      release: { kind: external, from: [HELD], to: RELEASED }
+      withdraw: { kind: external, from: [WAITING], to: WITHDRAWN }
+      kept: { kind: internal, from: [HELD] }
+"#;
+
+    /// A slot and its holds, each taken, `lapsed` given where `Some`, then
+    /// taken through `then`; the slot first, then the holds in order.
+    fn selected_store(holds: &[(Option<bool>, &[&str])]) -> (Store, String, Vec<String>) {
+        let lib = Library::load(&[
+            ("hub.yaml".into(), FOLLOW_HUB.into()),
+            ("holds.yaml".into(), SELECTED_HOLDS.into()),
+        ])
+        .unwrap();
+        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+        let a = created(&req(
+            &mut s,
+            "open",
+            OPERATOR,
+            ("Slot", true),
+            json!({"label": "A"}),
+        ));
+        let mut ids = Vec::new();
+        for (lapsed, then) in holds {
+            let mut given = json!({"slot": a});
+            if let Some(l) = lapsed {
+                given["lapsed"] = json!(l);
+            }
+            let h = created(&req(&mut s, "take", OPERATOR, ("Hold", true), given));
+            for x in *then {
+                applied(&req(&mut s, x, OPERATOR, (&h, false), json!({})));
+            }
+            ids.push(h);
+        }
+        (s, a, ids)
+    }
+
+    /// Each follower is driven by the clause whose `where` holds for it, the
+    /// clauses in declaration order: released, kept, withdrawn; the one kept
+    /// stays in its state, its version advanced by the event that records
+    /// why (ADR-0295 decisions 1, 3 and 4). On both backends.
+    #[test]
+    fn a_follow_drives_each_follower_by_the_clause_its_where_selects() {
+        let (mut s, a, h) = selected_store(&[
+            (Some(false), &["confirm"]),
+            (Some(true), &["confirm"]),
+            (None, &[]),
+        ]);
+        let before = s.snapshot().unwrap().get(&h[1]).unwrap().unwrap().version;
+        let v = req(&mut s, "cancel", OPERATOR, (&a, false), json!({}));
+        // the request's own event first, then each follower's
+        let driven: Vec<(String, String)> = follow_events(&s, &v)
+            .into_iter()
+            .skip(1)
+            .map(|(x, o, ..)| (x, o))
+            .collect();
+        assert_eq!(
+            driven,
+            vec![
+                ("release".to_string(), h[0].clone()),
+                ("kept".to_string(), h[1].clone()),
+                ("withdraw".to_string(), h[2].clone()),
+            ],
+            "{v:?}"
+        );
+        let w = s.snapshot().unwrap();
+        let state = |id: &str| w.get(id).unwrap().unwrap().state.clone();
+        assert_eq!(
+            (state(&a), state(&h[0]), state(&h[1]), state(&h[2])),
+            (
+                "CANCELLED".to_string(),
+                "RELEASED".to_string(),
+                "HELD".to_string(),
+                "WITHDRAWN".to_string()
+            )
+        );
+        assert_eq!(w.get(&h[1]).unwrap().unwrap().version, before + 1);
+    }
+
+    /// A live follower none of its reference's clauses selects refuses the
+    /// whole request, `unsatisfied` with the generated clause
+    /// `Hold.slot_followed`, `dependent`, naming the follower, and writes
+    /// nothing, the follower selected before it included: one in a state no
+    /// where names, and one whose where is unknown, `lapsed` absent, which
+    /// does not hold (ADR-0295 decisions 1, 2 and 7; PRD F2). On both
+    /// backends.
+    #[test]
+    fn a_follower_no_clause_selects_refuses_the_whole_request() {
+        for (stray, why) in [
+            (
+                (Some(false), &["confirm", "pause"][..]),
+                "a state no where names",
+            ),
+            ((None, &["confirm"][..]), "a where unknown"),
+        ] {
+            let (mut s, a, h) = selected_store(&[(None, &[]), stray]);
+            let (v, told) = refused_whole(&mut s, &a, "cancel", json!({}));
+            assert_eq!(
+                v,
+                Verdict::Unsatisfied {
+                    clause: "Hold.slot_followed".into(),
+                    remedy: Some(Remedy::Dependent)
+                },
+                "{why}"
+            );
+            assert_eq!(told.objects, vec![h[1].clone()], "{why}");
+        }
+    }
+
+    /// A clause's limit counts only the followers its where selects: one held
+    /// among waiting ones applies under a limit of one, and two held are
+    /// refused `over_limit`, naming the follow, writing nothing (ADR-0295
+    /// decision 6, PRD F2). On both backends.
+    #[test]
+    fn a_follows_limit_counts_only_the_followers_its_where_selects() {
+        let (mut s, a, _) =
+            selected_store(&[(Some(false), &["confirm"]), (None, &[]), (None, &[])]);
+        applied(&req(&mut s, "cancel", OPERATOR, (&a, false), json!({})));
+        let (mut s, a, _) =
+            selected_store(&[(Some(false), &["confirm"]), (Some(false), &["confirm"])]);
+        let (v, _) = refused_whole(&mut s, &a, "cancel", json!({}));
+        assert_eq!(
+            v,
+            Verdict::OverLimit {
+                loop_: "the follow on Hold.slot".into(),
+                bound: 1
+            }
+        );
     }
 
     /// A verdict that applied.

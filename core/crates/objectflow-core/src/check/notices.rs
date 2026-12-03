@@ -793,6 +793,30 @@ pub fn unknowns(v: &Value, library: &Obj) -> Found {
                 ));
             }
         }
+        // a follows clause's where, read over the follower, as a loop's
+        // filter is (ADR-0295 decision 8)
+        for (an, spec) in obj(t, "attributes") {
+            for (i, c) in list(spec, "follows").iter().enumerate() {
+                let Some(w) = c
+                    .get("where")
+                    .filter(|w| super::doc::truthy(Some(w)))
+                    .map(py_str)
+                else {
+                    continue;
+                };
+                let Ok(tree) = parse(&w) else { continue };
+                let mut r = OptionalReads::new(library, &tn, None);
+                r.walk(&tree, &Env::new());
+                let why = r.left();
+                if !why.is_empty() {
+                    out.push(finding(
+                        segs!["types", &tn, "attributes", an, "follows", i, "where"],
+                        "unknown",
+                        format!("{tn}.{an}'s follow selects by what can be unknown, through {}, which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request", said(&why)),
+                    ));
+                }
+            }
+        }
     }
     out
 }

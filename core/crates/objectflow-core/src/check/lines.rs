@@ -397,9 +397,14 @@ fn lines(docs: &[Value], all: &[Decl], world: &BTreeMap<&str, &Decl>) -> Vec<Lin
                         } else {
                             format!("({a})")
                         };
+                        // its where, which check 64 reads (ADR-0295)
+                        let filter = c
+                            .get("where")
+                            .map(|w| format!(" where {}", squash(&py_str(w))))
+                            .unwrap_or_default();
                         push(
                             format!(
-                                "follows on {on} to {tn}.{}{a} limit {}",
+                                "follows on {on}{filter} to {tn}.{}{a} limit {}",
                                 str_or(c, "transition", ""),
                                 py_str(c.get("limit").unwrap_or(&Value::Null))
                             ),

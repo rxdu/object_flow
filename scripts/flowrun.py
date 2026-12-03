@@ -3652,44 +3652,69 @@ class Runner:
     def follows(self, ctx, tn, xn, o, inputs, depth):
         """The objects following this transition (ADR-0292): for each follows clause naming it, in the order the flow
         declares them, each object holding the clause's reference to this one, in creation order, those already in a
-        final state passed over and not counted; each driven as a cascade's part is, its clause's inputs read over
-        it, `inputs.<name>` the triggering transition's (decisions 2, 6 and 7)."""
+        final state passed over and not counted, and those its `where` does not hold for, read once as the clause
+        starts (ADR-0295 decision 4); each driven as a cascade's part is, its clause's inputs read over it,
+        `inputs.<name>` the triggering transition's (decisions 2, 6 and 7). Once a reference's last clause for the
+        transition has run, a live follower still holding it that none of them drove refuses, `<Type>.<reference>_followed`
+        (ADR-0295 decisions 2 and 7)."""
         work = ctx.work
         on_erasure = (((self.kinds.get(tn) or {}).get("transitions") or {}).get(xn) or {}).get("kind") == "erasure"
-        for fn, an, clause in self.followed(tn, xn):
-            # a follow naming an erasure, which both checkers refuse and only a library loaded without them holds, is
-            # not run: no erasure taken, nor followers driven inside one, that no request asked for (ADR-0292
-            # decision 4; the integrity review's finding 4)
-            taken = (((self.kinds.get(fn) or {}).get("transitions") or {}).get(clause.get("transition")) or {})
-            if on_erasure or taken.get("kind") == "erasure":
-                raise NotRunnable(f"a follow naming an erasure ({fn}.{clause.get('transition')} following {tn}.{xn})")
-            driven = [x.id for x in sorted(work.objects.values(), key=lambda x: x.id_order)
-                      if x.id != o.id and work.is_a(x.type, fn) and x.attrs.get(an) == o.id and not work.final(x)]
-            if not driven:
-                continue
-            if len(driven) > clause.get("limit", len(driven)):
-                raise Refused("over_limit", remedy="unreachable_from_here", loop=f"the follow on {fn}.{an}",
-                              bound=clause["limit"],
-                              detail=f"the follow on {fn}.{an} drives {len(driven)}, over its limit of {clause['limit']}")
-            for p in driven:
-                values = {}
-                for k, e in (clause.get("inputs") or {}).items():
-                    asking = Evaluator(work, fn, p, inputs, ctx.who, ctx.stubs)
-                    v = asking.value(flowexpr.parse(e), {})
-                    if v is ABSENT and asking.failed_arithmetic:
-                        # an input a division by zero left with none refuses, naming the follower its expression is
-                        # read over, as a cascade's names its whole (ADR-0185, ADR-0277)
-                        raise Refused("unsatisfied", "value_in_range", "unreachable_from_here", objects=[p])
-                    if v is not ABSENT:
-                        values[k] = v
-                ptype = work.type_of(p)
-                try:
-                    self.take(ctx, ptype, clause["transition"], p, values, depth + 1)
-                except Refused as r:
-                    # the follower's own verdict, a guard's clause qualified by its type, as a part's is
-                    if r.verdict == "unsatisfied":
-                        r.clause = qualified(r.clause, ptype)
-                    raise
+        clauses = self.followed(tn, xn)
+
+        def holders(fn, an):
+            return [x.id for x in sorted(work.objects.values(), key=lambda x: x.id_order)
+                    if x.id != o.id and work.is_a(x.type, fn) and x.attrs.get(an) == o.id and not work.final(x)]
+        drove = {}
+        for k, (fn, an, clause) in enumerate(clauses):
+            self.follow(ctx, tn, xn, o, inputs, depth, fn, an, clause, on_erasure, holders, drove.setdefault((fn, an), set()))
+            last = k + 1 == len(clauses) or clauses[k + 1][:2] != (fn, an)
+            if last and any("where" in c for f, a, c in clauses if (f, a) == (fn, an)):
+                left = [p for p in holders(fn, an) if p not in drove[(fn, an)]]
+                if left:
+                    raise Refused("unsatisfied", f"{fn}.{an}_followed", "dependent", objects=[left[0]],
+                                  detail=f"no follow on {fn}.{an} selects {left[0]}")
+
+    def follow(self, ctx, tn, xn, o, inputs, depth, fn, an, clause, on_erasure, holders, drove):
+        """One follows clause's followers driven, each it drives added to `drove` (ADR-0292, ADR-0295)."""
+        work = ctx.work
+        # a follow naming an erasure, which both checkers refuse and only a library loaded without them holds, is
+        # not run: no erasure taken, nor followers driven inside one, that no request asked for (ADR-0292
+        # decision 4; the integrity review's finding 4)
+        taken = (((self.kinds.get(fn) or {}).get("transitions") or {}).get(clause.get("transition")) or {})
+        if on_erasure or taken.get("kind") == "erasure":
+            raise NotRunnable(f"a follow naming an erasure ({fn}.{clause.get('transition')} following {tn}.{xn})")
+        driven = holders(fn, an)
+        if clause.get("where"):
+            # read once as the clause starts, an unknown one not holding, as a loop's filter (ADR-0295)
+            where = flowexpr.parse(clause["where"])
+            driven = [p for p in driven
+                      if truth(Evaluator(work, fn, p, inputs, ctx.who, ctx.stubs, filter_mode=True).value(where, {})) is True]
+        drove.update(driven)
+        if not driven:
+            return
+        if len(driven) > clause.get("limit", len(driven)):
+            raise Refused("over_limit", remedy="unreachable_from_here", loop=f"the follow on {fn}.{an}",
+                          bound=clause["limit"],
+                          detail=f"the follow on {fn}.{an} drives {len(driven)}, over its limit of {clause['limit']}")
+        for p in driven:
+            values = {}
+            for k, e in (clause.get("inputs") or {}).items():
+                asking = Evaluator(work, fn, p, inputs, ctx.who, ctx.stubs)
+                v = asking.value(flowexpr.parse(e), {})
+                if v is ABSENT and asking.failed_arithmetic:
+                    # an input a division by zero left with none refuses, naming the follower its expression is
+                    # read over, as a cascade's names its whole (ADR-0185, ADR-0277)
+                    raise Refused("unsatisfied", "value_in_range", "unreachable_from_here", objects=[p])
+                if v is not ABSENT:
+                    values[k] = v
+            ptype = work.type_of(p)
+            try:
+                self.take(ctx, ptype, clause["transition"], p, values, depth + 1)
+            except Refused as r:
+                # the follower's own verdict, a guard's clause qualified by its type, as a part's is
+                if r.verdict == "unsatisfied":
+                    r.clause = qualified(r.clause, ptype)
+                raise
 
     def erase(self, ctx, o):
         """Its personal attributes made absent, and its observations' personal fields, which the subject's erasure

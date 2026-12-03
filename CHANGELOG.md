@@ -4,6 +4,10 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ## Unreleased
 
+### Added
+
+- A follow clause may declare `where`, an expression over the follower, so followers of one transition react by their state or a condition: each clause drives only the followers its `where` holds for, read once as the clause starts. A live follower none of a reference's clauses selects refuses the request `unsatisfied`, with the generated clause `<Type>.<reference>_followed`, its remedy `dependent`, naming the follower, so no follower is left silently referring to an object that moved on. A clause with no `where` drives every live follower, as before (issue #123, ADR-0295).
+
 ### Fixed
 
 - An applied example may state the state its object reaches through a transition its request reaches, by a call, a creation, a cascade or a follow, such as a follower's own transition calling back the object it follows. The checks allowed only the states the transition itself leaves its object in, while the run moved the object on, so no state the example could state was accepted by both. A state no transition the request reaches leaves the object in is still refused (issue #125, D708).

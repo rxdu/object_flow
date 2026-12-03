@@ -1404,10 +1404,14 @@ pub fn transition_reads_personal(lib: &Library, type_: &str, transition: &str) -
             return true;
         }
         for r in reaches(lib, &personal, tt, xn) {
-            // what a call, a supersession or a foreach reads to choose what
-            // it reaches, which decides what is taken and refused (ADR-0263
-            // decision 3)
-            if r.chooses.iter().any(|e| personal.reads(tt, e, &r.bound)) {
+            // what a call, a supersession, a foreach or a follow's where reads
+            // to choose what it reaches, which decides what is taken and
+            // refused, a where read over the follower (ADR-0263 decision 3,
+            // ADR-0295)
+            if r.chooses
+                .iter()
+                .any(|e| personal.reads(r.over.unwrap_or(tt), e, &r.bound))
+            {
                 return true;
             }
             // an argument computed from a personal value, whose evaluation
@@ -1675,8 +1679,8 @@ fn reaches<'l>(
             });
         }
     }
-    // and each follows clause on it, its arguments read over the follower
-    // (ADR-0292)
+    // and each follows clause on it, its arguments and its where read over
+    // the follower, the where choosing which it drives (ADR-0292, ADR-0295)
     for f in lib
         .followed
         .get(t.name.as_str())
@@ -1694,7 +1698,7 @@ fn reaches<'l>(
         out.push(Reach {
             takes: vec![(f.type_.clone(), clause.transition.clone())],
             passes: &clause.inputs,
-            chooses: Vec::new(),
+            chooses: clause.filter.iter().collect(),
             writes: None,
             bound: Bound::new(),
             over: Some(ft),
@@ -3759,9 +3763,11 @@ types:
 
     /// A transition others follow decides by a personal value where a
     /// follower's does (ADR-0292, ADR-0260): a follower's guard reading a
-    /// personal member of its own, and a follow passing one, read over the
-    /// follower, to an input `not_blank` refuses by; a transition no clause
-    /// names decides by none.
+    /// personal member of its own, a follow passing one, read over the
+    /// follower, to an input `not_blank` refuses by, and a follow's `where`
+    /// reading one, which chooses the followers driven (ADR-0295); a where
+    /// reading no personal member, and a transition no clause names, decide
+    /// by none.
     #[test]
     fn a_transition_followed_reads_what_its_followers_read() {
         const FOLLOWED: &str = r#"
@@ -3779,6 +3785,8 @@ types:
       rename: { kind: internal, from: [OPEN], required_inputs: [label] }
       shut: { kind: external, from: [OPEN], to: SHUT }
       lock: { kind: internal, from: [OPEN] }
+      touch: { kind: internal, from: [OPEN] }
+      ping: { kind: internal, from: [OPEN] }
   Hold:
     attributes:
       slot:
@@ -3786,6 +3794,9 @@ types:
         follows:
           - { on: [shut], transition: end, limit: 5, inputs: { reason: secret } }
           - { on: [lock], transition: check, limit: 5 }
+          - { on: [touch], where: secret is null, transition: note, limit: 5 }
+          - { on: [touch], where: secret is not null, transition: note, limit: 5 }
+          - { on: [ping], where: state == ON, transition: note, limit: 5 }
       secret: { type: string, personal: true, optional: true }
       pin: { type: int, personal: true, optional: true }
     states:
@@ -3802,6 +3813,7 @@ types:
         inputs:
           reason: { type: string, optional: true, not_blank: true }
       check: { kind: internal, from: [ON], guards: { small_pin: deny } }
+      note: { kind: internal, from: [ON] }
 "#;
         let lib = Library::load(&[("desk.yaml".into(), FOLLOWED.into())]).unwrap();
         assert!(
@@ -3809,6 +3821,8 @@ types:
             "an argument"
         );
         assert!(transition_reads_personal(&lib, "Slot", "lock"), "a guard");
+        assert!(transition_reads_personal(&lib, "Slot", "touch"), "a where");
+        assert!(!transition_reads_personal(&lib, "Slot", "ping"), "a where");
         assert!(!transition_reads_personal(&lib, "Slot", "rename"));
     }
 

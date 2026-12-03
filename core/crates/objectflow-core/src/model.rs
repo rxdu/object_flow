@@ -230,6 +230,9 @@ pub struct CascadeClause {
     pub transition: String,
     pub inputs: Vec<(String, Expr)>,
     pub limit: Option<i64>,
+    /// A follows clause's `where`, over the follower: the followers it
+    /// drives (ADR-0295). A cascade clause has none.
+    pub filter: Option<Expr>,
 }
 
 /// One write of an effect (`flow.schema.json`, `step`).
@@ -785,18 +788,24 @@ impl Reader<'_> {
             follows: self.clauses(
                 node.get("follows"),
                 "a follow names the transition its follower takes",
+                true,
             )?,
         })
     }
 
     /// A composite end's cascade, or an inherited part's.
     fn cascade(&self, node: Option<&Node>) -> Loaded<Vec<CascadeClause>> {
-        self.clauses(node, "a cascade names the transition its parts take")
+        self.clauses(node, "a cascade names the transition its parts take", false)
     }
 
     /// A list of cascade clauses, or of follows clauses, which have their
-    /// shape (ADR-0292).
-    fn clauses(&self, node: Option<&Node>, unnamed: &str) -> Loaded<Vec<CascadeClause>> {
+    /// shape (ADR-0292) and, `filtered`, a `where` (ADR-0295).
+    fn clauses(
+        &self,
+        node: Option<&Node>,
+        unnamed: &str,
+        filtered: bool,
+    ) -> Loaded<Vec<CascadeClause>> {
         let mut clauses = Vec::new();
         for c in node.map(Node::items).unwrap_or_default() {
             clauses.push(CascadeClause {
@@ -809,6 +818,10 @@ impl Reader<'_> {
                 },
                 inputs: self.bindings(c.get("inputs"))?,
                 limit: c.get("limit").and_then(Node::integer),
+                filter: match c.get("where") {
+                    Some(e) if filtered => Some(self.expression(e)?),
+                    _ => None,
+                },
             });
         }
         Ok(clauses)

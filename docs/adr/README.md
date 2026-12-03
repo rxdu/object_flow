@@ -295,6 +295,6 @@
 | [0292](0292-an-object-follows-a-transition-of-the-object-it-refers-to.md) | An object follows a transition of the object it refers to | Decided by the author; built; refined by ADR-0295 |
 | [0293](0293-a-follows-refused-arithmetic-its-missing-limit-and-a-machines-reference.md) | A follow's refused arithmetic, its missing limit and a machine's reference | Decided under the author's direction; built |
 | [0294](0294-a-creation-refused-for-an-entry-names-the-fields-its-rule-reads.md) | A creation refused for an entry names the fields its rule reads | Decided under the author's direction; built |
-| [0295](0295-a-follow-clause-selects-its-followers-by-a-condition.md) | A follow clause selects its followers by a condition, and a follower no clause selects still refuses | Decided by the author |
+| [0295](0295-a-follow-clause-selects-its-followers-by-a-condition.md) | A follow clause selects its followers by a condition, and a follower no clause selects still refuses | Decided by the author; built |
 | [0296](0296-an-offer-is-decided-with-the-inputs-its-client-gives.md) | An offer is decided with the inputs its client gives | Decided by the author |
 | [0183](0183-production-readiness-the-authors-four-decisions-and-the-services-hardening.md) | Production readiness: the author's four decisions, and the service's hardening | Decisions 1–4 decided by the author; 5–10 built under them; SIGTERM's dependency put to the author |

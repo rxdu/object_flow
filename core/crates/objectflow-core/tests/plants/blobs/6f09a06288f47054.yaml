@@ -1,0 +1,30 @@
+module: holds
+imports: { hub: [Slot] }
+categories: [live, closed]
+types:
+  Hold:
+    description: A hold on a slot.
+    tracking: record
+    attributes:
+      slot:
+        reference: Slot
+        description: The slot held.
+        follows:
+          - { on: [cancel], where: 'state == HELD and not lapsed', transition: release, limit: 1 }
+          - { on: [cancel], where: 'state == HELD and lapsed', transition: kept, limit: 5 }
+          - { on: [cancel], where: 'state == WAITING and urgent', transition: withdraw, limit: 5 }
+      lapsed: { type: bool, optional: true, description: Whether its window has passed. }
+    states:
+      WAITING: { description: Waiting to be confirmed., category: live }
+      HELD: { description: Held., category: live }
+      PAUSED: { description: Paused., category: live }
+      RELEASED: { description: Released., category: closed, final: true }
+      WITHDRAWN: { description: Withdrawn., category: closed, final: true }
+    transitions:
+      take: { kind: initial, to: WAITING, required_inputs: [slot], optional_inputs: [lapsed], description: Takes it. }
+      confirm: { kind: external, from: [WAITING], to: HELD, description: Confirms it. }
+      pause: { kind: external, from: [HELD], to: PAUSED, description: Pauses it. }
+      resume: { kind: external, from: [PAUSED], to: HELD, description: Resumes it. }
+      release: { kind: external, from: [HELD], to: RELEASED, description: Releases it. }
+      withdraw: { kind: external, from: [WAITING], to: WITHDRAWN, description: Withdraws it. }
+      kept: { kind: internal, from: [HELD], description: Keeps it as its slot goes. }

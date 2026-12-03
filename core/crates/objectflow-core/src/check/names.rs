@@ -1267,8 +1267,10 @@ fn follows_errors(doc: &Value, library: &Obj) -> Found {
                 }
                 let read: BTreeSet<String> = obj(c, "inputs")
                     .values()
+                    .chain(c.get("where"))
                     .flat_map(|e| input_reads(&py_str(e)))
                     .collect();
+                let mut optional = BTreeSet::new();
                 for w in &on {
                     let Some(trigger) = usable(w) else {
                         continue;
@@ -1279,6 +1281,33 @@ fn follows_errors(doc: &Value, library: &Obj) -> Found {
                             where_.clone(),
                             "names",
                             format!("{tn}.{an}'s follow reads inputs.{n}, which {target}.{w} does not take; a follow reads an input every transition in its on takes (ADR-0292)"),
+                        ));
+                    }
+                    optional.extend(
+                        obj(trigger, "inputs")
+                            .iter()
+                            .filter(|(_, s)| flag(s, "optional") && !has(s, "default"))
+                            .map(|(i, _)| i.clone()),
+                    );
+                    optional.extend(strings(trigger, "optional_inputs"));
+                }
+                // an input optional in any transition of on is read in a where
+                // only as its whole, as a loop's filter reads one (the model's
+                // check 48, ADR-0295 decision 8)
+                let text = c
+                    .get("where")
+                    .map(|w| squash(&py_str(w)))
+                    .unwrap_or_default();
+                for n in &optional {
+                    if text != format!("inputs.{n}")
+                        && re(&format!(r"\binputs\.{}\b", regex::escape(n))).is_match(&text)
+                    {
+                        out.push(finding(
+                            ext(&where_, segs!["where"]),
+                            "names",
+                            format!(
+                                "{tn}.{an}'s follow reads the optional input '{n}' inside a larger expression of its where, which makes the selection conditional; declare one transition per case, each taking the input it needs (DESIGN.md §5.4; the model's check 48)"
+                            ),
                         ));
                     }
                 }
@@ -5679,6 +5708,77 @@ fn expression_type_errors(doc: &Value, library: &Obj) -> Found {
         observed: &observed,
     };
     let mut out = Found::new();
+    /// A follows clause's where is a bool over the follower; one reading
+    /// inputs is typed with each transition in its on, whose declared inputs
+    /// they are, as a condition is with each transition it guards (ADR-0295).
+    /// Its own frame keeps the typing's recursion its stack (`LESSONS.md`).
+    #[inline(never)]
+    fn follow_where_types(
+        typing: &mut Typing<'_>,
+        out: &mut Found,
+        kinds: &Obj,
+        tn: &str,
+        a: &str,
+        spec: &Value,
+    ) {
+        let target = target_of(spec);
+        for (i, c) in list(spec, "follows").iter().enumerate() {
+            let Some(w) = c.get("where") else {
+                continue;
+            };
+            let (where_, before) = (
+                segs!["types", tn, "attributes", a, "follows", i, "where"],
+                out.len(),
+            );
+            let text = py_str(w);
+            let name = format!("{tn}.{a}'s follow");
+            check(
+                typing,
+                out,
+                where_.clone(),
+                &name,
+                &text,
+                tn,
+                None,
+                &TyEnv::new(),
+                &["bool"],
+            );
+            if out.len() != before || input_reads(&text).is_empty() {
+                continue;
+            }
+            for on in list(c, "on") {
+                let on = py_str(on);
+                let Some(trigger) = kinds
+                    .get(&target)
+                    .and_then(|k| obj(k, "transitions").get(&on))
+                else {
+                    continue;
+                };
+                if out.len() != before {
+                    break;
+                }
+                let mut given = serde_json::Map::new();
+                given.insert(
+                    "inputs".to_string(),
+                    trigger
+                        .get("inputs")
+                        .cloned()
+                        .unwrap_or_else(|| Value::Object(serde_json::Map::new())),
+                );
+                check(
+                    typing,
+                    out,
+                    where_.clone(),
+                    &format!("{tn}.{a}'s follow, on {target}.{on},"),
+                    &text,
+                    tn,
+                    Some(&Value::Object(given)),
+                    &TyEnv::new(),
+                    &["bool"],
+                );
+            }
+        }
+    }
     #[allow(clippy::too_many_arguments)]
     fn check(
         typing: &mut Typing<'_>,
@@ -5806,6 +5906,10 @@ fn expression_type_errors(doc: &Value, library: &Obj) -> Found {
                     &TyEnv::new(),
                     &["bool"],
                 );
+            }
+            // a follows clause's where, typed in a frame of its own (ADR-0295)
+            if !inherited(t, "attributes", a) {
+                follow_where_types(&mut typing, &mut out, &kinds, &tn, a, spec);
             }
         }
         for (xn, x) in obj(t, "transitions") {
@@ -6441,6 +6545,20 @@ fn read_errors(tn: &str, t: &Value, categories: &BTreeSet<String>) -> Found {
                 py_str(w),
                 Scope::Of(&without_request, None),
             ));
+        }
+    }
+    // a follows clause's where is read over the follower, as a condition is
+    // (ADR-0295 decision 1)
+    for (a, spec) in obj(t, "attributes") {
+        for (i, c) in list(spec, "follows").iter().enumerate() {
+            if let Some(w) = c.get("where") {
+                exprs.push((
+                    segs!["types", tn, "attributes", a, "follows", i, "where"],
+                    format!("{tn}.{a}'s follow"),
+                    py_str(w),
+                    Scope::Of(&members, None),
+                ));
+            }
         }
     }
     let mut out = Found::new();

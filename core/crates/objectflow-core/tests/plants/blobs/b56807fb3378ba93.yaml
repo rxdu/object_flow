@@ -1,0 +1,50 @@
+examples_for: holds
+examples:
+  each_hold_is_driven_by_its_where:
+    description: Each hold is driven by its where.
+    steps:
+      - request: { type: Slot, transition: open, as: a, inputs: { label: A } }
+      - request: { type: Hold, transition: take, as: h1, inputs: { slot: a, lapsed: false } }
+      - request: { object: h1, transition: confirm }
+      - request: { type: Hold, transition: take, as: h2, inputs: { slot: a, lapsed: true } }
+      - request: { object: h2, transition: confirm }
+      - request: { type: Hold, transition: take, as: h3, inputs: { slot: a } }
+    request: { object: a, transition: cancel }
+    expect: { verdict: applied, state: CANCELLED, cascaded: [Hold.release, Hold.kept, Hold.withdraw] }
+  a_paused_hold_no_clause_selects_refuses:
+    description: A paused hold no clause selects refuses.
+    steps:
+      - request: { type: Slot, transition: open, as: a, inputs: { label: A } }
+      - request: { type: Hold, transition: take, as: h1, inputs: { slot: a, lapsed: false } }
+      - request: { object: h1, transition: confirm }
+      - request: { object: h1, transition: pause }
+    request: { object: a, transition: cancel }
+    expect: { verdict: unsatisfied, clause: Hold.slot_followed, remedy: dependent }
+  a_hold_whose_where_is_unknown_is_not_selected:
+    description: A hold whose where is unknown is not selected.
+    steps:
+      - request: { type: Slot, transition: open, as: a, inputs: { label: A } }
+      - request: { type: Hold, transition: take, as: h1, inputs: { slot: a } }
+      - request: { object: h1, transition: confirm }
+    request: { object: a, transition: cancel }
+    expect: { verdict: unsatisfied, clause: Hold.slot_followed, remedy: dependent }
+  the_limit_counts_only_the_holds_selected:
+    description: The limit counts only the holds selected.
+    steps:
+      - request: { type: Slot, transition: open, as: a, inputs: { label: A } }
+      - request: { type: Hold, transition: take, as: h1, inputs: { slot: a, lapsed: false } }
+      - request: { object: h1, transition: confirm }
+      - request: { type: Hold, transition: take, as: h3, inputs: { slot: a } }
+      - request: { type: Hold, transition: take, as: h4, inputs: { slot: a } }
+    request: { object: a, transition: cancel }
+    expect: { verdict: applied, state: CANCELLED, cascaded: [Hold.release, Hold.withdraw, Hold.withdraw] }
+  two_holds_past_the_limit_refuse:
+    description: Two holds past the limit refuse.
+    steps:
+      - request: { type: Slot, transition: open, as: a, inputs: { label: A } }
+      - request: { type: Hold, transition: take, as: h1, inputs: { slot: a, lapsed: false } }
+      - request: { object: h1, transition: confirm }
+      - request: { type: Hold, transition: take, as: h2, inputs: { slot: a, lapsed: false } }
+      - request: { object: h2, transition: confirm }
+    request: { object: a, transition: cancel }
+    expect: { verdict: applied, state: CANCELLED }

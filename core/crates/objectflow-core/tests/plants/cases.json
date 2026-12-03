@@ -37897,6 +37897,510 @@
   "could_violate": {}
  },
  {
+  "label": "follow_where_plants: its examples run by the reference runner",
+  "files": [
+   [
+    "hub.yaml",
+    "639c2a7e4ac1729f"
+   ],
+   [
+    "holds.yaml",
+    "bac437936f1ca60c"
+   ],
+   [
+    "holds.examples.yaml",
+    "3fc41cf3e972619f"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.examples.yaml",
+    2,
+    "notice",
+    "coverage",
+    "no example requests 6 transitions of holds as the request under test, which only a setup, a step or an expected cascade takes: Hold.confirm, Hold.kept, Hold.pause, Hold.release, Hold.take, Hold.withdraw"
+   ],
+   [
+    "holds.examples.yaml",
+    2,
+    "notice",
+    "coverage",
+    "no example takes 1 transition of holds, by its request, a step, a setup or a cascade it expects: Hold.resume"
+   ],
+   [
+    "holds.yaml",
+    13,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ],
+   [
+    "holds.yaml",
+    14,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ]
+  ],
+  "analysed": {
+   "Hold": [
+    0,
+    0
+   ],
+   "Slot": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "follow_where_plants: a later clause reading what an earlier one left",
+  "files": [
+   [
+    "hub.yaml",
+    "639c2a7e4ac1729f"
+   ],
+   [
+    "holds.yaml",
+    "92490515cde78cf5"
+   ],
+   [
+    "holds.examples.yaml",
+    "15d60b10997bbc91"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.examples.yaml",
+    2,
+    "notice",
+    "coverage",
+    "no example requests 3 transitions of holds as the request under test, which only a setup, a step or an expected cascade takes: Hold.confirm, Hold.release, Hold.take"
+   ],
+   [
+    "holds.examples.yaml",
+    2,
+    "notice",
+    "coverage",
+    "no example takes 4 transitions of holds, by its request, a step, a setup or a cascade it expects: Hold.kept, Hold.pause, Hold.resume, Hold.withdraw"
+   ]
+  ],
+  "analysed": {
+   "Hold": [
+    0,
+    0
+   ],
+   "Slot": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "follow_where_plants: reading an input the cancel does not take",
+  "files": [
+   [
+    "hub.yaml",
+    "639c2a7e4ac1729f"
+   ],
+   [
+    "holds.yaml",
+    "534849915944b4f7"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.yaml",
+    13,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ],
+   [
+    "holds.yaml",
+    14,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ],
+   [
+    "holds.yaml",
+    15,
+    "fatal",
+    "names",
+    "Hold.slot's follow reads inputs.urgent, which Slot.cancel does not take; a follow reads an input every transition in its on takes (ADR-0292)"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "follow_where_plants: no bool",
+  "files": [
+   [
+    "hub.yaml",
+    "639c2a7e4ac1729f"
+   ],
+   [
+    "holds.yaml",
+    "5603d200b358aa94"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.yaml",
+    13,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ],
+   [
+    "holds.yaml",
+    14,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ],
+   [
+    "holds.yaml",
+    15,
+    "fatal",
+    "names",
+    "Hold.slot's follow does not type: it is a string, not a bool (the model's check 24)"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "follow_where_plants: reading a name the hold does not declare",
+  "files": [
+   [
+    "hub.yaml",
+    "639c2a7e4ac1729f"
+   ],
+   [
+    "holds.yaml",
+    "6f09a06288f47054"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.yaml",
+    13,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ],
+   [
+    "holds.yaml",
+    14,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ],
+   [
+    "holds.yaml",
+    15,
+    "fatal",
+    "names",
+    "Hold.slot's follow reads 'urgent', which Hold does not declare"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "follow_where_plants: reading an optional input inside a larger expression",
+  "files": [
+   [
+    "hub.yaml",
+    "639c2a7e4ac1729f"
+   ],
+   [
+    "holds.yaml",
+    "046e781988b38f15"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.yaml",
+    13,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ],
+   [
+    "holds.yaml",
+    14,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ],
+   [
+    "holds.yaml",
+    15,
+    "fatal",
+    "names",
+    "Hold.slot's follow reads the optional input 'why' inside a larger expression of its where, which makes the selection conditional; declare one transition per case, each taking the input it needs (DESIGN.md §5.4; the model's check 48)"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "follow_where_plants: a where on a cascade clause",
+  "files": [
+   [
+    "box.yaml",
+    "b9c2615b8a1f491d"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "box.yaml",
+    14,
+    "fatal",
+    "schema",
+    "Additional properties are not allowed ('where' was unexpected)"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "follow_where_plants: reading the actor",
+  "files": [
+   [
+    "hub.yaml",
+    "639c2a7e4ac1729f"
+   ],
+   [
+    "holds.yaml",
+    "e3da9091cd7623d5"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.yaml",
+    9,
+    "fatal",
+    "check 64",
+    "reads the actor outside an outcome value: follows on cancel where actor.kind == human to Hold.withdraw …"
+   ],
+   [
+    "holds.yaml",
+    13,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ],
+   [
+    "holds.yaml",
+    14,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "follow_where_plants: an optional attribute read, noticed",
+  "files": [
+   [
+    "hub.yaml",
+    "639c2a7e4ac1729f"
+   ],
+   [
+    "holds.yaml",
+    "bac437936f1ca60c"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.yaml",
+    13,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ],
+   [
+    "holds.yaml",
+    14,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ]
+  ],
+  "analysed": {
+   "Hold": [
+    0,
+    0
+   ],
+   "Slot": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "follow_where_plants: expecting cascaded: [Hold.withdraw, Hold.release, Hold.kept]",
+  "files": [
+   [
+    "hub.yaml",
+    "639c2a7e4ac1729f"
+   ],
+   [
+    "holds.yaml",
+    "bac437936f1ca60c"
+   ],
+   [
+    "holds.examples.yaml",
+    "f3437346391dc761"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.examples.yaml",
+    2,
+    "notice",
+    "coverage",
+    "no example requests 6 transitions of holds as the request under test, which only a setup, a step or an expected cascade takes: Hold.confirm, Hold.kept, Hold.pause, Hold.release, Hold.take, Hold.withdraw"
+   ],
+   [
+    "holds.examples.yaml",
+    2,
+    "notice",
+    "coverage",
+    "no example takes 1 transition of holds, by its request, a step, a setup or a cascade it expects: Hold.resume"
+   ],
+   [
+    "holds.examples.yaml",
+    3,
+    "fatal",
+    "example",
+    "each_hold_is_driven_by_its_where: expected the request to cause ['Hold.withdraw', 'Hold.release', 'Hold.kept'], and it causes ['Hold.release', 'Hold.kept', 'Hold.withdraw']"
+   ],
+   [
+    "holds.yaml",
+    13,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ],
+   [
+    "holds.yaml",
+    14,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ]
+  ],
+  "analysed": {
+   "Hold": [
+    0,
+    0
+   ],
+   "Slot": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "follow_where_plants: expecting { verdict: applied, state: CANCELLED }",
+  "files": [
+   [
+    "hub.yaml",
+    "639c2a7e4ac1729f"
+   ],
+   [
+    "holds.yaml",
+    "bac437936f1ca60c"
+   ],
+   [
+    "holds.examples.yaml",
+    "b56807fb3378ba93"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.examples.yaml",
+    2,
+    "notice",
+    "coverage",
+    "no example requests 6 transitions of holds as the request under test, which only a setup, a step or an expected cascade takes: Hold.confirm, Hold.kept, Hold.pause, Hold.release, Hold.take, Hold.withdraw"
+   ],
+   [
+    "holds.examples.yaml",
+    2,
+    "notice",
+    "coverage",
+    "no example takes 1 transition of holds, by its request, a step, a setup or a cascade it expects: Hold.resume"
+   ],
+   [
+    "holds.examples.yaml",
+    41,
+    "fatal",
+    "example",
+    "two_holds_past_the_limit_refuse: expected the request to apply, and it is refused as over_limit  unreachable_from_here the follow on Hold.slot drives 2, over its limit of 1"
+   ],
+   [
+    "holds.yaml",
+    13,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ],
+   [
+    "holds.yaml",
+    14,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ]
+  ],
+  "analysed": {
+   "Hold": [
+    0,
+    0
+   ],
+   "Slot": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
   "label": "history_plants: an owned whole and its parts alike, its identifier unique",
   "files": [
    [

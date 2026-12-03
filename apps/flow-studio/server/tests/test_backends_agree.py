@@ -1078,6 +1078,115 @@ def test_followers_are_driven_and_refused_alike(tee):
     assert tee.found[before:] == [], tee.found[before:]
 
 
+# holds whose follows on a slot's cancel select by where: a held one not lapsed
+# released, at most one, a lapsed one kept as it is, a waiting one withdrawn
+# (ADR-0295)
+SELECTED_HUB = """module: hub
+categories: [live, closed]
+types:
+  Slot:
+    description: A slot work is planned in.
+    tracking: record
+    attributes:
+      label: { type: string, description: Its label. }
+    states:
+      OPEN: { category: live, description: Open. }
+      CANCELLED: { category: closed, final: true, description: Cancelled. }
+    transitions:
+      open: { kind: initial, to: OPEN, required_inputs: [label], description: Opens it. }
+      cancel: { kind: external, from: [OPEN], to: CANCELLED, description: Cancels it. }
+"""
+SELECTED_HOLDS = """module: holds
+imports: { hub: [Slot] }
+categories: [live, closed]
+types:
+  Hold:
+    description: A hold on a slot.
+    tracking: record
+    attributes:
+      slot:
+        reference: Slot
+        description: The slot held.
+        follows:
+          - { on: [cancel], where: state == HELD and not lapsed, transition: release, limit: 1 }
+          - { on: [cancel], where: state == HELD and lapsed, transition: kept, limit: 5 }
+          - { on: [cancel], where: state == WAITING, transition: withdraw, limit: 5 }
+      lapsed: { type: bool, optional: true, description: Whether its window has passed. }
+    states:
+      WAITING: { category: live, description: Waiting to be confirmed. }
+      HELD: { category: live, description: Held. }
+      PAUSED: { category: live, description: Paused. }
+      RELEASED: { category: closed, final: true, description: Released. }
+      WITHDRAWN: { category: closed, final: true, description: Withdrawn. }
+    transitions:
+      take: { kind: initial, to: WAITING, required_inputs: [slot], optional_inputs: [lapsed], description: Takes it. }
+      confirm: { kind: external, from: [WAITING], to: HELD, description: Confirms it. }
+      pause: { kind: external, from: [HELD], to: PAUSED, description: Pauses it. }
+      resume: { kind: external, from: [PAUSED], to: HELD, description: Resumes it. }
+      release: { kind: external, from: [HELD], to: RELEASED, description: Releases it. }
+      withdraw: { kind: external, from: [WAITING], to: WITHDRAWN, description: Withdraws it. }
+      kept: { kind: internal, from: [HELD], description: Keeps it as its slot goes. }
+"""
+
+
+def test_a_follows_where_selects_its_followers_alike(tee):
+    """A follow clause's where selects the followers it drives (ADR-0295),
+    alike on both backends, every answer compared: a held hold released, a
+    lapsed one kept in its state and a waiting one withdrawn, each read whole
+    after; a paused hold no clause selects, and a held one whose `lapsed` is
+    unknown, refusing the cancel `Hold.slot_followed`, `dependent`, naming
+    it, the slot left open; and a limit of one counting only the holds its
+    clause selects, two past it `over_limit`."""
+    tee.module = "hub and holds (a follow's where)"
+    before = len(tee.found)
+    op = {"id": "operator"}
+    loaded = tee.post("/sandbox/load", {"files": [{"name": "hub.yaml", "text": SELECTED_HUB},
+                                                   {"name": "holds.yaml", "text": SELECTED_HOLDS}]})
+    assert loaded["loaded"], loaded
+    tee.post("/sandbox/reset", {})
+
+    def made(t, xn, inputs):
+        v = tee.post("/v1/request", {"actor": op, "type": t, "transition": xn, "inputs": inputs})
+        assert v["kind"] == "satisfied", v
+        return v["object_id"]
+
+    def act(oid, xn):
+        return tee.post("/v1/request", {"actor": op, "object_id": oid, "transition": xn, "inputs": {}})
+
+    def hold(slot, lapsed=None, then=()):
+        h = made("Hold", "take", {"slot": slot, **({} if lapsed is None else {"lapsed": lapsed})})
+        for x in then:
+            assert act(h, x)["kind"] == "satisfied"
+        return h
+
+    def state(oid):
+        return tee.post("/v1/get", {"actor": op, "id": oid})["state"]
+
+    a = made("Slot", "open", {"label": "A"})
+    held, lapsed, waiting = hold(a, False, ["confirm"]), hold(a, True, ["confirm"]), hold(a)
+    v = act(a, "cancel")
+    assert v["kind"] == "satisfied" and len(v["events"]) == 4, v
+    assert [state(o) for o in (a, held, lapsed, waiting)] == ["CANCELLED", "RELEASED", "HELD", "WITHDRAWN"]
+    for oid in (held, lapsed, waiting):
+        tee.post("/v1/history", {"actor": op, "id": oid})
+    for then in (["confirm", "pause"], ["confirm"]):
+        b = made("Slot", "open", {"label": "B"})
+        hold(b)
+        stray = hold(b, False if then[-1] == "pause" else None, then)
+        v = act(b, "cancel")
+        assert (v["kind"], v["clause"], v["remedy"], v["objects"]) == (
+            "unsatisfied", "Hold.slot_followed", "dependent", [stray]), v
+        assert state(b) == "OPEN"
+    c = made("Slot", "open", {"label": "C"})
+    hold(c, False, ["confirm"]), hold(c), hold(c)
+    assert act(c, "cancel")["kind"] == "satisfied"
+    d = made("Slot", "open", {"label": "D"})
+    hold(d, False, ["confirm"]), hold(d, False, ["confirm"])
+    v = act(d, "cancel")
+    assert (v["kind"], v["loop"], v["bound"]) == ("over_limit", "the follow on Hold.slot", 1), v
+    assert tee.found[before:] == [], tee.found[before:]
+
+
 # a slot whose contact is personal, its shifts parts its cancel cascades to
 # and its holds following its cancel, each copying the contact and the
 # cancel's reason into personal attributes of its own (the integrity

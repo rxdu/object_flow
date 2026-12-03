@@ -2038,7 +2038,9 @@ def follows_errors(doc, library):
                 out += [(where, "names", f"{tn}.{an} passes '{i}' to {tn}.{ct}, which takes no input '{i}'") for i in sorted(given - taken(taken_x))]
                 out += [(where, "names", f"{tn}.{an} follows to {tn}.{ct} without the input '{i}', which it requires")
                         for i in sorted(required_input_names(taken_x) - given) if "default" not in ((taken_x.get("inputs") or {}).get(i) or {})]
-                read = sorted({n for e in (c.get("inputs") or {}).values() for n in input_reads(str(e))})
+                exprs = list((c.get("inputs") or {}).values()) + ([c["where"]] if "where" in c else [])
+                read = sorted({n for e in exprs for n in input_reads(str(e))})
+                optional = set()
                 for w in c["on"]:
                     trigger = theirs.get(w)
                     if trigger is None or trigger["kind"] in ("initial", "erasure"):
@@ -2046,6 +2048,17 @@ def follows_errors(doc, library):
                     out += [(where, "names", f"{tn}.{an}'s follow reads inputs.{n}, which {target}.{w} does not take; a follow "
                                              "reads an input every transition in its on takes (ADR-0292)")
                             for n in read if n not in taken(trigger)]
+                    optional |= {i for i, sp in (trigger.get("inputs") or {}).items() if sp.get("optional") and "default" not in sp}
+                    optional |= set(trigger.get("optional_inputs") or [])
+                # an input optional in any transition of on is read in a where only as its whole, as a loop's filter
+                # reads one (the model's check 48, ADR-0295 decision 8)
+                text = " ".join(str(c.get("where", "")).split())
+                for n in sorted(optional):
+                    if text != f"inputs.{n}" and re.search(rf"\binputs\.{n}\b", text):
+                        out.append((where + ("where",), "names",
+                                    f"{tn}.{an}'s follow reads the optional input '{n}' inside a larger expression of its where, "
+                                    "which makes the selection conditional; declare one transition per case, each taking the "
+                                    "input it needs (DESIGN.md §5.4; the model's check 48)"))
     return out
 
 
@@ -4397,6 +4410,19 @@ def expression_type_errors(doc, library):
         for a, spec in (t.get("attributes") or {}).items():
             if isinstance(spec.get("unique"), dict) and "where" in spec["unique"] and not inherited(t, "attributes", a):
                 check(base + ("attributes", a, "unique", "where"), f"{tn}.{a}'s uniqueness condition", spec["unique"]["where"], tn, None, want=("bool",))
+            # a follows clause's where is a bool over the follower; one reading inputs is typed with each transition in
+            # its on, whose declared inputs they are, as a condition is with each transition it guards (ADR-0295)
+            target = str(spec.get("reference", "")).rstrip("[]")
+            for i, c in enumerate(spec.get("follows") or [] if not inherited(t, "attributes", a) else []):
+                if not isinstance(c, dict) or "where" not in c:
+                    continue
+                where, before = base + ("attributes", a, "follows", i, "where"), len(out)
+                check(where, f"{tn}.{a}'s follow", c["where"], tn, None, want=("bool",))
+                for w in c.get("on") or [] if len(out) == before and input_reads(str(c["where"])) else []:
+                    trigger = ((kinds.get(target) or {}).get("transitions") or {}).get(w)
+                    if trigger is not None and len(out) == before:
+                        check(where, f"{tn}.{a}'s follow, on {target}.{w},", c["where"], tn,
+                              {"inputs": trigger.get("inputs") or {}}, want=("bool",))
         for xn, x in (t.get("transitions") or {}).items():
             for st, kind, path, _depth in walk(x.get("effect")):
                 where = base + ("transitions", xn, "effect") + path
@@ -4825,6 +4851,10 @@ def read_errors(tn, t, categories=()):
              for sec in ("conditions", "invariants") for n, c in (t.get(sec) or {}).items()]
     exprs += [(("types", tn, "attributes", a, "unique", "where"), f"{tn}.{a}'s uniqueness condition", spec["unique"]["where"], members - REQUEST_ONLY)
               for a, spec in (t.get("attributes") or {}).items() if isinstance(spec.get("unique"), dict) and "where" in spec["unique"]]
+    # a follows clause's where is read over the follower, as a condition is (ADR-0295 decision 1)
+    exprs += [(("types", tn, "attributes", a, "follows", i, "where"), f"{tn}.{a}'s follow", c["where"], members)
+              for a, spec in (t.get("attributes") or {}).items() if isinstance(spec, dict)
+              for i, c in enumerate(spec.get("follows") or []) if isinstance(c, dict) and "where" in c]
     out = []
     for i, d in enumerate(derived):
         path = ("types", tn, "derived_attributes", d, "expression")
@@ -6538,6 +6568,19 @@ def unknowns(v, library):
                 out.append((("types", tn, "metrics", mn, "filter"), "unknown",
                             f"{mn}'s filter can be unknown through {said(why)}, which it never tests; a row it cannot decide "
                             "is left out"))
+        # a follows clause's where, read over the follower, as a loop's filter is (ADR-0295 decision 8)
+        for an, spec in (t.get("attributes") or {}).items():
+            for i, c in enumerate((spec or {}).get("follows") or [] if isinstance(spec, dict) else []):
+                if not isinstance(c, dict) or not c.get("where"):
+                    continue
+                r = OptionalReads(library, tn)
+                r.walk(flowexpr.parse(c["where"]), {})
+                why = {k: w for k, w in r.reads.items() if k not in r.tested}
+                if why:
+                    out.append((("types", tn, "attributes", an, "follows", i, "where"), "unknown",
+                                f"{tn}.{an}'s follow selects by what can be unknown, through {said(why)}, which it never "
+                                "tests; a follower it cannot decide is not selected, and one no clause selects refuses the "
+                                "request"))
     return out
 
 
@@ -6593,7 +6636,9 @@ def attribute_line(name, spec, observation=False, module=None, owner=None):
         for c in spec.get("follows") or []:
             on = c["on"][0] if len(c["on"]) == 1 else "{ " + ", ".join(c["on"]) + " }"
             args = ", ".join(f"{k} := {' '.join(str(v).split())}" for k, v in (c.get("inputs") or {}).items())
-            lines.append(f"     follows on {on} to {owner}.{c['transition']}" + (f"({args})" if args else "") + f" limit {c['limit']}")
+            where = f" where {' '.join(str(c['where']).split())}" if c.get("where") else ""
+            lines.append(f"     follows on {on}{where} to {owner}.{c['transition']}" + (f"({args})" if args else "")
+                         + f" limit {c['limit']}")
         return "\n  ".join(lines)
     if spec["type"] == "counter" and not observation:
         return f"counter {name}" + markings(spec)
@@ -7456,11 +7501,17 @@ def example_errors(doc, kinds, modules):
             def generated(k, t):
                 y = ((kinds.get(k) or {}).get("transitions") or {}).get(t) or {}
                 return GENERATED_GUARDS | {f"{a}_provided" for a in y.get("required_inputs", [])}
+            def selected(k, t):
+                # the clause a follower no follow with a where on k.t drives is refused with (ADR-0295 decision 2)
+                return {f"{fn}.{an}_followed" for fn, _ft, an, _i, c in followed_by(kinds).get((k, t), []) if "where" in c}
             bare = "." not in clause
             if bare and cn in (x.get("guards") or {}):
                 declared = conds.get(cn, {}).get("remedy")
                 if declared and declared != remedy and not asks(conds.get(cn)):
                     out.append((here + ("remedy",), "names", f"{tn}.{cn} declares the remedy {declared}, not {remedy}"))
+            elif not bare and any(clause in selected(k, t) for k, t in [(tn, xn)] + cascaded):
+                if remedy != "dependent":
+                    out.append((here + ("remedy",), "names", f"{clause} is refused with the remedy dependent, not {remedy}"))
             elif not bare and any(k == ct and (cn in guards(k, t) or cn in generated(k, t)) for k, t in cascaded):
                 if cn in conds and conds[cn].get("remedy") != remedy and not asks(conds[cn]):
                     out.append((here + ("remedy",), "names", f"{ct}.{cn} declares the remedy {conds[cn].get('remedy')}, not {remedy}"))
@@ -14378,6 +14429,154 @@ def follows_plants():
     return ok
 
 
+def follow_where_plants():
+    """A follow clause selects its followers by `where` (issue #123, ADR-0295). Run by the reference runner: a slot's
+    cancel releases a hold held and not lapsed, keeps one lapsed, withdraws one waiting, each clause in turn; a paused
+    hold, and a held one whose `lapsed` is unknown, no clause selects, refusing the cancel `Hold.slot_followed`; a limit
+    of one counts only the holds its clause selects; and a later clause reads the state an earlier one left. Refused
+    at step 3: a where reading an input the cancel does not take, one that is no bool, one reading a name the hold does
+    not declare, one reading an optional input inside a larger expression (check 48), one reading the actor (check 64,
+    through its text), and a where on a cascade clause (step 2). The unknown notice names a where reading `lapsed`."""
+    hub = (
+        "module: hub\ncategories: [live, closed]\ntypes:\n"
+        "  Slot:\n    description: A slot work is planned in.\n    tracking: record\n"
+        "    attributes:\n      label: { type: string, description: Its label. }\n"
+        "    states:\n      OPEN: { description: Open., category: live }\n"
+        "      CANCELLED: { description: Cancelled., category: closed, final: true }\n"
+        "    transitions:\n      open: { kind: initial, to: OPEN, required_inputs: [label], description: Opens it. }\n"
+        "      cancel:\n        kind: external\n        from: [OPEN]\n        to: CANCELLED\n        description: Cancels it.\n"
+        "        inputs:\n          why: { type: string, optional: true, description: Why it is cancelled. }\n")
+    released = "          - { on: [cancel], where: 'state == HELD and not lapsed', transition: release, limit: 1 }\n"
+    kept = "          - { on: [cancel], where: 'state == HELD and lapsed', transition: kept, limit: 5 }\n"
+    withdrawn = "          - { on: [cancel], where: 'state == WAITING', transition: withdraw, limit: 5 }\n"
+    holds = (
+        "module: holds\nimports: { hub: [Slot] }\ncategories: [live, closed]\ntypes:\n"
+        "  Hold:\n    description: A hold on a slot.\n    tracking: record\n"
+        "    attributes:\n      slot:\n        reference: Slot\n        description: The slot held.\n        follows:\n"
+        + released + kept + withdrawn +
+        "      lapsed: { type: bool, optional: true, description: Whether its window has passed. }\n"
+        "    states:\n      WAITING: { description: Waiting to be confirmed., category: live }\n"
+        "      HELD: { description: Held., category: live }\n"
+        "      PAUSED: { description: Paused., category: live }\n"
+        "      RELEASED: { description: Released., category: closed, final: true }\n"
+        "      WITHDRAWN: { description: Withdrawn., category: closed, final: true }\n"
+        "    transitions:\n"
+        "      take: { kind: initial, to: WAITING, required_inputs: [slot], optional_inputs: [lapsed], description: Takes it. }\n"
+        "      confirm: { kind: external, from: [WAITING], to: HELD, description: Confirms it. }\n"
+        "      pause: { kind: external, from: [HELD], to: PAUSED, description: Pauses it. }\n"
+        "      resume: { kind: external, from: [PAUSED], to: HELD, description: Resumes it. }\n"
+        "      release: { kind: external, from: [HELD], to: RELEASED, description: Releases it. }\n"
+        "      withdraw: { kind: external, from: [WAITING], to: WITHDRAWN, description: Withdraws it. }\n"
+        "      kept: { kind: internal, from: [HELD], description: Keeps it as its slot goes. }\n")
+
+    def p(text, old, new):
+        assert text.count(old) == 1, old
+        return text.replace(old, new, 1)
+
+    def take(alias, lapsed=None, then=()):
+        given = f", lapsed: {str(lapsed).lower()}" if lapsed is not None else ""
+        return (f"      - request: {{ type: Hold, transition: take, as: {alias}, inputs: {{ slot: a{given} }} }}\n"
+                + "".join(f"      - request: {{ object: {alias}, transition: {t} }}\n" for t in then))
+
+    def example(name, holds_taken, expect):
+        return (f"  {name}:\n    description: {name.replace('_', ' ').capitalize()}.\n    steps:\n"
+                "      - request: { type: Slot, transition: open, as: a, inputs: { label: A } }\n" + holds_taken
+                + "    request: { object: a, transition: cancel }\n" + f"    expect: {expect}\n")
+    examples = "examples_for: holds\nexamples:\n" + "".join([
+        example("each_hold_is_driven_by_its_where",
+                take("h1", False, ["confirm"]) + take("h2", True, ["confirm"]) + take("h3"),
+                "{ verdict: applied, state: CANCELLED, cascaded: [Hold.release, Hold.kept, Hold.withdraw] }"),
+        example("a_paused_hold_no_clause_selects_refuses",
+                take("h1", False, ["confirm", "pause"]), "{ verdict: unsatisfied, clause: Hold.slot_followed, remedy: dependent }"),
+        example("a_hold_whose_where_is_unknown_is_not_selected",
+                take("h1", None, ["confirm"]), "{ verdict: unsatisfied, clause: Hold.slot_followed, remedy: dependent }"),
+        example("the_limit_counts_only_the_holds_selected",
+                take("h1", False, ["confirm"]) + take("h3") + take("h4"),
+                "{ verdict: applied, state: CANCELLED, cascaded: [Hold.release, Hold.withdraw, Hold.withdraw] }"),
+        example("two_holds_past_the_limit_refuse",
+                take("h1", False, ["confirm"]) + take("h2", False, ["confirm"]), "{ verdict: over_limit }"),
+    ])
+    # a later clause reads the state an earlier one left: confirming a waiting hold, then releasing every held one
+    chained = p(holds, released + kept + withdrawn,
+                "          - { on: [cancel], where: 'state == WAITING', transition: confirm, limit: 5 }\n"
+                "          - { on: [cancel], where: state == HELD, transition: release, limit: 5 }\n"
+                "          - { on: [cancel], where: state == PAUSED, transition: resume, limit: 5 }\n")
+    chained_examples = "examples_for: holds\nexamples:\n" + example(
+        "a_hold_confirmed_by_one_clause_is_released_by_the_next", take("h1"),
+        "{ verdict: applied, state: CANCELLED, cascaded: [Hold.confirm, Hold.release] }")
+    two = [("hub.yaml", hub)]
+    box = (
+        "module: box\ncategories: [live, closed]\ntypes:\n"
+        "  Box:\n    description: A box of items.\n    tracking: record\n"
+        "    attributes:\n      items:\n        reference: 'Item[]'\n        aggregation: composite\n        opposite: box\n"
+        "        description: Its items.\n        cascade:\n"
+        "          - { on: [close], where: state == IN, transition: close, limit: 5 }\n"
+        "    states:\n      OPEN: { description: Open., category: live }\n"
+        "      CLOSED: { description: Closed., category: closed, final: true }\n"
+        "    transitions:\n      open: { kind: initial, to: OPEN, description: Opens it. }\n"
+        "      add_item:\n        kind: internal\n        from: [OPEN]\n        description: Adds an item.\n"
+        "        effect:\n          - create: { type: Item, transition: make, inputs: { box: this } }\n"
+        "      close: { kind: external, from: [OPEN], to: CLOSED, description: Closes it. }\n"
+        "  Item:\n    description: An item in a box.\n    tracking: record\n"
+        "    attributes:\n      box: { reference: Box, opposite: items, description: Its box. }\n"
+        "    states:\n      IN: { description: In., category: live }\n"
+        "      OUT: { description: Out., category: closed, final: true }\n"
+        "    transitions:\n"
+        "      make: { kind: initial, to: IN, required_inputs: [box], only_via: [Box.add_item], description: Makes it. }\n"
+        "      close: { kind: external, from: [IN], to: OUT, description: Closes it. }\n")
+    cases = [
+        ("its examples run by the reference runner", two + [("holds.yaml", holds), ("holds.examples.yaml", examples)], []),
+        ("a later clause reading what an earlier one left",
+         two + [("holds.yaml", chained), ("holds.examples.yaml", chained_examples)], []),
+        ("reading an input the cancel does not take",
+         two + [("holds.yaml", p(holds, "where: 'state == WAITING'", "where: 'state == WAITING and inputs.urgent'"))],
+         [("holds.yaml", "names", "Hold.slot's follow reads inputs.urgent, which Slot.cancel does not take; a follow reads an "
+                                  "input every transition in its on takes (ADR-0292)")]),
+        ("no bool", two + [("holds.yaml", p(holds, "where: 'state == WAITING'", "where: slot.label"))],
+         [("holds.yaml", "names", "Hold.slot's follow does not type: it is a string, not a bool (the model's check 24)")]),
+        ("reading a name the hold does not declare",
+         two + [("holds.yaml", p(holds, "where: 'state == WAITING'", "where: 'state == WAITING and urgent'"))],
+         [("holds.yaml", "names", "Hold.slot's follow reads 'urgent', which Hold does not declare")]),
+        ("reading an optional input inside a larger expression",
+         two + [("holds.yaml", p(holds, "where: 'state == WAITING'", "where: 'state == WAITING and inputs.why == \"late\"'"))],
+         [("holds.yaml", "names", "Hold.slot's follow reads the optional input 'why' inside a larger expression of its "
+                                  "where, which makes the selection conditional; declare one transition per case, each "
+                                  "taking the input it needs (DESIGN.md §5.4; the model's check 48)")]),
+        ("a where on a cascade clause", [("box.yaml", box)],
+         [("box.yaml", "schema", "Additional properties are not allowed ('where' was unexpected)")]),
+    ]
+    ok = True
+    for name, files, want in cases:
+        found, _notes = check(files)
+        got = sorted((x[0], x[3], x[4]) for x in found)
+        hit = got == sorted(want)
+        ok &= hit
+        print(f"  a follow's where, {name}: {'as expected' if hit else 'NOT: ' + str(got)}")
+    # the actor read in a where, refused at step 4 through its text (check 64)
+    name = "reading the actor"
+    found, _notes = check(two + [("holds.yaml", p(holds, "where: 'state == WAITING'", "where: 'actor.kind == human'"))])
+    hit = [x[3] for x in found] == ["check 64"]
+    ok &= hit
+    print(f"  a follow's where reading the actor: {'refused by check 64' if hit else 'NOT: ' + str(found)}")
+    # an unknown where is noticed, naming what it never tests
+    name = "an optional attribute read, noticed"
+    _found, notes = check(two + [("holds.yaml", holds)])
+    hit = sorted(x[4] for x in notes if x[3] == "unknown") == sorted(
+        f"Hold.slot's follow selects by what can be unknown, through lapsed ({why}), which it never tests; a follower "
+        "it cannot decide is not selected, and one no clause selects refuses the request" for why in ("Hold.lapsed is optional",) * 2)
+    ok &= hit
+    print(f"  a follow's where reading an optional attribute: {'noticed' if hit else 'NOT: ' + str(notes)}")
+    # each wrong expectation found by the reference runner: the order, the refusal, the limit, and the chained clause
+    for old, new in (("cascaded: [Hold.release, Hold.kept, Hold.withdraw]", "cascaded: [Hold.withdraw, Hold.release, Hold.kept]"),
+                     ("{ verdict: over_limit }", "{ verdict: applied, state: CANCELLED }")):
+        name = f"expecting {new}"
+        found, _notes = check(two + [("holds.yaml", holds), ("holds.examples.yaml", p(examples, old, new))])
+        hit = [x[3] for x in found] == ["example"]
+        ok &= hit
+        print(f"  a follow's where run by the reference runner, expecting {new}: {'found' if hit else 'NOT: ' + str(found)}")
+    return ok
+
+
 def reached_state_plants():
     """An applied example states a state its request may leave its object in: one the transition leaves it in, or the
     target of a transition of its type the request reaches by a follow, a call or a creation, any of which may act back
@@ -15293,6 +15492,7 @@ def main():
     ok &= each_plants()
     ok &= follows_plants()
     ok &= reached_state_plants()
+    ok &= follow_where_plants()
     ok &= history_plants()
     ok &= history_pair_plants()
     ok &= type_loop_plants()

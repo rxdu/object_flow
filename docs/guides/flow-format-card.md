@@ -204,7 +204,7 @@ Exactly one of `type` and `reference`; `[]` after either makes a set, never opti
 | `aggregation` | `composite`: the referenced objects are parts, created `only_via` the whole | 4.3 |
 | `cascade` | on a composite end, clauses `{ on: [<transition>], transition: <part's>, inputs: { … }, limit: <n> }` | 4.3 |
 | `survives` | on a composite end, `true` or the final transitions the parts outlive; each final transition of the whole is covered by a cascade or this | 4.3 |
-| `follows` | on a single reference with no `opposite`, clauses `{ on: [<transition of the type it refers to>], transition: <its own>, inputs: { … }, limit: <n> }`: each object holding it takes `transition` when the object it refers to takes one in `on` | 4.3 |
+| `follows` | on a single reference with no `opposite`, clauses `{ on: [<transition of the type it refers to>], where: <expr>, transition: <its own>, inputs: { … }, limit: <n> }`: each object holding it that `where` holds for, every one where it has none, takes `transition` when the object it refers to takes one in `on`; a live one no clause selects refuses, `<Type>.<reference>_followed` | 4.3 |
 | `optional` | `true` if it may be without a value | 4.3 |
 | `default` | a literal, a qualified value or `now`, given at creation when not an input | 4.17 |
 | `identifier` | minted at creation: `sequence`, `format` (`{n}`, `{n:5}`, `{<attribute>}`, `[ … ]` around an optional segment) and `scope` | 4.12 |

@@ -1,0 +1,37 @@
+module: box
+categories: [live, closed]
+types:
+  Box:
+    description: A box of items.
+    tracking: record
+    attributes:
+      items:
+        reference: 'Item[]'
+        aggregation: composite
+        opposite: box
+        description: Its items.
+        cascade:
+          - { on: [close], where: state == IN, transition: close, limit: 5 }
+    states:
+      OPEN: { description: Open., category: live }
+      CLOSED: { description: Closed., category: closed, final: true }
+    transitions:
+      open: { kind: initial, to: OPEN, description: Opens it. }
+      add_item:
+        kind: internal
+        from: [OPEN]
+        description: Adds an item.
+        effect:
+          - create: { type: Item, transition: make, inputs: { box: this } }
+      close: { kind: external, from: [OPEN], to: CLOSED, description: Closes it. }
+  Item:
+    description: An item in a box.
+    tracking: record
+    attributes:
+      box: { reference: Box, opposite: items, description: Its box. }
+    states:
+      IN: { description: In., category: live }
+      OUT: { description: Out., category: closed, final: true }
+    transitions:
+      make: { kind: initial, to: IN, required_inputs: [box], only_via: [Box.add_item], description: Makes it. }
+      close: { kind: external, from: [IN], to: OUT, description: Closes it. }

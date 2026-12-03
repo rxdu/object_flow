@@ -1445,6 +1445,18 @@ fn expect_errors(
                         .iter()
                         .any(|a| format!("{a}_provided") == cn)
             };
+            // the clause a follower no follow with a where on k.t drives is
+            // refused with (ADR-0295 decision 2)
+            let followed = super::names::followed_by(kinds);
+            let selected = |k: &str, t: &str| {
+                followed
+                    .get(&(k.to_string(), t.to_string()))
+                    .into_iter()
+                    .flatten()
+                    .any(|(fname, _ft, an, _i, fc)| {
+                        fc.get("where").is_some() && format!("{fname}.{an}_followed") == clause
+                    })
+            };
             let bare = !clause.contains('.');
             if bare && obj(x, "guards").contains_key(&cn) {
                 let declared = conds
@@ -1459,6 +1471,14 @@ fn expect_errors(
                         ext(here, segs!["remedy"]),
                         "names",
                         format!("{tn}.{cn} declares the remedy {d}, not {remedy}"),
+                    ));
+                }
+            } else if !bare && (selected(tn, xn) || cascaded.iter().any(|(k, t)| selected(k, t))) {
+                if remedy != "dependent" {
+                    c.out.push(finding(
+                        ext(here, segs!["remedy"]),
+                        "names",
+                        format!("{clause} is refused with the remedy dependent, not {remedy}"),
                     ));
                 }
             } else if !bare

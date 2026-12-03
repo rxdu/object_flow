@@ -1,0 +1,9 @@
+examples_for: holds
+examples:
+  a_hold_confirmed_by_one_clause_is_released_by_the_next:
+    description: A hold confirmed by one clause is released by the next.
+    steps:
+      - request: { type: Slot, transition: open, as: a, inputs: { label: A } }
+      - request: { type: Hold, transition: take, as: h1, inputs: { slot: a } }
+    request: { object: a, transition: cancel }
+    expect: { verdict: applied, state: CANCELLED, cascaded: [Hold.confirm, Hold.release] }
