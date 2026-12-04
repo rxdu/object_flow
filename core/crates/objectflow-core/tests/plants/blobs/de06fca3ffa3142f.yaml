@@ -1,0 +1,10 @@
+examples_for: holds
+examples:
+  a_lowered_rack_drops_its_slot_and_releases_its_hold:
+    description: A lowered rack drops its slot and releases its hold, each told why by the rack's label.
+    steps:
+      - request: { type: Rack, transition: raise, as: r, inputs: { label: north } }
+      - request: { object: r, transition: stand }
+      - request: { type: Hold, transition: take, as: h, inputs: { rack: r } }
+    request: { object: r, transition: lower }
+    expect: { verdict: applied, state: DOWN, cascaded: [Slot.drop, Hold.release] }

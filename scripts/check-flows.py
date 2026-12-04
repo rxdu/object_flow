@@ -4855,6 +4855,13 @@ def read_errors(tn, t, categories=()):
     exprs += [(("types", tn, "attributes", a, "follows", i, "where"), f"{tn}.{a}'s follow", c["where"], members)
               for a, spec in (t.get("attributes") or {}).items() if isinstance(spec, dict)
               for i, c in enumerate(spec.get("follows") or []) if isinstance(c, dict) and "where" in c]
+    # a cascade's inputs are read over the whole, and a follow's over the follower, as the type's other expressions are
+    # (flow-format.md §4.3, D709)
+    exprs += [(("types", tn, sec, a, kind, i, "inputs", k), f"{tn}.{a}'s {word}", e, members)
+              for sec in ("attributes", "inherited_parts") for a, spec in (t.get(sec) or {}).items() if isinstance(spec, dict)
+              for kind, word in (("cascade", "cascade"), ("follows", "follow"))
+              for i, c in enumerate(spec.get(kind) or []) if isinstance(c, dict)
+              for k, e in (c["inputs"] if isinstance(c.get("inputs"), dict) else {}).items()]
     out = []
     for i, d in enumerate(derived):
         path = ("types", tn, "derived_attributes", d, "expression")
@@ -14577,6 +14584,115 @@ def follow_where_plants():
     return ok
 
 
+def clause_input_plants():
+    """A cascade's inputs are read over the whole, and a follow's over the follower, as each type's other expressions
+    are (flow-format.md §4.3, D709). Run by the reference runner: a rack's lower drops its slot with the rack's label,
+    and releases a hold with its rack's label read through the reference. Refused at step 3: a cascade's input reading
+    a name the rack does not declare, and one reading the slot's own member; a follow's input reading a name the hold
+    does not declare, and one reading the rack's member bare; and an inherited part's cascade reading a name the robot
+    does not declare, where one reading the base's attribute is clean."""
+    hub = (
+        "module: hub\ncategories: [live, closed]\ntypes:\n"
+        "  Rack:\n    description: A rack slots stand in.\n    tracking: record\n"
+        "    attributes:\n      label: { type: string, description: Its label. }\n"
+        "      slots:\n        reference: 'Slot[]'\n        aggregation: composite\n        opposite: rack\n"
+        "        description: Its slots.\n"
+        "        cascade: [ { on: [lower], transition: drop, inputs: { why: label }, limit: 10 } ]\n"
+        "    states:\n      UP: { description: Up., category: live }\n"
+        "      DOWN: { description: Down., category: closed, final: true }\n"
+        "    transitions:\n      raise: { kind: initial, to: UP, required_inputs: [label], description: Raises it. }\n"
+        "      stand: { kind: internal, from: [UP], effect: [ { create: { type: Slot, transition: open, inputs: { rack: this } } } ], "
+        "description: Stands a slot in it. }\n"
+        "      lower: { kind: external, from: [UP], to: DOWN, description: Lowers it. }\n"
+        "  Slot:\n    description: A slot in a rack.\n    tracking: record\n"
+        "    attributes:\n      rack: { reference: Rack, opposite: slots, description: Its rack. }\n"
+        "      why: { type: string, optional: true, description: Why it was dropped. }\n"
+        "    states:\n      OPEN: { description: Open., category: live }\n"
+        "      DROPPED: { description: Dropped., category: closed, final: true }\n"
+        "    transitions:\n"
+        "      open: { kind: initial, to: OPEN, required_inputs: [rack], only_via: [Rack.stand], description: Opens it. }\n"
+        "      drop: { kind: external, from: [OPEN], to: DROPPED, required_inputs: [why], description: Drops it. }\n")
+    holds = (
+        "module: holds\nimports: { hub: [Rack] }\ncategories: [live, closed]\ntypes:\n"
+        "  Hold:\n    description: A hold on a rack.\n    tracking: record\n"
+        "    attributes:\n      rack:\n        reference: Rack\n        description: The rack held.\n"
+        "        follows: [ { on: [lower], transition: release, inputs: { why: rack.label }, limit: 5 } ]\n"
+        "      why: { type: string, optional: true, description: Why it was released. }\n"
+        "    states:\n      HELD: { description: Held., category: live }\n"
+        "      RELEASED: { description: Released., category: closed, final: true }\n"
+        "    transitions:\n      take: { kind: initial, to: HELD, required_inputs: [rack], description: Takes it. }\n"
+        "      release: { kind: external, from: [HELD], to: RELEASED, required_inputs: [why], description: Releases it. }\n")
+    examples = (
+        "examples_for: holds\nexamples:\n"
+        "  a_lowered_rack_drops_its_slot_and_releases_its_hold:\n"
+        "    description: A lowered rack drops its slot and releases its hold, each told why by the rack's label.\n"
+        "    steps:\n"
+        "      - request: { type: Rack, transition: raise, as: r, inputs: { label: north } }\n"
+        "      - request: { object: r, transition: stand }\n"
+        "      - request: { type: Hold, transition: take, as: h, inputs: { rack: r } }\n"
+        "    request: { object: r, transition: lower }\n"
+        "    expect: { verdict: applied, state: DOWN, cascaded: [Slot.drop, Hold.release] }\n")
+    fleet = (
+        "module: fleet\ncategories: [live, closed]\ntypes:\n"
+        "  Asset:\n    description: An asset.\n    abstract: true\n    tracking: record\n"
+        "    attributes:\n      serial: { type: string, description: Its serial. }\n"
+        "      pieces: { reference: 'Piece[]', opposite: asset, aggregation: composite, description: Its pieces. }\n"
+        "  Robot:\n    description: A robot.\n    extends: Asset\n    tracking: record\n"
+        "    inherited_parts:\n      pieces: { cascade: [ { on: [retire], transition: drop, inputs: { why: serial }, limit: 10 } ] }\n"
+        "    states:\n      UP: { description: Up., category: live }\n"
+        "      GONE: { description: Gone., category: closed, final: true }\n"
+        "    transitions:\n      make: { kind: initial, to: UP, required_inputs: [serial], description: Makes it. }\n"
+        "      fit: { kind: internal, from: [UP], effect: [ { create: { type: Piece, transition: fit, inputs: { asset: this } } } ], "
+        "description: Fits a piece. }\n"
+        "      retire: { kind: external, from: [UP], to: GONE, description: Retires it. }\n"
+        "  Piece:\n    description: A piece of an asset.\n    tracking: record\n"
+        "    attributes:\n      asset: { reference: Asset, opposite: pieces, description: Its asset. }\n"
+        "      why: { type: string, optional: true, description: Why it was dropped. }\n"
+        "    states:\n      IN: { description: In., category: live }\n"
+        "      OUT: { description: Out., category: closed, final: true }\n"
+        "    transitions:\n"
+        "      fit: { kind: initial, to: IN, required_inputs: [asset], only_via: [Robot.fit], description: Fits it. }\n"
+        "      drop: { kind: external, from: [IN], to: OUT, required_inputs: [why], description: Drops it. }\n")
+
+    def p(text, old, new):
+        assert text.count(old) == 1, old
+        return text.replace(old, new, 1)
+    two = [("hub.yaml", hub), ("holds.yaml", holds)]
+    cases = [
+        ("its example run by the reference runner", two + [("holds.examples.yaml", examples)], []),
+        ("a cascade reading a name the rack does not declare",
+         [("hub.yaml", p(hub, "inputs: { why: label }", "inputs: { why: nosuch.label }")), ("holds.yaml", holds)],
+         [("hub.yaml", "names", "Rack.slots's cascade reads 'nosuch', which Rack does not declare")]),
+        ("a cascade reading the slot's own member",
+         [("hub.yaml", p(hub, "inputs: { why: label }", "inputs: { why: rack.label }")), ("holds.yaml", holds)],
+         [("hub.yaml", "names", "Rack.slots's cascade reads 'rack', which Rack does not declare")]),
+        ("a follow reading a name the hold does not declare",
+         [("hub.yaml", hub), ("holds.yaml", p(holds, "inputs: { why: rack.label }", "inputs: { why: missing }"))],
+         [("holds.yaml", "names", "Hold.rack's follow reads 'missing', which Hold does not declare")]),
+        ("a follow reading the rack's member bare",
+         [("hub.yaml", hub), ("holds.yaml", p(holds, "inputs: { why: rack.label }", "inputs: { why: label }"))],
+         [("holds.yaml", "names", "Hold.rack's follow reads 'label', which Hold does not declare")]),
+        ("an inherited part's cascade reading the base's attribute", [("fleet.yaml", fleet)], []),
+        ("an inherited part's cascade reading a name the robot does not declare",
+         [("fleet.yaml", p(fleet, "inputs: { why: serial }", "inputs: { why: badge }"))],
+         [("fleet.yaml", "names", "Robot.pieces's cascade reads 'badge', which Robot does not declare")]),
+    ]
+    ok = True
+    for name, files, want in cases:
+        found, _notes = check(files)
+        got = sorted((x[0], x[3], x[4]) for x in found)
+        hit = got == sorted(want)
+        ok &= hit
+        print(f"  a clause's inputs, {name}: {'as expected' if hit else 'NOT: ' + str(got)}")
+    # a wrong expectation found by the reference runner: the order the slot and the hold are driven in
+    name = "expecting the hold driven first"
+    found, _notes = check(two + [("holds.examples.yaml", p(examples, "cascaded: [Slot.drop, Hold.release]",
+                                                           "cascaded: [Hold.release, Slot.drop]"))])
+    hit = [x[3] for x in found] == ["example"]
+    ok &= hit
+    print(f"  a clause's inputs run by the reference runner, expecting the hold first: {'found' if hit else 'NOT: ' + str(found)}")
+    return ok
+
 def reached_state_plants():
     """An applied example states a state its request may leave its object in: one the transition leaves it in, or the
     target of a transition of its type the request reaches by a follow, a call or a creation, any of which may act back
@@ -15493,6 +15609,7 @@ def main():
     ok &= follows_plants()
     ok &= reached_state_plants()
     ok &= follow_where_plants()
+    ok &= clause_input_plants()
     ok &= history_plants()
     ok &= history_pair_plants()
     ok &= type_loop_plants()

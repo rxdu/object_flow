@@ -38401,6 +38401,290 @@
   "could_violate": {}
  },
  {
+  "label": "clause_input_plants: its example run by the reference runner",
+  "files": [
+   [
+    "hub.yaml",
+    "aa4564685aa1c298"
+   ],
+   [
+    "holds.yaml",
+    "d4a173ae2d827fea"
+   ],
+   [
+    "holds.examples.yaml",
+    "de06fca3ffa3142f"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.examples.yaml",
+    2,
+    "notice",
+    "coverage",
+    "no example requests 2 transitions of holds as the request under test, which only a setup, a step or an expected cascade takes: Hold.release, Hold.take"
+   ],
+   [
+    "hub.yaml",
+    14,
+    "notice",
+    "unbounded_reach",
+    "Rack.slots's cascade on lower takes at most 10 of it, and no invariant of Rack holds it to 10: past 10, each is refused over_limit, and an object holding more can never take it; declare one such as count(x in slots) <= 10 (ADR-0201)"
+   ]
+  ],
+  "analysed": {
+   "Hold": [
+    0,
+    0
+   ],
+   "Rack": [
+    0,
+    0
+   ],
+   "Slot": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "clause_input_plants: a cascade reading a name the rack does not declare",
+  "files": [
+   [
+    "hub.yaml",
+    "4b9ad6df33dbe10f"
+   ],
+   [
+    "holds.yaml",
+    "d4a173ae2d827fea"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "hub.yaml",
+    14,
+    "fatal",
+    "names",
+    "Rack.slots's cascade reads 'nosuch', which Rack does not declare"
+   ],
+   [
+    "hub.yaml",
+    14,
+    "notice",
+    "unbounded_reach",
+    "Rack.slots's cascade on lower takes at most 10 of it, and no invariant of Rack holds it to 10: past 10, each is refused over_limit, and an object holding more can never take it; declare one such as count(x in slots) <= 10 (ADR-0201)"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "clause_input_plants: a cascade reading the slot's own member",
+  "files": [
+   [
+    "hub.yaml",
+    "4a627a4e1e12cad6"
+   ],
+   [
+    "holds.yaml",
+    "d4a173ae2d827fea"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "hub.yaml",
+    14,
+    "fatal",
+    "names",
+    "Rack.slots's cascade reads 'rack', which Rack does not declare"
+   ],
+   [
+    "hub.yaml",
+    14,
+    "notice",
+    "unbounded_reach",
+    "Rack.slots's cascade on lower takes at most 10 of it, and no invariant of Rack holds it to 10: past 10, each is refused over_limit, and an object holding more can never take it; declare one such as count(x in slots) <= 10 (ADR-0201)"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "clause_input_plants: a follow reading a name the hold does not declare",
+  "files": [
+   [
+    "hub.yaml",
+    "aa4564685aa1c298"
+   ],
+   [
+    "holds.yaml",
+    "1b3c760245de7542"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.yaml",
+    12,
+    "fatal",
+    "names",
+    "Hold.rack's follow reads 'missing', which Hold does not declare"
+   ],
+   [
+    "hub.yaml",
+    14,
+    "notice",
+    "unbounded_reach",
+    "Rack.slots's cascade on lower takes at most 10 of it, and no invariant of Rack holds it to 10: past 10, each is refused over_limit, and an object holding more can never take it; declare one such as count(x in slots) <= 10 (ADR-0201)"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "clause_input_plants: a follow reading the rack's member bare",
+  "files": [
+   [
+    "hub.yaml",
+    "aa4564685aa1c298"
+   ],
+   [
+    "holds.yaml",
+    "5b86aee81283eaf7"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.yaml",
+    12,
+    "fatal",
+    "names",
+    "Hold.rack's follow reads 'label', which Hold does not declare"
+   ],
+   [
+    "hub.yaml",
+    14,
+    "notice",
+    "unbounded_reach",
+    "Rack.slots's cascade on lower takes at most 10 of it, and no invariant of Rack holds it to 10: past 10, each is refused over_limit, and an object holding more can never take it; declare one such as count(x in slots) <= 10 (ADR-0201)"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "clause_input_plants: an inherited part's cascade reading the base's attribute",
+  "files": [
+   [
+    "fleet.yaml",
+    "11e9d997584c21eb"
+   ]
+  ],
+  "previous": {},
+  "findings": [],
+  "analysed": {
+   "Piece": [
+    0,
+    0
+   ],
+   "Robot": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "clause_input_plants: an inherited part's cascade reading a name the robot does not declare",
+  "files": [
+   [
+    "fleet.yaml",
+    "e5e8f7d5c5514658"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "fleet.yaml",
+    16,
+    "fatal",
+    "names",
+    "Robot.pieces's cascade reads 'badge', which Robot does not declare"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "clause_input_plants: expecting the hold driven first",
+  "files": [
+   [
+    "hub.yaml",
+    "aa4564685aa1c298"
+   ],
+   [
+    "holds.yaml",
+    "d4a173ae2d827fea"
+   ],
+   [
+    "holds.examples.yaml",
+    "44222af596d961c5"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.examples.yaml",
+    2,
+    "notice",
+    "coverage",
+    "no example requests 2 transitions of holds as the request under test, which only a setup, a step or an expected cascade takes: Hold.release, Hold.take"
+   ],
+   [
+    "holds.examples.yaml",
+    3,
+    "fatal",
+    "example",
+    "a_lowered_rack_drops_its_slot_and_releases_its_hold: expected the request to cause ['Hold.release', 'Slot.drop'], and it causes ['Slot.drop', 'Hold.release']"
+   ],
+   [
+    "hub.yaml",
+    14,
+    "notice",
+    "unbounded_reach",
+    "Rack.slots's cascade on lower takes at most 10 of it, and no invariant of Rack holds it to 10: past 10, each is refused over_limit, and an object holding more can never take it; declare one such as count(x in slots) <= 10 (ADR-0201)"
+   ]
+  ],
+  "analysed": {
+   "Hold": [
+    0,
+    0
+   ],
+   "Rack": [
+    0,
+    0
+   ],
+   "Slot": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
   "label": "history_plants: an owned whole and its parts alike, its identifier unique",
   "files": [
    [

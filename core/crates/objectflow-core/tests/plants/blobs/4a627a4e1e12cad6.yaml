@@ -1,0 +1,33 @@
+module: hub
+categories: [live, closed]
+types:
+  Rack:
+    description: A rack slots stand in.
+    tracking: record
+    attributes:
+      label: { type: string, description: Its label. }
+      slots:
+        reference: 'Slot[]'
+        aggregation: composite
+        opposite: rack
+        description: Its slots.
+        cascade: [ { on: [lower], transition: drop, inputs: { why: rack.label }, limit: 10 } ]
+    states:
+      UP: { description: Up., category: live }
+      DOWN: { description: Down., category: closed, final: true }
+    transitions:
+      raise: { kind: initial, to: UP, required_inputs: [label], description: Raises it. }
+      stand: { kind: internal, from: [UP], effect: [ { create: { type: Slot, transition: open, inputs: { rack: this } } } ], description: Stands a slot in it. }
+      lower: { kind: external, from: [UP], to: DOWN, description: Lowers it. }
+  Slot:
+    description: A slot in a rack.
+    tracking: record
+    attributes:
+      rack: { reference: Rack, opposite: slots, description: Its rack. }
+      why: { type: string, optional: true, description: Why it was dropped. }
+    states:
+      OPEN: { description: Open., category: live }
+      DROPPED: { description: Dropped., category: closed, final: true }
+    transitions:
+      open: { kind: initial, to: OPEN, required_inputs: [rack], only_via: [Rack.stand], description: Opens it. }
+      drop: { kind: external, from: [OPEN], to: DROPPED, required_inputs: [why], description: Drops it. }

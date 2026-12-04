@@ -6561,6 +6561,25 @@ fn read_errors(tn: &str, t: &Value, categories: &BTreeSet<String>) -> Found {
             }
         }
     }
+    // a cascade's inputs are read over the whole, and a follow's over the
+    // follower, as the type's other expressions are (flow-format.md §4.3,
+    // D709)
+    for sec in ["attributes", "inherited_parts"] {
+        for (a, spec) in obj(t, sec) {
+            for (kind, word) in [("cascade", "cascade"), ("follows", "follow")] {
+                for (i, c) in list(spec, kind).iter().enumerate() {
+                    for (k, e) in obj(c, "inputs") {
+                        exprs.push((
+                            segs!["types", tn, sec, a, kind, i, "inputs", k],
+                            format!("{tn}.{a}'s {word}"),
+                            py_str(e),
+                            Scope::Of(&members, None),
+                        ));
+                    }
+                }
+            }
+        }
+    }
     let mut out = Found::new();
     for (i, d) in derived.iter().enumerate() {
         let p = segs!["types", tn, "derived_attributes", d, "expression"];
