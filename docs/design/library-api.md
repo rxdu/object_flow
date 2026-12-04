@@ -323,11 +323,12 @@ class TransitionOffer:
     flags: Sequence[Flag] = ()            # the flags taking it would raise, as it stands (ADR-0111)
     actor_dependent: bool = False         # it writes who takes it into what an invariant
                                           # reads, so it may be refused for who takes it
-                                          # (ADR-0173); one available, taking no input and
-                                          # asking no evaluator is simulated for who asks,
-                                          # as check does, and unavailable where refused;
-                                          # a simulation that would ask one leaves it
-                                          # (ADR-0176 decision 2)
+                                          # (ADR-0173); one available, taking no input or
+                                          # given every input it requires, and asking no
+                                          # evaluator is simulated for who asks with the
+                                          # inputs given, as check does, and unavailable
+                                          # where refused; a simulation that would ask one
+                                          # leaves it (ADR-0176 decision 2, ADR-0296)
 
 
 @dataclass(frozen=True)
@@ -755,8 +756,11 @@ class Store(Protocol):
 
     def lookup(self, actor: Actor, source: str, value: str) -> Object | None: ...
 
-    def availability(self, actor: Actor, id: str) -> Sequence[TransitionOffer] | None: ...
-    # None where no object has the id, as get's (ADR-0173 decision 12)
+    def availability(self, actor: Actor, id: str,
+                     inputs: Mapping[str, Any] | None = None) -> Sequence[TransitionOffer] | None: ...
+    # None where no object has the id, as get's (ADR-0173 decision 12); each offer
+    # decided with the inputs given that its transition takes, and the read refused
+    # invalid_input for one every transition taking it would refuse (ADR-0296)
 
     def available(self, actor: Actor, type: str, transition: str,
                   cursor: str | None = None) -> Page: ...

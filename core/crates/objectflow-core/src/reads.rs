@@ -375,8 +375,15 @@ pub fn available_page(
                 more = true;
                 break 'reading;
             }
-            let offers =
-                offers_of(world, actor, &o.id, true, Some(transition))?.unwrap_or_default();
+            let offers = ungiven(offers_of(
+                world,
+                actor,
+                &o.id,
+                true,
+                Some(transition),
+                &BTreeMap::new(),
+            )?)?
+            .unwrap_or_default();
             let Some(offer) = offers.iter().find(|f| f.transition == transition) else {
                 continue;
             };
@@ -2330,9 +2337,10 @@ pub fn creations_offered_on<'l>(
 /// A creation's offer on the object it binds (ADR-0240), decided as an
 /// offer of the object's own is (ADR-0152), with no object of its own:
 /// the actor; then each guard that reads no input but the bound one and
-/// nothing but its inputs, `now` and qualified values, with the bound
-/// input given the object, the rest waiting; `available_with_input` where
-/// it takes another required input or a guard waits.
+/// those given, and nothing but its inputs, `now` and qualified values,
+/// with the bound input given the object, the rest waiting (ADR-0296
+/// decision 2); `available_with_input` where it takes another required
+/// input not given or a guard waits.
 #[allow(clippy::too_many_arguments)]
 fn creation_offer(
     world: &World<'_>,
@@ -2343,6 +2351,7 @@ fn creation_offer(
     x: &Transition,
     bound: &str,
     metrics: bool,
+    taken: Taken,
 ) -> Result<Offer, NotRun> {
     let mut offer = Offer {
         transition: xn.to_string(),
@@ -2358,6 +2367,7 @@ fn creation_offer(
         unevaluated: Vec::new(),
         flags: Vec::new(),
         told: Told::default(),
+        given: taken.values.keys().cloned().collect(),
     };
     let who = match who {
         Ok(who) => who,
@@ -2367,11 +2377,15 @@ fn creation_offer(
             return Ok(offer);
         }
     };
-    let mut needs = x.required_inputs.iter().any(|n| n != bound)
+    let mut needs = taken.waits
+        || x.required_inputs
+            .iter()
+            .any(|n| n != bound && !taken.has(n))
         || x.inputs
             .iter()
-            .any(|(n, s)| n != bound && !s.optional && s.default.is_none());
-    let given = BTreeMap::from([(bound.to_string(), Value::Object(id.to_string()))]);
+            .any(|(n, s)| n != bound && !s.optional && s.default.is_none() && !taken.has(n));
+    let mut given = taken.values;
+    given.insert(bound.to_string(), Value::Object(id.to_string()));
     let lib = world.lib;
     let decidable = |e: &Expr| {
         let mut names = BTreeSet::new();
@@ -2383,7 +2397,7 @@ fn creation_offer(
                 || n == "now"
                 || lib.types.contains_key(n)
                 || lib.enumerations.contains_key(n)
-        }) && read.iter().all(|i| i == bound)
+        }) && read.iter().all(|i| given.contains_key(i))
     };
     for (g, mode) in &x.guards {
         let Some(c) = ct.condition(g) else {
@@ -2418,8 +2432,8 @@ fn creation_offer(
                         clause: g.clone(),
                         remedy: c.remedy,
                     });
-                    // the clause reads the bound input, which it names
-                    // (ADR-0224)
+                    // the clause reads the bound input and those given,
+                    // which it names (ADR-0224)
                     offer.told = Told {
                         inputs: crate::request::clause_inputs(ct, x, g),
                         ..offer_told(objects, ok.is_none(), x.proposable)
@@ -2467,13 +2481,134 @@ pub struct Offer {
     /// whether it was unknown, and whether the transition takes a
     /// proposal; an offer consults no evaluator, so nothing consulted.
     pub told: Told,
+    /// The inputs given that it reads, by name, which a simulation of it is
+    /// given (ADR-0296 decision 3); none for a proposal's decisions.
+    pub given: Vec<String>,
+}
+
+/// What an offer reads of the inputs given (ADR-0296): each value its
+/// transition takes, and whether a check the offer leaves to the request
+/// reads one, which keeps it waiting (decision 8).
+#[derive(Default)]
+struct Taken {
+    values: BTreeMap<String, Value>,
+    waits: bool,
+}
+
+impl Taken {
+    /// Whether an input is given a value: a null given a clearable input
+    /// supplies none, as a request reads it.
+    fn has(&self, k: &str) -> bool {
+        self.values.get(k).is_some_and(|v| !v.is_absent())
+    }
+}
+
+/// The inputs a check an offer leaves to the request reads (ADR-0296
+/// decision 8): of the object's own transition, a reference into a
+/// composite whole (`whole_open`) and, the object erased, a personal
+/// attribute it takes (`not_erased`); a successor its effect supersedes by
+/// (`successor_not_superseded`); and a recording's `corrects`
+/// (`corrects_current`).
+fn left_to_request(
+    lib: &Library,
+    t: &Type,
+    xn: &str,
+    x: &Transition,
+    own: Option<bool>,
+) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    if let Some(erased) = own {
+        for k in x.required_inputs.iter().chain(&x.optional_inputs) {
+            let Some(a) = t.attribute(k) else {
+                continue;
+            };
+            let whole = match (&a.declared, &a.opposite) {
+                (Declared::Reference(target), Some(back)) => lib
+                    .type_(target)
+                    .and_then(|tt| tt.attribute(back))
+                    .is_some_and(|b| b.composite),
+                _ => false,
+            };
+            if whole || (erased && x.kind != Kind::Erasure && a.personal) {
+                out.insert(k.clone());
+            }
+        }
+    }
+    for step in &x.effect {
+        if let Step::Supersede(Expr::Path(base, k)) = step
+            && matches!(&**base, Expr::Name(n) if n == "inputs")
+        {
+            out.insert(k.clone());
+        }
+    }
+    if t.observation_on.is_some() && xn == "record" {
+        out.insert("corrects".into());
+    }
+    out
+}
+
+/// The inputs given each offer reads (ADR-0296 decision 4), in the order
+/// `takers` lists the offers, each a transition of a type and the input it
+/// binds, none for the object's own; or the read refused, naming each input
+/// every transition taking it would refuse, by the first one's reason. A
+/// value is passed over by a transition not taking it and by a creation
+/// that binds it.
+fn given_each(
+    world: &World<'_>,
+    o: &Object,
+    takers: &[(&Type, &str, &Transition, Option<&str>)],
+    inputs: &BTreeMap<String, serde_json::Value>,
+) -> Result<Result<Vec<Taken>, Verdict>, NotRun> {
+    use crate::request::Given;
+    let mut each: Vec<Taken> = takers.iter().map(|_| Taken::default()).collect();
+    let mut refused = Vec::new();
+    for (k, raw) in inputs {
+        let mut taken = false;
+        let mut first = None;
+        for ((t, xn, x, bound), into) in takers.iter().zip(each.iter_mut()) {
+            if *bound == Some(k.as_str()) || !crate::request::takes(x, k) {
+                continue;
+            }
+            match crate::request::given_input(world, t, xn, x, k, raw)? {
+                Given::Value(v) => {
+                    taken = true;
+                    into.values.insert(k.clone(), v);
+                }
+                Given::Nothing => taken = true,
+                Given::Over => {
+                    taken = true;
+                    into.waits = true;
+                }
+                Given::Refused(reason) => {
+                    first.get_or_insert(reason);
+                }
+            }
+        }
+        if !taken && let Some(reason) = first {
+            refused.push((k.clone(), reason));
+        }
+    }
+    if !refused.is_empty() {
+        return Ok(Err(Verdict::invalid_input(refused)));
+    }
+    // whether the object is erased, read only where something was given
+    let erased = if each.iter().any(|t| !t.values.is_empty()) {
+        world.parts(o)?.erased
+    } else {
+        false
+    };
+    for ((t, xn, x, bound), into) in takers.iter().zip(each.iter_mut()) {
+        let left = left_to_request(world.lib, t, xn, x, bound.is_none().then_some(erased));
+        into.waits |= into.values.keys().any(|k| left.contains(k));
+    }
+    Ok(Ok(each))
 }
 
 /// An offer's refusal told: the objects named, its clause unknown or
 /// false, and whether the transition takes a proposal.
 fn offer_told(objects: Vec<String>, unknown: bool, proposable: bool) -> Told {
-    // an offer decides no guard that reads an input, so its clause reads
-    // none (ADR-0224)
+    // naming no input: a guard refusing by inputs given names them where
+    // it refuses (ADR-0224, ADR-0296)
     Told {
         unknown,
         objects,
@@ -2648,6 +2783,19 @@ pub fn availability(
     offers(world, actor, id, true)
 }
 
+/// What [`availability`] offers, decided with the inputs given, each by
+/// its name and written as a request writes it (ADR-0296); or the read
+/// refused `invalid_input`, naming each input every transition taking it
+/// would refuse. `None` where no object has the id.
+pub fn availability_given(
+    world: &World<'_>,
+    actor: &str,
+    id: &str,
+    inputs: &BTreeMap<String, serde_json::Value>,
+) -> Result<Option<Result<Vec<Offer>, Verdict>>, NotRun> {
+    offers_of(world, actor, id, true, None, inputs)
+}
+
 /// What [`availability`] offers, a guard reading a metric left unevaluated
 /// where `metrics` is false, as a dry run reads one (D537).
 pub(crate) fn offers(
@@ -2656,19 +2804,37 @@ pub(crate) fn offers(
     id: &str,
     metrics: bool,
 ) -> Result<Option<Vec<Offer>>, NotRun> {
-    offers_of(world, actor, id, metrics, None)
+    ungiven(offers_of(
+        world,
+        actor,
+        id,
+        metrics,
+        None,
+        &BTreeMap::new(),
+    )?)
 }
 
-/// What [`offers`] gives, or its offer of one transition alone where one is
-/// named, as `available` reads it, never every other transition's guards
-/// (READ-COST).
+/// Offers read with no input given, which refuses no read.
+fn ungiven(read: Option<Result<Vec<Offer>, Verdict>>) -> Result<Option<Vec<Offer>>, NotRun> {
+    read.map(|r| {
+        r.map_err(|v| {
+            NotRun::Unsupported(format!("offers refused {} with no input given", v.kind()))
+        })
+    })
+    .transpose()
+}
+
+/// What [`availability_given`] gives, or its offer of one transition alone
+/// where one is named, as `available` reads it, never every other
+/// transition's guards (READ-COST).
 fn offers_of(
     world: &World<'_>,
     actor: &str,
     id: &str,
     metrics: bool,
     only: Option<&str>,
-) -> Result<Option<Vec<Offer>>, NotRun> {
+    inputs: &BTreeMap<String, serde_json::Value>,
+) -> Result<Option<Result<Vec<Offer>, Verdict>>, NotRun> {
     let Some(o) = world.get(id)? else {
         return Ok(None);
     };
@@ -2678,25 +2844,77 @@ fn offers_of(
     if let Some(what) = t.beyond.first() {
         return Err(NotRun::Unsupported(what.clone()));
     }
+    // the operator's transitions are requested by nothing (ADR-0184)
+    let own: Vec<(&String, &Transition)> = t
+        .transitions
+        .iter()
+        .filter(|(xn, x)| {
+            !(x.kind == Kind::Initial
+                || !x.only_via.is_empty()
+                || t.name == crate::model::OPERATOR_TYPE
+                || only.is_some_and(|n| n != xn))
+        })
+        .map(|(xn, x)| (xn, x))
+        .collect();
+    // each creation a version offers on objects of its type (ADR-0240);
+    // never where one transition alone is asked for, as `available` asks
+    let created = if only.is_none() {
+        creations_offered_on(world.lib, &o.type_)
+    } else {
+        Vec::new()
+    };
+    // and recording each kind on it, and labelling, which every type
+    // carries (ADR-0099)
+    let label = crate::model::LABEL.to_string();
+    let recording = only.is_none_or(|n| n == "record");
+    let mut recorded = Vec::new();
+    for kind in t
+        .observations
+        .iter()
+        .map(|(_, k)| k)
+        .chain([&label])
+        .filter(|_| recording)
+    {
+        let Some(k) = world.lib.type_(kind) else {
+            return Err(NotRun::Unsupported(format!("the observation kind {kind}")));
+        };
+        let Some(x) = k.transition("record") else {
+            return Err(NotRun::Unsupported(format!("{kind}, which has no record")));
+        };
+        recorded.push((kind, k, x));
+    }
+    // what each reads of the inputs given, or the read refused (ADR-0296)
+    let takers: Vec<(&Type, &str, &Transition, Option<&str>)> = own
+        .iter()
+        .map(|(xn, x)| (t, xn.as_str(), *x, None))
+        .chain(
+            created
+                .iter()
+                .map(|(ct, xn, x, b)| (*ct, *xn, *x, Some(*b))),
+        )
+        .chain(
+            recorded
+                .iter()
+                .map(|(_, k, x)| (*k, "record", *x, Some("subject"))),
+        )
+        .collect();
+    let mut taken = match given_each(world, o, &takers, inputs)? {
+        Ok(each) => each.into_iter(),
+        Err(v) => return Ok(Some(Err(v))),
+    };
     // the actor, or what refuses every offer to it (ADR-0182 decision 6)
     let who = crate::request::active(resolve_actor(world, actor)?);
-    let no_inputs = BTreeMap::new();
     let mut offers = Vec::new();
-    for (xn, x) in &t.transitions {
-        // the operator's transitions are requested by nothing (ADR-0184)
-        if x.kind == Kind::Initial
-            || !x.only_via.is_empty()
-            || t.name == crate::model::OPERATOR_TYPE
-            || only.is_some_and(|n| n != xn)
-        {
-            continue;
-        }
+    for (xn, x) in own {
+        let taken = taken.next().unwrap_or_default();
+        let given: Vec<String> = taken.values.keys().cloned().collect();
         let inputs = input_schema(t, x);
         let mut needs = x.kind == Kind::Assertion
-            || !x.required_inputs.is_empty()
+            || taken.waits
+            || x.required_inputs.iter().any(|k| !taken.has(k))
             || x.inputs
                 .iter()
-                .any(|(_, s)| !s.optional && s.default.is_none());
+                .any(|(k, s)| !s.optional && s.default.is_none() && !taken.has(k));
         let mut unevaluated = Vec::new();
         let mut flags = Vec::new();
         let refused = |v: Verdict,
@@ -2713,6 +2931,7 @@ fn offers_of(
             unevaluated,
             flags: Vec::new(),
             told,
+            given: given.clone(),
         };
         let who = match &who {
             Ok(who) => who,
@@ -2775,13 +2994,17 @@ fn offers_of(
             };
             let mut read = BTreeSet::new();
             names_read(&c.expression, &mut read);
-            if read.contains("inputs") {
-                needs = true; // decided when the inputs are given
+            // decided where it reads no input but those given, and when
+            // the rest are given otherwise (ADR-0296 decision 2)
+            let mut wanted = BTreeSet::new();
+            c.expression.inputs_read(&mut wanted);
+            if read.contains("inputs") && !wanted.iter().all(|i| taken.values.contains_key(i)) {
+                needs = true;
                 continue;
             }
             let named = crate::eval::Named::on(Some(id));
             let mut asking = Evaluator::new(world, Some(t), Some(id))
-                .with_inputs(&no_inputs)
+                .with_inputs(&taken.values)
                 .with_actor(who)
                 .with_naming(&named);
             if !metrics {
@@ -2797,12 +3020,16 @@ fn offers_of(
             if ok != Some(true) {
                 match mode {
                     Enforce::Deny => {
+                        // naming the inputs given it reads (ADR-0224)
                         denied = Some((
                             Verdict::Unsatisfied {
                                 clause: g.clone(),
                                 remedy: c.remedy,
                             },
-                            offer_told(objects, ok.is_none(), x.proposable),
+                            Told {
+                                inputs: crate::request::clause_inputs(t, x, g),
+                                ..offer_told(objects, ok.is_none(), x.proposable)
+                            },
                         ));
                         break;
                     }
@@ -2836,6 +3063,7 @@ fn offers_of(
             unevaluated,
             flags,
             told: Told::default(),
+            given,
         });
     }
     // a proposal's decisions, which its declared lifecycle names and a
@@ -2869,37 +3097,23 @@ fn offers_of(
                 unevaluated: Vec::new(),
                 flags: Vec::new(),
                 told: Told::default(),
+                given: Vec::new(),
             });
         }
     }
-    // each creation a version offers on objects of its type, decided with
-    // the input it binds given the object (ADR-0240); never where one
-    // transition alone is asked for, as `available` asks
-    if only.is_none() {
-        for (ct, xn, x, bound) in creations_offered_on(world.lib, &o.type_) {
-            offers.push(creation_offer(
-                world, &who, &o.id, ct, xn, x, bound, metrics,
-            )?);
-        }
+    // each creation offered, decided with the input it binds given the
+    // object (ADR-0240)
+    for (ct, xn, x, bound) in created {
+        let taken = taken.next().unwrap_or_default();
+        offers.push(creation_offer(
+            world, &who, &o.id, ct, xn, x, bound, metrics, taken,
+        )?);
     }
-    // and recording each kind on it, and labelling, which every type
-    // carries, its generated guards decided on the subject and its fields
-    // waiting for the caller (ADR-0099)
-    let label = crate::model::LABEL.to_string();
-    let recording = only.is_none_or(|n| n == "record");
-    for kind in t
-        .observations
-        .iter()
-        .map(|(_, k)| k)
-        .chain([&label])
-        .filter(|_| recording)
-    {
-        let Some(k) = world.lib.type_(kind) else {
-            return Err(NotRun::Unsupported(format!("the observation kind {kind}")));
-        };
-        let Some(x) = k.transition("record") else {
-            return Err(NotRun::Unsupported(format!("{kind}, which has no record")));
-        };
+    // and each recording, its generated guards decided on the subject and
+    // its fields waiting for the caller (ADR-0099), but those given
+    // (ADR-0296)
+    for (kind, k, x) in recorded {
+        let taken = taken.next().unwrap_or_default();
         let inputs: Vec<(String, String)> = input_schema(k, x)
             .into_iter()
             .filter(|(n, _)| n != "subject")
@@ -2919,7 +3133,10 @@ fn offers_of(
         } else {
             None
         };
-        let needs = x.required_inputs.iter().any(|n| n != "subject");
+        let needs = taken.waits
+            || x.required_inputs
+                .iter()
+                .any(|n| n != "subject" && !taken.has(n));
         offers.push(Offer {
             transition: "record".into(),
             creates: Some(kind.clone()),
@@ -2947,9 +3164,10 @@ fn offers_of(
             clearable: Vec::new(),
             unevaluated: Vec::new(),
             flags: Vec::new(),
+            given: taken.values.keys().cloned().collect(),
         });
     }
-    Ok(Some(offers))
+    Ok(Some(Ok(offers)))
 }
 
 #[cfg(test)]
@@ -3235,10 +3453,281 @@ types:
                 .all(|o| o.transition != "walk_in" && o.transition != "by_rule")
         );
         // asked for one transition alone, as `available` asks, none is offered
-        let one = offers_of(&w, OPERATOR, &roomy, true, Some("book"))
+        let one = offers_of(&w, OPERATOR, &roomy, true, Some("book"), &BTreeMap::new())
+            .unwrap()
             .unwrap()
             .unwrap();
         assert!(one.is_empty(), "{one:?}");
+    }
+
+    const GIVEN: &str = r#"
+module: given
+types:
+  Rack:
+    attributes:
+      slots: { reference: "Slot[]", aggregation: composite, opposite: rack, survives: true }
+    states:
+      UP: { category: live }
+      DOWN: { category: closed, final: true }
+    transitions:
+      raise: { kind: initial, to: UP }
+      stand: { kind: internal, from: [UP], effect: [ { create: { type: Slot, transition: open, inputs: { rack: this }, rest: inputs } } ] }
+      lower: { kind: external, from: [UP], to: DOWN }
+  Slot:
+    attributes:
+      holder: { type: string, optional: true }
+      rack: { reference: Rack, opposite: slots }
+    states:
+      OPEN: { category: live }
+      REPLACED: { category: closed, final: true, superseding: true }
+    conditions:
+      not_holder: { expression: inputs.asker != holder, remedy: dependent }
+      positive: { expression: inputs.count > 0, remedy: self_serviceable }
+    transitions:
+      open: { kind: initial, to: OPEN, required_inputs: [rack], optional_inputs: [holder], only_via: [Rack.stand] }
+      claim: { kind: internal, from: [OPEN], inputs: { asker: { type: string } }, guards: { not_holder: deny } }
+      bump: { kind: internal, from: [OPEN], inputs: { count: { type: int } }, guards: { positive: deny } }
+      tag: { kind: internal, from: [OPEN], inputs: { count: { type: string, optional: true } } }
+      move: { kind: internal, from: [OPEN], required_inputs: [rack] }
+      fill: { kind: internal, from: [OPEN], effect: [ { create: { type: Piece, transition: add, each: pieces, limit: 1 } } ] }
+      replace: { kind: external, from: [OPEN], to: REPLACED, inputs: { by: { reference: Slot } }, effect: [ { supersede: inputs.by } ] }
+  Piece:
+    attributes:
+      n: { type: int }
+    states:
+      MADE: { category: live }
+      USED: { category: closed, final: true }
+    transitions:
+      add: { kind: initial, to: MADE, required_inputs: [n] }
+      use: { kind: external, from: [MADE], to: USED }
+  Hold:
+    attributes:
+      slot: { reference: Slot }
+    states:
+      HELD: { category: live }
+      ENDED: { category: closed, final: true }
+    conditions:
+      not_own: { expression: inputs.asker != inputs.slot.holder, remedy: dependent }
+    transitions:
+      hold: { kind: initial, to: HELD, required_inputs: [slot], inputs: { asker: { type: string } }, offered_on: [slot], guards: { not_own: deny } }
+      end: { kind: external, from: [HELD], to: ENDED }
+"#;
+
+    /// An offer decides what reads only the inputs given, the object's own
+    /// and a creation offered on it alike, naming the inputs its refusal
+    /// reads, and is `available` once every input it requires is given; a
+    /// value one transition refuses is not given to it, while one every
+    /// transition taking it refuses refuses the read, and one none takes,
+    /// or a creation binds, is passed over; a check the offer leaves to
+    /// the request keeps it waiting where it reads an input given
+    /// (ADR-0296).
+    #[test]
+    fn an_offer_is_decided_with_the_inputs_given() {
+        use crate::verdict::InputReason;
+        use Availability::{Available, AvailableWithInput, Unavailable};
+        use serde_json::Value as Json;
+        let lib = Library::load(&[("given.yaml".into(), GIVEN.into())]).unwrap();
+        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+        // the object a request makes, of a type or on an object, its first
+        let made = |s: &mut Store, on: Result<&str, &str>, xn: &str, inputs: Json| {
+            let r = Request {
+                transition: xn.into(),
+                actor: OPERATOR.into(),
+                object_id: on.err().map(str::to_string),
+                type_: on.ok().map(str::to_string),
+                inputs: inputs.as_object().unwrap().clone().into_iter().collect(),
+                occurred_at: None,
+                propose: false,
+                expires_at: None,
+                expected_version: None,
+                target_version: None,
+                principal: None,
+                idempotency_key: None,
+                context: None,
+            };
+            match request(s, &r).unwrap().unwrap() {
+                Verdict::Satisfied { created, .. } => created[0].clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+        let rack = made(&mut s, Ok("Rack"), "raise", json!({}));
+        let slot = made(&mut s, Err(&rack), "stand", json!({"holder": "ana"}));
+        let other = made(&mut s, Err(&rack), "stand", json!({}));
+        let first = made(
+            &mut s,
+            Ok("label"),
+            "record",
+            json!({"subject": slot, "name": "first"}),
+        );
+        // each offer by its creating type and transition, or its own
+        let read = |given: Json| -> Result<BTreeMap<String, Offer>, Verdict> {
+            let w = s.snapshot().unwrap();
+            let given = given.as_object().unwrap().clone().into_iter().collect();
+            availability_given(&w, OPERATOR, &slot, &given)
+                .unwrap()
+                .unwrap()
+                .map(|offers| {
+                    offers
+                        .into_iter()
+                        .map(|o| {
+                            let key = match &o.creates {
+                                Some(t) => format!("{t}.{}", o.transition),
+                                None => o.transition.clone(),
+                            };
+                            (key, o)
+                        })
+                        .collect()
+                })
+        };
+        let how = |o: &Offer| {
+            let clause: Option<&'static str> = match &o.verdict {
+                Some(Verdict::Unsatisfied { clause, .. }) => Some(
+                    ["not_holder", "not_own", "positive"]
+                        .into_iter()
+                        .find(|c| c == clause)
+                        .unwrap_or("other"),
+                ),
+                _ => None,
+            };
+            (
+                o.availability,
+                clause,
+                o.told.inputs.clone(),
+                o.given.clone(),
+            )
+        };
+        let names = |n: &[&str]| n.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let refused = |inputs: &[&str], reasons: Vec<InputReason>| Verdict::InvalidInput {
+            inputs: names(inputs),
+            reasons,
+            entries: Vec::new(),
+        };
+        // nothing given: what reads an input waits for it
+        let none = read(json!({})).unwrap();
+        for (k, a) in [
+            ("claim", AvailableWithInput),
+            ("bump", AvailableWithInput),
+            ("tag", Available),
+            ("move", AvailableWithInput),
+            ("fill", Available),
+            ("Hold.hold", AvailableWithInput),
+            ("label.record", AvailableWithInput),
+        ] {
+            assert_eq!(none[k].availability, a, "{k}");
+        }
+        // a guard reading an input given is decided, naming the inputs its
+        // refusal reads, the object's own and a creation's alike
+        let ana = read(json!({"asker": "ana"})).unwrap();
+        assert_eq!(
+            how(&ana["claim"]),
+            (
+                Unavailable,
+                Some("not_holder"),
+                names(&["asker"]),
+                names(&["asker"])
+            )
+        );
+        assert_eq!(
+            how(&ana["Hold.hold"]),
+            (
+                Unavailable,
+                Some("not_own"),
+                names(&["slot", "asker"]),
+                names(&["asker"])
+            )
+        );
+        let bo = read(json!({"asker": "bo"})).unwrap();
+        assert_eq!(
+            how(&bo["claim"]),
+            (Available, None, vec![], names(&["asker"]))
+        );
+        assert_eq!(
+            how(&bo["Hold.hold"]),
+            (Available, None, vec![], names(&["asker"]))
+        );
+        // one name declared two ways: each transition reads the value it
+        // takes, and one refusing it reads it as not given
+        let five = read(json!({"count": 5})).unwrap();
+        assert_eq!(
+            how(&five["bump"]),
+            (Available, None, vec![], names(&["count"]))
+        );
+        assert_eq!(how(&five["tag"]), (Available, None, vec![], vec![]));
+        let zero = read(json!({"count": 0})).unwrap();
+        assert_eq!(
+            how(&zero["bump"]),
+            (
+                Unavailable,
+                Some("positive"),
+                names(&["count"]),
+                names(&["count"])
+            )
+        );
+        let text = read(json!({"count": "five"})).unwrap();
+        assert_eq!(
+            how(&text["bump"]),
+            (AvailableWithInput, None, vec![], vec![])
+        );
+        assert_eq!(
+            how(&text["tag"]),
+            (Available, None, vec![], names(&["count"]))
+        );
+        // a value every transition taking it refuses refuses the read
+        assert_eq!(
+            read(json!({"asker": 7})).unwrap_err(),
+            refused(&["asker"], vec![InputReason::WrongType])
+        );
+        assert_eq!(
+            read(json!({"rack": "rack-999", "name": "  "})).unwrap_err(),
+            refused(
+                &["name", "rack"],
+                vec![InputReason::Malformed, InputReason::NoSuchObject]
+            )
+        );
+        assert_eq!(
+            read(json!({"pieces": "x"})).unwrap_err(),
+            refused(&["pieces"], vec![InputReason::WrongType])
+        );
+        // a name no transition takes, and the input a creation binds, are
+        // passed over
+        let over = read(json!({"nope": 1, "slot": "slot-999", "asker": "bo"})).unwrap();
+        assert_eq!(
+            how(&over["Hold.hold"]),
+            (Available, None, vec![], names(&["asker"]))
+        );
+        // a check the offer leaves to the request keeps it waiting where it
+        // reads an input given: whole_open, successor_not_superseded, a
+        // recording's corrects, and a list past its step's limit
+        assert_eq!(
+            read(json!({"rack": rack})).unwrap()["move"].availability,
+            AvailableWithInput
+        );
+        assert_eq!(
+            read(json!({"by": other})).unwrap()["replace"].availability,
+            AvailableWithInput
+        );
+        assert_eq!(
+            read(json!({"name": "ok"})).unwrap()["label.record"].availability,
+            Available
+        );
+        assert_eq!(
+            read(json!({"name": "ok", "corrects": first})).unwrap()["label.record"].availability,
+            AvailableWithInput
+        );
+        assert_eq!(
+            read(json!({"pieces": [{"n": 1}]})).unwrap()["fill"].availability,
+            Available
+        );
+        assert_eq!(
+            read(json!({"pieces": [{"n": 1}, {"n": 2}]})).unwrap()["fill"].availability,
+            AvailableWithInput
+        );
+        // and what is read with nothing given is what availability reads
+        let w = s.snapshot().unwrap();
+        assert_eq!(
+            availability_given(&w, OPERATOR, &slot, &BTreeMap::new()).unwrap(),
+            availability(&w, OPERATOR, &slot).unwrap().map(Ok)
+        );
     }
 
     /// A transition's answer is decided by a personal member as its guards

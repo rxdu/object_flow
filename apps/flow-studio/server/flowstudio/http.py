@@ -49,7 +49,7 @@ TAKES = {
     "/v1/query": ("actor", "type", "filter", "params", "order", "cursor",
                   "fields", "limit", "reads_personal"),
     "/v1/lookup": ("actor", "source", "value", "reads_personal"),
-    "/v1/availability": ("actor", "id", "reads_personal"),
+    "/v1/availability": ("actor", "id", "inputs", "reads_personal"),
     "/v1/available": ("actor", "type", "transition", "cursor", "limit",
                       "reads_personal"),
     "/v1/history": ("actor", "id", "follow", "newest_first", "limit",

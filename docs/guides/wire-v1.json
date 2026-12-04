@@ -23,6 +23,7 @@
     "/v1/availability": [
       "actor",
       "id",
+      "inputs",
       "reads_personal"
     ],
     "/v1/available": [

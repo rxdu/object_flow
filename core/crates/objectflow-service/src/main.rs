@@ -1700,7 +1700,10 @@ const TAKES: &[(&str, &[&str])] = &[
         "/v1/lookup",
         &["actor", "source", "value", "reads_personal"],
     ),
-    ("/v1/availability", &["actor", "id", "reads_personal"]),
+    (
+        "/v1/availability",
+        &["actor", "id", "inputs", "reads_personal"],
+    ),
     (
         "/v1/available",
         &[
@@ -4561,6 +4564,19 @@ async fn availability(State(shared): State<Shared>, Body(body): Body) -> Answer 
                 "availability names its actor and an object's id".to_string(),
             ));
         };
+        // the inputs a client gives, by name, which each offer taking one
+        // reads (ADR-0296); anything but an object is refused, never read as
+        // none, as a request's inputs are
+        let given: std::collections::BTreeMap<String, J> = match body.get("inputs") {
+            None | Some(J::Null) => Default::default(),
+            Some(J::Object(m)) => m.clone().into_iter().collect(),
+            Some(_) => {
+                return Err(Fault::Bad(
+                    "inputs takes an object of the offers' inputs by name".to_string(),
+                ));
+            }
+        };
+        let opted = opted(&body)?;
         let _slot = object_slot(
             &shared,
             Some(id),
@@ -4572,7 +4588,7 @@ async fn availability(State(shared): State<Shared>, Body(body): Body) -> Answer 
         let s = r.store()?;
         // the object's own transitions, and the creations offered on it
         // (ADR-0240)
-        if !opted(&body)?
+        if !opted
             && let Some(o) = s.snapshot()?.get(id)?
             && (s.lib.type_(&o.type_).is_some_and(|t| {
                 t.transitions
@@ -4605,39 +4621,63 @@ async fn availability(State(shared): State<Shared>, Body(body): Body) -> Answer 
                     }),
                 _ => false,
             };
-            reads::availability(&world, actor, id)?.map(|offers| {
-                offers
-                    .into_iter()
-                    .map(|o| {
-                        let d = dependent(&o);
-                        (o, d)
-                    })
-                    .collect::<Vec<_>>()
+            reads::availability_given(&world, actor, id, &given)?.map(|read| {
+                read.map(|offers| {
+                    offers
+                        .into_iter()
+                        .map(|o| {
+                            let d = dependent(&o);
+                            (o, d)
+                        })
+                        .collect::<Vec<_>>()
+                })
             })
         };
         // an object that does not exist offers nothing, null as get's (ADR-0173)
-        let Some(decided) = decided else {
-            return Ok(Json(J::Null));
+        let decided = match decided {
+            None => return Ok(Json(J::Null)),
+            Some(Ok(decided)) => decided,
+            // an input every transition taking it would refuse refuses the
+            // read, each named with its reason (ADR-0296 decision 4)
+            Some(Err(v)) => {
+                let told = verdict_told(&v, None);
+                return Err(Fault::Refused(json!({
+                    "refused": v.kind(), "inputs": told["inputs"], "reasons": told["reasons"],
+                })));
+            }
         };
         let mut out = Vec::new();
         for (mut o, dependent) in decided {
             // one that may be refused for who takes it is decided for who asks,
-            // where it takes no input and asks no evaluator: the request with no
-            // inputs simulated whole, as `check` does, every evaluator unasked,
-            // and a simulation that would ask one leaves it as decided (ADR-0176
-            // decision 2)
+            // where every input it requires is given and it asks no evaluator:
+            // the request with the inputs given it read simulated whole, as
+            // `check` does, every evaluator unasked, and a simulation that
+            // would ask one leaves it as decided (ADR-0176 decision 2,
+            // ADR-0296 decision 3)
+            let mut simulated = false;
             if dependent && o.availability == Availability::Available && o.unevaluated.is_empty() {
+                let mut inputs: serde_json::Map<String, J> = o
+                    .given
+                    .iter()
+                    .filter_map(|k| given.get(k).map(|v| (k.clone(), v.clone())))
+                    .collect();
                 let req = request_of(&match (&o.creates, &o.binds) {
                     // a creation, its bound input given the object
-                    (Some(ct), Some(b)) => json!({
-                        "transition": o.transition, "actor": {"id": actor}, "type": ct,
-                        "inputs": {b.as_str(): id},
+                    (Some(ct), Some(b)) => {
+                        inputs.insert(b.clone(), json!(id));
+                        json!({
+                            "transition": o.transition, "actor": {"id": actor}, "type": ct,
+                            "inputs": inputs,
+                        })
+                    }
+                    _ => json!({
+                        "transition": o.transition, "actor": {"id": actor}, "object_id": id,
+                        "inputs": inputs,
                     }),
-                    _ => json!({"transition": o.transition, "actor": {"id": actor}, "object_id": id}),
                 })?;
-                let given = std::mem::take(&mut s.answers);
+                let answers = std::mem::take(&mut s.answers);
                 let checked = request::check(s, &req);
-                s.answers = given;
+                s.answers = answers;
                 if let Ok(c) = checked?
                     && !matches!(c.verdict, Verdict::Satisfied { .. })
                 {
@@ -4650,9 +4690,17 @@ async fn availability(State(shared): State<Shared>, Body(body): Body) -> Answer 
                         ..c.told
                     };
                     o.flags = Vec::new();
+                    simulated = true;
                 }
             }
-            out.push(offer(&o, dependent));
+            let mut shown = offer(&o, dependent);
+            // a refusal simulated is told as `check` tells it, naming no
+            // holder of a personal value without the opt-in (ADR-0296
+            // decision 3, ADR-0206 decision 3)
+            if simulated && !opted {
+                shown["verdict"] = without_holder(&s.lib, shown["verdict"].take());
+            }
+            out.push(shown);
         }
         Ok(Json(J::Array(out)))
     })

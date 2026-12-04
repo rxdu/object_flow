@@ -980,26 +980,40 @@ class Sandbox:
                 else None,
                 "not_computed": EVENT_NOT_COMPUTED}
 
-    def availability(self, body: dict) -> list | None:
+    def availability(self, body: dict) -> list | dict | None:
         """What each requestable transition of an object offers its actor
         now, and each creation marked as offered on it (`library-api.md`
-        §5, ADR-0152, ADR-0240)."""
+        §5, ADR-0152, ADR-0240), decided with the inputs given (ADR-0296);
+        or the read refused `invalid_input`, naming each input every
+        transition taking it would refuse."""
         self.loaded()
         actor = self.who(body)
         oid = body.get("id")
         if not actor or not oid:
             raise Fault(400, "availability names its actor and an object's id")
+        given = body.get("inputs")
+        if given is not None and not isinstance(given, dict):
+            raise Fault(400, "inputs takes an object of the offers' inputs "
+                             "by name")
+        given = given or {}
         s = self.store
         if oid not in s.objects:
             return None             # no object offers nothing (ADR-0173)
         try:
-            offers = self.runner.availability(s, actor, oid)
+            offers = self.runner.availability(s, actor, oid, given,
+                                              self.inputs, self.aliases())
         except flowrun.Refused as r:
-            raise Fault(404, f"no object {oid}") from r
+            if r.verdict != "invalid_input":
+                raise Fault(404, f"no object {oid}") from r
+            # each input every transition taking it would refuse, with its
+            # reason (ADR-0296 decision 4)
+            return {"refused": "invalid_input", "inputs": list(r.inputs),
+                    "reasons": dict(zip(r.inputs, r.reasons or []))}
         except flowrun.NotRunnable as e:
             raise not_run(e)
         out = []
-        for xn, creates, how, refusal, schema, unevaluated, flags, binds in offers:
+        for xn, creates, how, refusal, schema, unevaluated, flags, binds, \
+                read in offers:
             tn = creates or s.objects[oid].type
             # a creation an author marked as offered on this object, its
             # input `binds` bound to it, where a recording binds `subject`
@@ -1011,13 +1025,16 @@ class Sandbox:
             dependent = (creates is None or marked) \
                 and self.runner.actor_dependent(tn, xn)
             if dependent and how == "available" and not unevaluated:
-                # so it is decided for who asks, where it takes no input and
-                # asks no evaluator (ADR-0176 decision 2), a creation with
-                # its bound input given
+                # so it is decided for who asks, where every input it
+                # requires is given and it asks no evaluator (ADR-0176
+                # decision 2), with the inputs given it read (ADR-0296
+                # decision 3), a creation with its bound input given
+                simulated = self.inputs(tn, xn, {k: given[k] for k in read})
+                if marked:
+                    simulated[binds] = oid
                 refused = self.runner.decided_for(
                     s, actor, oid, xn, self.aliases(),
-                    creates if marked else None,
-                    {binds: oid} if marked else None)
+                    creates if marked else None, simulated)
                 if refused is not None:
                     how, refusal, flags = "unavailable", refused, []
             out.append({

@@ -1187,6 +1187,141 @@ def test_a_follows_where_selects_its_followers_alike(tee):
     assert tee.found[before:] == [], tee.found[before:]
 
 
+GIVEN_OFFERS = """module: offers
+categories: [live, closed]
+types:
+  Rack:
+    description: A rack slots stand in.
+    tracking: record
+    attributes:
+      slots: { reference: "Slot[]", aggregation: composite, opposite: rack, survives: true, description: Its slots. }
+    states:
+      UP: { category: live, description: Up. }
+      DOWN: { category: closed, final: true, description: Down. }
+    transitions:
+      raise: { kind: initial, to: UP, description: Raises it. }
+      stand: { kind: internal, from: [UP], effect: [ { create: { type: Slot, transition: open, inputs: { rack: this }, rest: inputs } } ], description: Stands a slot in it. }
+      lower: { kind: external, from: [UP], to: DOWN, description: Lowers it. }
+  Slot:
+    description: A slot someone may hold.
+    tracking: record
+    attributes:
+      holder: { type: string, optional: true, description: Who holds it. }
+      level: { type: int, optional: true, description: Its level. }
+      set_by: { type: bool, optional: true, description: Whether someone set its level. }
+      rack: { reference: Rack, opposite: slots, description: Its rack. }
+    states:
+      OPEN: { category: live, description: Open. }
+      REPLACED: { category: closed, final: true, superseding: true, description: Replaced by another. }
+      SHUT: { category: closed, final: true, description: Shut. }
+    invariants:
+      capped: { expression: set_by is null or level is null or level <= 5, description: A level set stays at or below five. }
+    conditions:
+      not_holder: { expression: inputs.asker != holder, remedy: dependent, description: The asker does not hold it. }
+      positive: { expression: inputs.count > 0, remedy: self_serviceable, description: The count is positive. }
+    transitions:
+      open: { kind: initial, to: OPEN, required_inputs: [rack], optional_inputs: [holder], only_via: [Rack.stand], description: Opens it. }
+      claim: { kind: internal, from: [OPEN], inputs: { asker: { type: string, description: Who asks. } }, guards: { not_holder: deny }, description: Claims it. }
+      bump: { kind: internal, from: [OPEN], inputs: { count: { type: int, description: By how much. } }, guards: { positive: deny }, description: Bumps it. }
+      tag: { kind: internal, from: [OPEN], inputs: { count: { type: string, optional: true, description: A tag. } }, description: Tags it. }
+      set: { kind: internal, from: [OPEN], required_inputs: [level], effect: [ { assign: { location: set_by, expr: actor.id is not null } } ], description: Sets its level. }
+      move: { kind: internal, from: [OPEN], required_inputs: [rack], description: Moves it. }
+      fill: { kind: internal, from: [OPEN], effect: [ { create: { type: Piece, transition: add, each: pieces, limit: 1 } } ], description: Fills it. }
+      replace: { kind: external, from: [OPEN], to: REPLACED, inputs: { by: { reference: Slot, description: The slot replacing it. } }, effect: [ { supersede: inputs.by } ], description: Replaces it. }
+      shut: { kind: external, from: [OPEN], to: SHUT, description: Shuts it. }
+  Piece:
+    description: A piece a slot is filled with.
+    tracking: record
+    attributes:
+      n: { type: int, description: Its number. }
+    states:
+      MADE: { category: live, description: Made. }
+      USED: { category: closed, final: true, description: Used. }
+    transitions:
+      add: { kind: initial, to: MADE, required_inputs: [n], description: Adds it. }
+      use: { kind: external, from: [MADE], to: USED, description: Uses it. }
+  Hold:
+    description: A hold on a slot.
+    tracking: record
+    attributes:
+      slot: { reference: Slot, description: The slot held. }
+    states:
+      HELD: { category: live, description: Held. }
+      ENDED: { category: closed, final: true, description: Ended. }
+    conditions:
+      not_own: { expression: inputs.asker != inputs.slot.holder, remedy: dependent, description: The asker does not hold the slot. }
+    transitions:
+      hold: { kind: initial, to: HELD, required_inputs: [slot], inputs: { asker: { type: string, description: Who asks. } }, offered_on: [slot], guards: { not_own: deny }, description: Holds it. }
+      end: { kind: external, from: [HELD], to: ENDED, description: Ends it. }
+"""
+
+
+def test_an_offer_is_decided_with_the_inputs_given_alike(tee):
+    """An offer decided with the inputs its client gives (ADR-0296), alike
+    on both backends, every answer compared: a guard reading only inputs
+    given decided, the object's own and a creation's; a value one
+    transition refuses not given to it; an offer that may be refused for
+    who takes it simulated with them; a value every transition taking it
+    refuses refusing the read; a name none takes passed over; and an input
+    a check the offer leaves to the request reads keeping it waiting."""
+    tee.module = "offers (inputs given)"
+    before = len(tee.found)
+    op = {"id": "operator"}
+    loaded = tee.post("/sandbox/load", {"files": [{"name": "offers.yaml", "text": GIVEN_OFFERS}]})
+    assert loaded["loaded"], loaded
+    tee.post("/sandbox/reset", {})
+
+    def made(t, xn, inputs):
+        v = tee.post("/v1/request", {"actor": op, "type": t, "transition": xn, "inputs": inputs})
+        assert v["kind"] == "satisfied", v
+        return v["object_id"]
+
+    rack = made("Rack", "raise", {})
+
+    def stood(holder):
+        v = tee.post("/v1/request", {"actor": op, "object_id": rack, "transition": "stand",
+                                     "inputs": {"holder": holder}})
+        assert v["kind"] == "satisfied", v
+        return v["created"][0]
+
+    slot, other = stood("ana"), stood("bo")
+    first = made("label", "record", {"subject": slot, "name": "first"})
+
+    def offered(inputs):
+        got = tee.post("/v1/availability", {"actor": op, "id": slot, "inputs": inputs})
+        if isinstance(got, dict):
+            return got
+        return {(o["creates"] + "." if o["creates"] else "") + o["transition"]: o for o in got}
+
+    def how(o):
+        return o["availability"], (o["verdict"] or {}).get("clause"), (o["verdict"] or {}).get("inputs")
+
+    assert how(offered({})["claim"]) == ("available_with_input", None, None)
+    ana = offered({"asker": "ana"})
+    assert how(ana["claim"]) == ("unavailable", "not_holder", ["asker"]), ana["claim"]
+    assert how(ana["Hold.hold"]) == ("unavailable", "not_own", ["slot", "asker"]), ana["Hold.hold"]
+    bo = offered({"asker": "bo", "nope": 1, "slot": "slot-999"})
+    assert how(bo["claim"])[0] == how(bo["Hold.hold"])[0] == "available", bo
+    text = offered({"count": "five"})
+    assert (text["bump"]["availability"], text["tag"]["availability"]) == ("available_with_input", "available"), text
+    assert how(offered({"count": 0})["bump"]) == ("unavailable", "positive", ["count"])
+    assert offered({"level": 3})["set"]["availability"] == "available"
+    nine = offered({"level": 9})["set"]
+    assert (nine["availability"], nine["verdict"]["kind"]) == ("unavailable", "invariant_violated"), nine
+    assert offered({"asker": 7, "name": "  "}) == {
+        "refused": "invalid_input", "inputs": ["asker", "name"],
+        "reasons": {"asker": "wrong_type", "name": "malformed"}}
+    assert offered({"rack": "rack-999"})["refused"] == "invalid_input"
+    assert offered({})["move"]["availability"] == "available_with_input"
+    assert offered({"rack": rack})["move"]["availability"] == "available_with_input"
+    assert offered({"name": "ok"})["label.record"]["availability"] == "available"
+    assert offered({"name": "ok", "corrects": first})["label.record"]["availability"] == "available_with_input"
+    assert offered({"pieces": [{"n": 1}]})["fill"]["availability"] == "available"
+    assert offered({"pieces": [{"n": 1}, {"n": 2}]})["fill"]["availability"] == "available_with_input"
+    assert offered({"by": other})["replace"]["availability"] == "available_with_input"
+    assert tee.found[before:] == [], tee.found[before:]
+
+
 # a slot whose contact is personal, its shifts parts its cancel cascades to
 # and its holds following its cancel, each copying the contact and the
 # cancel's reason into personal attributes of its own (the integrity

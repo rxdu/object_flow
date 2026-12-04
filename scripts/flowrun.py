@@ -2839,20 +2839,46 @@ class Runner:
         store.__dict__.update(work.__dict__)
         return ("applied", root, ctx.flags, ctx.taken[1:], ctx.created, ctx.at, ctx.flag_told)
 
-    def availability(self, store, actor, oid):
+    def availability(self, store, actor, oid, given=None, decode=None, aliases=None):
         """What each requestable transition of an object offers an actor now, and for a subject the recording of each
         observation kind on it (DESIGN.md §10, library-api.md §5): decided on the actor, the state, and the guards that
-        read no input, as `available` sweeps, and never on the effect or the invariants, which `check` simulates
-        (ADR-0152). An evaluator is never asked: a guard that would ask one is listed as unevaluated (ADR-0048,
-        ADR-0049). A transition that takes a required input, or whose guard reads an input, is available with input
-        once the rest passes. After the object's own, each creation marked as offered on its type, one per input it
-        binds (ADR-0240). Each offer is (transition, the type a recording or a creation creates, availability, the
-        refusal or None, the input schema, the guards unevaluated, the flags it would raise as (clause, remedy), the
-        input it binds to the object: a recording's `subject`, a creation's marked input, None for the object's own)."""
+        read no input but those given, as `available` sweeps, and never on the effect or the invariants, which `check`
+        simulates (ADR-0152, ADR-0296). An evaluator is never asked: a guard that would ask one is listed as unevaluated
+        (ADR-0048, ADR-0049). A transition that takes a required input not given, whose guard reads an input not given,
+        or a check of which it leaves to the request reads one given, is available with input once the rest passes.
+        After the object's own, each creation marked as offered on its type, one per input it binds (ADR-0240). Each
+        offer is (transition, the type a recording or a creation creates, availability, the refusal or None, the input
+        schema, the guards unevaluated, the flags it would raise as (clause, remedy), the input it binds to the object:
+        a recording's `subject`, a creation's marked input, None for the object's own; the values given it read, by
+        name). `given` holds the inputs a client gives, by name, each read for a transition as decode(type, transition,
+        inputs) reads it, an object by its alias; an input every transition taking it would refuse refuses the read
+        invalid_input (ADR-0296 decision 4)."""
         if oid not in store.objects:
             raise Refused("not_found", remedy="unreachable_from_here")
         o = store.objects[oid]
         t = self.kinds.get(o.type) or {}
+        own = [(xn, x) for xn, x in (t.get("transitions") or {}).items()
+               if x["kind"] != "initial" and not x.get("only_via")]
+        # each creation marked as offered on an input this object fills, by creating type, transition and the input's
+        # place in offered_on; one only_via names is offered on no object (ADR-0240 decisions 2 and 4)
+        created = []
+        for kn in sorted(self.kinds):
+            k = self.kinds[kn]
+            for xn in sorted(k.get("transitions") or {}):
+                x = k["transitions"][xn]
+                if x.get("kind") != "initial" or x.get("only_via"):
+                    continue
+                for bound in x.get("offered_on") or []:
+                    ref = offered_reference(x, k.get("attributes") or {}, bound)
+                    if ref and (ref == ANY_TYPE or store.is_a(o.type, ref)):
+                        created.append((kn, k, xn, x, bound))
+        recorded = [(kn, k) for kn, k in self.kinds.items()
+                    if "record" in (k.get("transitions") or {})
+                    and (ref := ((k.get("attributes") or {}).get("subject") or {}).get("reference"))
+                    and (ref == ANY_TYPE or store.is_a(o.type, ref))]
+        takers = [(o.type, xn, x, None) for xn, x in own] + [(kn, xn, x, bound) for kn, _, xn, x, bound in created] \
+            + [(kn, "record", k["transitions"]["record"], "subject") for kn, k in recorded]
+        taken = iter(self.given_each(store, o, takers, given or {}, decode, aliases or {}))
         who = None
         if actor in store.objects and store.actor_attr(store.type_of(actor)) is not None:
             attr, akind = store.actor_attr(store.type_of(actor))
@@ -2860,10 +2886,9 @@ class Runner:
             who = {"id": store.objects[actor].attrs.get(attr, ABSENT), "kind": akind,
                    "ended": not store.acts(store.objects[actor])}
         offers = []
-        for xn, x in (t.get("transitions") or {}).items():
-            if x["kind"] == "initial" or x.get("only_via"):
-                continue
-            offers.append(self.offer(store, o, t, xn, x, who) + (None,))
+        for xn, x in own:
+            values, waits = next(taken)
+            offers.append(self.offer(store, o, t, xn, x, who, values, waits) + (None, values))
         if o.type == PROPOSAL:
             # a proposal's decisions, which its declared lifecycle names and a request takes on it by their own path: each
             # requestable out of PENDING and guarded by nothing of its own, the proposed request's guards being decided when
@@ -2877,24 +2902,116 @@ class Runner:
                     r = Refused("unavailable", remedy="unreachable_from_here", detail=f"it is in {o.state}")
                 else:
                     r = None
-                offers.append((xn, None, "unavailable" if r else "available", r, {}, [], [], None))
-        # each creation marked as offered on an input this object fills, by creating type, transition and the input's
-        # place in offered_on; one only_via names is offered on no object (ADR-0240 decisions 2 and 4)
-        for kn in sorted(self.kinds):
-            k = self.kinds[kn]
-            for xn in sorted(k.get("transitions") or {}):
-                x = k["transitions"][xn]
-                if x.get("kind") != "initial" or x.get("only_via"):
-                    continue
-                for bound in x.get("offered_on") or []:
-                    ref = offered_reference(x, k.get("attributes") or {}, bound)
-                    if ref and (ref == ANY_TYPE or store.is_a(o.type, ref)):
-                        offers.append(self.creation_offer(store, o, kn, k, xn, x, bound, who))
-        for kn, k in self.kinds.items():
-            ref = ((k.get("attributes") or {}).get("subject") or {}).get("reference")
-            if "record" in (k.get("transitions") or {}) and ref and (ref == ANY_TYPE or store.is_a(o.type, ref)):
-                offers.append(self.record_offer(store, o, kn, k, who) + ("subject",))
+                offers.append((xn, None, "unavailable" if r else "available", r, {}, [], [], None, {}))
+        for kn, k, xn, x, bound in created:
+            values, waits = next(taken)
+            offers.append(self.creation_offer(store, o, kn, k, xn, x, bound, who, values, waits) + (values,))
+        for kn, k in recorded:
+            values, waits = next(taken)
+            offers.append(self.record_offer(store, o, kn, k, who, values, waits) + ("subject", values))
         return offers
+
+    def given_each(self, store, o, takers, given, decode, aliases):
+        """The inputs given each offer reads (ADR-0296 decision 4), in the order takers lists the offers, each (type,
+        transition, its declaration, the input it binds or None for the object's own): (the values it takes, by name,
+        whether a check it leaves to the request reads one, decision 8). An input every transition taking it would refuse
+        refuses the read invalid_input, by the first one's reason; a value is passed over by a transition not taking it
+        and by a creation that binds it."""
+        each = [({}, False) for _ in takers]
+        refused = []
+        for k in sorted(given):
+            taken, first = False, None
+            for i, (tn, xn, x, bound) in enumerate(takers):
+                if k == bound or not self.takes(x, k):
+                    continue
+                how, v = self.given_input(store, tn, xn, x, k, decode(tn, xn, {k: given[k]})[k], aliases)
+                if how == "refused":
+                    first = first or v
+                    continue
+                taken = True
+                if how == "value":
+                    each[i][0][k] = v
+                elif how == "over":
+                    each[i] = (each[i][0], True)
+            if not taken and first:
+                refused.append((k, first))
+        if refused:
+            raise Refused("invalid_input", remedy="self_serviceable", inputs=[k for k, _ in refused],
+                          reasons=[w for _, w in refused])
+        for i, (tn, xn, x, bound) in enumerate(takers):
+            values, waits = each[i]
+            left = self.left_to_request(tn, xn, x, o.erased if bound is None else None)
+            each[i] = (values, waits or any(k in left for k in values))
+        return each
+
+    @staticmethod
+    def takes(x, k):
+        """Whether a transition takes an input of a name."""
+        return k in set(x.get("required_inputs", [])) | set(x.get("optional_inputs", [])) | set(x.get("inputs") or {}) \
+            | set(x.get(ENTRIES) or {}) or x["kind"] == "assertion" and k in ("to", "admits")
+
+    def given_input(self, store, tn, xn, x, k, v, aliases):
+        """An input given an offer of tn's transition xn, read as a request reads it before its generated guards
+        (ADR-0296 decision 4): ("value", its value), ("nothing", None) for a null not clearable, ("over", None) for a list
+        past its step's limit, which an offer leaves to the request (decision 8), or ("refused", why). An assertion's `to`
+        and `admits` are read as their kinds alone, since what it lists only the request checks."""
+        attrs = (self.kinds.get(tn) or {}).get("attributes") or {}
+        declared = x.get("inputs") or {}
+        lists = x.get(ENTRIES) or {}
+        if x["kind"] == "assertion" and k in ("to", "admits"):
+            if k == "to" and isinstance(v, str) or k == "admits" and isinstance(v, (list, tuple)) \
+                    and all(isinstance(a, str) for a in v):
+                return "value", tuple(v) if k == "admits" else v
+            return "refused", "wrong_type"
+        if k in lists:
+            if v is None:
+                return "nothing", None
+            if isinstance(v, WrongKind) or not isinstance(v, (list, tuple)):
+                return "refused", "wrong_type"
+            if len(v) > (lists[k]["limit"] or 0):
+                return "over", None
+            got, why = self.entries_value(store, lists[k], v, aliases)
+            return ("refused", why[0][2]) if why else ("value", got)
+        spec = declared.get(k) if k in declared else attrs.get(k)
+        if v is None:
+            return ("value", ABSENT) if k in (x.get("clearable_inputs") or []) else ("nothing", None)
+        why = input_fault(spec, v, self.enums, self.kinds) or media_fault(spec, v)
+        if why:
+            return "refused", why
+        if "reference" in (spec or {}):
+            if any(a not in aliases for a in (v if isinstance(v, (list, tuple)) else [v])):
+                return "refused", "no_such_object"
+            value = self.value_of(store, spec, v, aliases)
+            want = spec["reference"].rstrip("[]")
+            if not all(r in store.objects and (want == ANY_TYPE or store.is_a(store.type_of(r), want))
+                       for r in (value if isinstance(value, tuple) else (value,))):
+                return "refused", "no_such_object"
+        else:
+            value = self.value_of(store, spec, v, aliases)
+        # a label's name is normalised by trimming, and refused empty (ADR-0161)
+        label_name = tn == LABEL and xn == "record" and k == "name" and isinstance(value, str) and not value.strip()
+        if label_name or blank_fault(spec, value):
+            return "refused", "malformed"
+        return ("nothing", None) if value is ABSENT else ("value", value)
+
+    def left_to_request(self, tn, xn, x, erased):
+        """The inputs a check an offer leaves to the request reads (ADR-0296 decision 8): of the object's own transition,
+        erased being whether the object is, a reference into a composite whole (whole_open) and, the object erased, a
+        personal attribute it takes (not_erased); a successor its effect supersedes by (successor_not_superseded); and a
+        recording's `corrects` (corrects_current)."""
+        attrs = (self.kinds.get(tn) or {}).get("attributes") or {}
+        out = set()
+        if erased is not None:
+            for k in x.get("required_inputs", []) + x.get("optional_inputs", []):
+                if self.owner_end(attrs.get(k)) or erased and x["kind"] != "erasure" and (attrs.get(k) or {}).get("personal"):
+                    out.add(k)
+        for st in x.get("effect") or []:
+            m = re.fullmatch(r"inputs\.([a-z][a-z0-9_]*)", " ".join(str(st.get("supersede", "")).split()))
+            if m:
+                out.add(m.group(1))
+        if xn == "record" and ((attrs.get("subject") or {}).get("reference")):
+            out.add("corrects")
+        return out
 
     @staticmethod
     def input_schema(attrs, x, leave=()):
@@ -2927,11 +3044,16 @@ class Runner:
             return None
         return None
 
-    def offer(self, store, o, t, xn, x, who):
+    def offer(self, store, o, t, xn, x, who, values=None, waits=False):
         attrs = t.get("attributes") or {}
         schema = self.input_schema(attrs, x)
-        needs = x["kind"] == "assertion" or bool(x.get("required_inputs")) or any(
-            not (spec or {}).get("optional") and "default" not in (spec or {}) for spec in (x.get("inputs") or {}).values())
+        values = values or {}
+
+        def has(k):
+            return k in values and values[k] is not ABSENT
+        needs = x["kind"] == "assertion" or waits or any(not has(k) for k in x.get("required_inputs", [])) or any(
+            not (spec or {}).get("optional") and "default" not in (spec or {}) and not has(k)
+            for k, spec in (x.get("inputs") or {}).items())
         unevaluated, flags = [], []
         try:
             if who is None:
@@ -2951,10 +3073,10 @@ class Runner:
                     # a version the checks refused, which a dry run reads on past them (D542)
                     raise NotRunnable(f"the guard {g}, which {o.type} does not declare")
                 expr = flowexpr.parse(conditions[g]["expression"])
-                if "inputs" in names_read(expr):
-                    needs = True                # decided when the inputs are given
+                if "inputs" in names_read(expr) and not inputs_read(conditions[g]["expression"]) <= set(values):
+                    needs = True                # decided when the inputs are given (ADR-0296 decision 2)
                     continue
-                asking = Evaluator(store, o.type, o.id, {}, who, self.unasked, committed=store).noting(o.id)
+                asking = Evaluator(store, o.type, o.id, dict(values), who, self.unasked, committed=store).noting(o.id)
                 ok = truth(asking.value(expr, {}))
                 if asking.unanswered:
                     unevaluated.append(g)
@@ -2969,15 +3091,20 @@ class Runner:
             return (xn, None, "unavailable", r, schema, unevaluated, [])
         return (xn, None, "available_with_input" if needs else "available", None, schema, unevaluated, flags)
 
-    def creation_offer(self, store, o, kn, k, xn, x, bound, who):
+    def creation_offer(self, store, o, kn, k, xn, x, bound, who, values=None, waits=False):
         """kn's creation xn, offered on o with its input `bound` bound to o (ADR-0240 decision 2): decided on the actor
-        and on each guard that reads no input but the bound one and no name but `inputs`, `now`, a type's and an
-        enumeration's, evaluated with the bound input given and no object, as the object's own offer decides its
-        guards; any other guard waits, as one reading an input does. Its other inputs wait for the caller."""
+        and on each guard that reads no input but the bound one and those given, and no name but `inputs`, `now`, a
+        type's and an enumeration's, evaluated with the bound input given and no object, as the object's own offer
+        decides its guards; any other guard waits, as one reading an input not given does (ADR-0296). Its other inputs
+        wait for the caller."""
         schema = self.input_schema(k.get("attributes") or {}, x)
         schema.pop(bound, None)
-        needs = any(i != bound for i in x.get("required_inputs", [])) or any(
-            i != bound and not (spec or {}).get("optional") and "default" not in (spec or {})
+        values = values or {}
+
+        def has(i):
+            return i in values and values[i] is not ABSENT
+        needs = waits or any(i != bound and not has(i) for i in x.get("required_inputs", [])) or any(
+            i != bound and not (spec or {}).get("optional") and "default" not in (spec or {}) and not has(i)
             for i, spec in (x.get("inputs") or {}).items())
         decidable = {"inputs", "now"} | set(self.kinds) | set(self.enums)
         unevaluated, flags = [], []
@@ -2992,10 +3119,11 @@ class Runner:
                     raise NotRunnable(f"the guard {g}, which {kn} does not declare")
                 text = conditions[g]["expression"]
                 expr = flowexpr.parse(text)
-                if not names_read(expr) <= decidable or not inputs_read(text) <= {bound}:
+                if not names_read(expr) <= decidable or not inputs_read(text) <= {bound} | set(values):
                     needs = True                # decided when the inputs are given, or on the object it creates
                     continue
-                asking = Evaluator(store, kn, None, {bound: o.id}, who, self.unasked, committed=store).noting(None)
+                asking = Evaluator(store, kn, None, {**values, bound: o.id}, who, self.unasked,
+                                   committed=store).noting(None)
                 ok = truth(asking.value(expr, {}))
                 if asking.unanswered:
                     unevaluated.append(g)
@@ -3010,9 +3138,9 @@ class Runner:
             return (xn, kn, "unavailable", r, schema, unevaluated, [], bound)
         return (xn, kn, "available_with_input" if needs else "available", None, schema, unevaluated, flags, bound)
 
-    def record_offer(self, store, o, kn, k, who):
+    def record_offer(self, store, o, kn, k, who, values=None, waits=False):
         """Recording an observation of a kind on this subject: its generated guards are decided on the subject, and
-        its fields wait for the caller (ADR-0099)."""
+        its fields wait for the caller (ADR-0099), but those given (ADR-0296)."""
         x = k["transitions"]["record"]
         schema = self.input_schema(k.get("attributes") or {}, x, leave=("subject",))
         try:
@@ -3026,7 +3154,8 @@ class Runner:
                 raise Refused("unsatisfied", "subject_owned", GENERATED_REMEDY["subject_owned"], objects=[o.id])
         except Refused as r:
             return ("record", kn, "unavailable", r, schema, [], [])
-        needs = any(i != "subject" for i in x.get("required_inputs", []))
+        needs = waits or any(i != "subject" and (values or {}).get(i, ABSENT) is ABSENT
+                             for i in x.get("required_inputs", []))
         return ("record", kn, "available_with_input" if needs else "available", None, schema, [], [])
 
     def mint(self, ctx, o, attrs):

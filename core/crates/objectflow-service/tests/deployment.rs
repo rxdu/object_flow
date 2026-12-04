@@ -1094,6 +1094,106 @@ fn a_files_media_types_are_declared_and_held_through_the_wire() {
     assert_eq!(opened["kind"], "satisfied", "{opened}");
 }
 
+/// An offer is decided with the inputs its client gives (ADR-0296): one
+/// that may be refused for who takes it, every input it requires given, is
+/// simulated with them for who asks, as `check` would; an input every
+/// transition taking it would refuse refuses the read `invalid_input`, and
+/// inputs that are no object are a `400`.
+#[test]
+fn an_offer_is_simulated_with_the_inputs_given() {
+    const TALLY: &str = "module: tally\npublishing: { taken_by: [human] }\ncategories: [live, closed]\ntypes:\n  Person:\n    description: Someone who counts.\n    tracking: record\n    attributes:\n      login: { type: identity, actor_kind: human, unique: true }\n    states:\n      ON: { category: live }\n      LEFT: { category: closed, final: true }\n    transitions:\n      join: { kind: initial, to: ON, required_inputs: [login] }\n      leave: { kind: external, from: [ON], to: LEFT }\n  Bot:\n    description: An agent that counts for someone.\n    tracking: record\n    attributes:\n      name: { type: identity, actor_kind: agent, unique: true }\n    states:\n      ON: { category: live }\n      RETIRED: { category: closed, final: true }\n    transitions:\n      make: { kind: initial, to: ON, required_inputs: [name] }\n      retire: { kind: external, from: [ON], to: RETIRED }\n  Tally:\n    description: A count kept at or below a cap.\n    tracking: record\n    attributes:\n      count: { type: int, optional: true }\n    states:\n      OPEN: { category: live }\n      SHUT: { category: closed, final: true }\n    invariants:\n      capped: { description: The count stays at or below five., expression: count is null or count <= 5 }\n    transitions:\n      open: { kind: initial, to: OPEN }\n      set: { kind: internal, from: [OPEN], required_inputs: [count], taken_by: [human] }\n      shut: { kind: external, from: [OPEN], to: SHUT }\n";
+    let path = fresh_store("offer-given");
+    let s = start(&[
+        "--store",
+        path.to_str().expect("a path"),
+        "--create",
+        "--port",
+        "0",
+    ]);
+    publish(&s, &json!({"tally": TALLY}));
+    let op = json!({"id": "operator"});
+    let made = |type_: &str, xn: &str, inputs: Value| {
+        let v = post(
+            &s,
+            "/v1/request",
+            &json!({"actor": op, "type": type_, "transition": xn, "inputs": inputs}),
+        );
+        assert_eq!(v["kind"], "satisfied", "{v}");
+        v["object_id"].clone()
+    };
+    made("Person", "join", json!({"login": "ana"}));
+    made("Bot", "make", json!({"name": "helper"}));
+    let tally = made("Tally", "open", json!({}));
+    let set = |actor: &str, inputs: Value| {
+        let all = post(
+            &s,
+            "/v1/availability",
+            &json!({"actor": {"id": actor}, "id": tally, "inputs": inputs}),
+        );
+        all.as_array()
+            .expect("the offers")
+            .iter()
+            .find(|o| o["transition"] == "set")
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    // awaiting its input, it may still be refused for who takes it
+    let waiting = set("ana", json!({}));
+    assert_eq!(
+        (&waiting["availability"], &waiting["actor_dependent"]),
+        (&json!("available_with_input"), &json!(true)),
+        "{waiting}"
+    );
+    // given, it is simulated with it: applied, or refused by what it writes
+    let three = set("ana", json!({"count": 3}));
+    assert_eq!(three["availability"], "available", "{three}");
+    let nine = set("ana", json!({"count": 9}));
+    assert_eq!(
+        (&nine["availability"], &nine["verdict"]["kind"]),
+        (&json!("unavailable"), &json!("invariant_violated")),
+        "{nine}"
+    );
+    assert_eq!(
+        nine["verdict"]["failures"][0]["invariant"], "capped",
+        "{nine}"
+    );
+    // and for who may not take it, refused as `check` would refuse it
+    let agent = set("helper", json!({"count": 3}));
+    assert_eq!(
+        (&agent["availability"], &agent["verdict"]["remedy"]),
+        (&json!("unavailable"), &json!("delegable")),
+        "{agent}"
+    );
+    // a value no transition taking it takes refuses the read
+    let refused = post(
+        &s,
+        "/v1/availability",
+        &json!({"actor": {"id": "ana"}, "id": tally, "inputs": {"count": "nine", "other": 1}}),
+    );
+    assert_eq!(
+        refused,
+        json!({"refused": "invalid_input", "inputs": ["count"], "reasons": {"count": "malformed"}}),
+        "{refused}"
+    );
+    // inputs that are no object are the caller's fault
+    let (status, fault) = call(
+        &s,
+        "POST",
+        "/v1/availability",
+        Some(&json!({"actor": {"id": "ana"}, "id": tally, "inputs": [1]})),
+    );
+    assert_eq!(status, 400, "{fault}");
+    // what the offer says is what the request does
+    let applied = post(
+        &s,
+        "/v1/request",
+        &json!({"actor": {"id": "ana"}, "object_id": tally, "transition": "set", "inputs": {"count": 3}}),
+    );
+    assert_eq!(applied["kind"], "satisfied", "{applied}");
+    drop(s);
+    let _ = std::fs::remove_dir_all(path.parent().expect("its directory"));
+}
+
 /// An object's offer holds each creation a version marks `offered_on` an
 /// input its type fills, naming what it creates and the input it binds,
 /// decided by the creation's own guards with the object bound; one an

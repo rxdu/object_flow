@@ -1598,7 +1598,7 @@ pub(crate) fn read_entries(
 }
 
 /// Whether a transition takes an input of a name.
-fn takes(x: &Transition, k: &str) -> bool {
+pub(crate) fn takes(x: &Transition, k: &str) -> bool {
     (x.kind == Kind::Assertion && (k == "to" || k == "admits"))
         || x.required_inputs
             .iter()
@@ -1629,6 +1629,103 @@ fn not_blank_input(t: &Type, x: &Transition, k: &str) -> bool {
         Some((_, spec)) => spec.not_blank,
         None => t.attribute(k).is_some_and(|a| a.not_blank),
     }
+}
+
+/// A value an offer is given for an input its transition takes, read as a
+/// request reads it (ADR-0296 decision 4).
+pub(crate) enum Given {
+    /// The value; a null given a clearable input reads absent (ADR-0262).
+    Value(Value),
+    /// Nothing: a null given any other input, which is not supplied.
+    Nothing,
+    /// A list past its step's limit, which the request refuses `over_limit`
+    /// and an offer leaves to it (ADR-0296 decision 8).
+    Over,
+    /// Why the request would refuse it `invalid_input`.
+    Refused(InputReason),
+}
+
+/// An input given an offer of `t`'s transition `xn`, read as the request
+/// reads it before its generated guards: decoded to its type, a file of a
+/// media type its list takes, a reference naming an object of its type, and
+/// a text marked `not_blank`, or a label's name, not blank once trimmed. An
+/// assertion's `to` and `admits` are read as their kinds alone, since what
+/// the assertion lists only the request checks (ADR-0296 decision 8).
+pub(crate) fn given_input(
+    world: &World<'_>,
+    t: &Type,
+    xn: &str,
+    x: &Transition,
+    k: &str,
+    raw: &Json,
+) -> Result<Given, NotRun> {
+    let lib = world.lib;
+    if x.kind == Kind::Assertion && (k == "to" || k == "admits") {
+        return Ok(match (k, raw) {
+            ("to", Json::String(s)) => Given::Value(Value::Text(s.clone())),
+            ("admits", Json::Array(items)) if items.iter().all(Json::is_string) => {
+                Given::Value(Value::Set(
+                    items
+                        .iter()
+                        .filter_map(|i| i.as_str().map(|s| Value::Text(s.to_string())))
+                        .collect(),
+                ))
+            }
+            _ => Given::Refused(InputReason::WrongType),
+        });
+    }
+    let Some((declared, many, media)) = input_type(t, x, k) else {
+        return Err(NotRun::Unsupported(format!(
+            "the input {k}, which names no attribute of {}",
+            t.name
+        )));
+    };
+    if let Declared::Entries(e) = declared {
+        return Ok(match read_entries(raw, e, world, true)? {
+            EntriesRead::Absent => Given::Nothing,
+            EntriesRead::Read(v) => Given::Value(v),
+            EntriesRead::Wrong(reason, _) => Given::Refused(reason),
+            EntriesRead::Over => Given::Over,
+        });
+    }
+    let v = match wire::decode(raw, declared, many, lib) {
+        Ok(Value::Absent) if x.clearable_inputs.iter().any(|n| n == k) => {
+            return Ok(Given::Value(Value::Absent));
+        }
+        Ok(Value::Absent) => return Ok(Given::Nothing),
+        Ok(v) => v,
+        Err(e) => return Ok(Given::Refused(e.1)),
+    };
+    if !media_taken(media, &v) {
+        return Ok(Given::Refused(InputReason::WrongMediaType));
+    }
+    // a label's name is normalised by trimming, and refused empty
+    // (ADR-0161)
+    let label_name = t.name == crate::model::LABEL && xn == "record" && k == "name";
+    if matches!(&v, Value::Text(s) if s.trim().is_empty())
+        && (label_name || not_blank_input(t, x, k))
+    {
+        return Ok(Given::Refused(InputReason::Malformed));
+    }
+    if let Declared::Reference(target) = declared {
+        let ids: Vec<&Value> = match &v {
+            Value::Set(items) => items.iter().collect(),
+            one => vec![one],
+        };
+        for i in ids {
+            // a label's subject may be of any type (declaration-syntax.md §6.8)
+            let fits = match i {
+                Value::Object(id) => world.get(id)?.is_some_and(|o| {
+                    target == crate::model::ANY_TYPE || lib.is_a(&o.type_, target)
+                }),
+                _ => false,
+            };
+            if !fits {
+                return Ok(Given::Refused(InputReason::NoSuchObject));
+            }
+        }
+    }
+    Ok(Given::Value(v))
 }
 
 /// Whether a transition of the type may write a blank text into the
