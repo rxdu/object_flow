@@ -13126,7 +13126,7 @@
   }
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "notes.yaml",
@@ -13148,7 +13148,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "notes.yaml",
@@ -13171,7 +13171,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "notes.yaml",
@@ -13193,7 +13193,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "m.yaml",
@@ -13222,7 +13222,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "cut.yaml",
@@ -13288,7 +13288,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "bare.yaml",
@@ -13315,7 +13315,7 @@
   "could_violate": {}
  },
  {
-  "label": "<listcomp>: kept",
+  "label": "self_test: kept",
   "files": [
    [
     "kept.yaml",
@@ -13342,7 +13342,7 @@
   "could_violate": {}
  },
  {
-  "label": "<listcomp>: marked",
+  "label": "self_test: marked",
   "files": [
    [
     "marked.yaml",
@@ -13361,7 +13361,7 @@
   "could_violate": {}
  },
  {
-  "label": "<listcomp>: unerased",
+  "label": "self_test: unerased",
   "files": [
    [
     "unerased.yaml",
@@ -13380,7 +13380,7 @@
   "could_violate": {}
  },
  {
-  "label": "<listcomp>: unwritten",
+  "label": "self_test: unwritten",
   "files": [
    [
     "unwritten.yaml",
@@ -13407,7 +13407,7 @@
   "could_violate": {}
  },
  {
-  "label": "<listcomp>: by_input",
+  "label": "self_test: by_input",
   "files": [
    [
     "by_input.yaml",
@@ -13426,7 +13426,7 @@
   "could_violate": {}
  },
  {
-  "label": "<listcomp>: by_machine",
+  "label": "self_test: by_machine",
   "files": [
    [
     "by_machine.yaml",
@@ -13445,7 +13445,7 @@
   "could_violate": {}
  },
  {
-  "label": "<dictcomp>: summed",
+  "label": "self_test: summed",
   "files": [
    [
     "summed.yaml",
@@ -13472,7 +13472,7 @@
   "could_violate": {}
  },
  {
-  "label": "<dictcomp>: copied",
+  "label": "self_test: copied",
   "files": [
    [
     "copied.yaml",
@@ -13499,7 +13499,7 @@
   "could_violate": {}
  },
  {
-  "label": "<dictcomp>: moved",
+  "label": "self_test: moved",
   "files": [
    [
     "moved.yaml",
@@ -13518,7 +13518,7 @@
   "could_violate": {}
  },
  {
-  "label": "<dictcomp>: looped",
+  "label": "self_test: looped",
   "files": [
    [
     "looped.yaml",
@@ -13552,7 +13552,7 @@
   "could_violate": {}
  },
  {
-  "label": "<dictcomp>: warned",
+  "label": "self_test: warned",
   "files": [
    [
     "warned.yaml",
@@ -13586,7 +13586,7 @@
   "could_violate": {}
  },
  {
-  "label": "<dictcomp>: tested",
+  "label": "self_test: tested",
   "files": [
    [
     "tested.yaml",
@@ -13605,7 +13605,7 @@
   "could_violate": {}
  },
  {
-  "label": "<dictcomp>: denied",
+  "label": "self_test: denied",
   "files": [
    [
     "denied.yaml",
@@ -13624,7 +13624,7 @@
   "could_violate": {}
  },
  {
-  "label": "<dictcomp>: required",
+  "label": "self_test: required",
   "files": [
    [
     "required.yaml",
@@ -13643,7 +13643,7 @@
   "could_violate": {}
  },
  {
-  "label": "<dictcomp>: input",
+  "label": "self_test: input",
   "files": [
    [
     "input.yaml",
@@ -13662,7 +13662,7 @@
   "could_violate": {}
  },
  {
-  "label": "<dictcomp>: filtered",
+  "label": "self_test: filtered",
   "files": [
    [
     "filtered.yaml",
@@ -13681,7 +13681,7 @@
   "could_violate": {}
  },
  {
-  "label": "<dictcomp>: nested",
+  "label": "self_test: nested",
   "files": [
    [
     "nested.yaml",
@@ -13708,7 +13708,7 @@
   "could_violate": {}
  },
  {
-  "label": "<dictcomp>: negated",
+  "label": "self_test: negated",
   "files": [
    [
     "negated.yaml",
@@ -13727,7 +13727,7 @@
   "could_violate": {}
  },
  {
-  "label": "<dictcomp>: filtered for absence",
+  "label": "self_test: filtered for absence",
   "files": [
    [
     "filtered for absence.yaml",
@@ -13746,7 +13746,7 @@
   "could_violate": {}
  },
  {
-  "label": "<dictcomp>: filtered on its item",
+  "label": "self_test: filtered on its item",
   "files": [
    [
     "filtered on its item.yaml",
@@ -13769,7 +13769,7 @@
   "could_violate": {}
  },
  {
-  "label": "<dictcomp>: its item unfiltered",
+  "label": "self_test: its item unfiltered",
   "files": [
    [
     "its item unfiltered.yaml",
@@ -13807,7 +13807,7 @@
   "could_violate": {}
  },
  {
-  "label": "<dictcomp>: filtered on another",
+  "label": "self_test: filtered on another",
   "files": [
    [
     "filtered on another.yaml",
@@ -13834,7 +13834,7 @@
   "could_violate": {}
  },
  {
-  "label": "<dictcomp>: after the loop",
+  "label": "self_test: after the loop",
   "files": [
    [
     "after the loop.yaml",
@@ -13861,7 +13861,7 @@
   "could_violate": {}
  },
  {
-  "label": "<listcomp>: agent_declared",
+  "label": "self_test: agent_declared",
   "files": [
    [
     "tasks.yaml",
@@ -13919,7 +13919,7 @@
   }
  },
  {
-  "label": "<listcomp>: none_declared",
+  "label": "self_test: none_declared",
   "files": [
    [
     "tasks.yaml",
@@ -13945,7 +13945,7 @@
   }
  },
  {
-  "label": "<listcomp>: changed",
+  "label": "self_test: changed",
   "files": [
    [
     "m.yaml",
@@ -14000,7 +14000,7 @@
   }
  },
  {
-  "label": "<listcomp>: unchanged",
+  "label": "self_test: unchanged",
   "files": [
    [
     "m.yaml",
@@ -14040,7 +14040,7 @@
   }
  },
  {
-  "label": "<listcomp>",
+  "label": "self_test",
   "files": [
    [
     "m.yaml",
@@ -14084,7 +14084,7 @@
   }
  },
  {
-  "label": "<listcomp>",
+  "label": "self_test",
   "files": [
    [
     "m.yaml",
@@ -14121,7 +14121,7 @@
   }
  },
  {
-  "label": "<listcomp>",
+  "label": "self_test",
   "files": [
    [
     "m.yaml",
@@ -14158,7 +14158,7 @@
   }
  },
  {
-  "label": "<listcomp>",
+  "label": "self_test",
   "files": [
    [
     "m.yaml",
@@ -14195,7 +14195,7 @@
   }
  },
  {
-  "label": "<listcomp>",
+  "label": "self_test",
   "files": [
    [
     "m.yaml",
@@ -14251,7 +14251,7 @@
   }
  },
  {
-  "label": "<listcomp>",
+  "label": "self_test",
   "files": [
    [
     "m.yaml",
@@ -14297,7 +14297,7 @@
   }
  },
  {
-  "label": "<listcomp>: hid",
+  "label": "self_test: hid",
   "files": [
    [
     "hid.yaml",
@@ -14319,7 +14319,7 @@
   "could_violate": {}
  },
  {
-  "label": "<listcomp>: shown",
+  "label": "self_test: shown",
   "files": [
    [
     "shown.yaml",
@@ -14338,7 +14338,7 @@
   "could_violate": {}
  },
  {
-  "label": "<listcomp>: ffff",
+  "label": "self_test: ffff",
   "files": [
    [
     "ffff.yaml",
@@ -14360,7 +14360,7 @@
   "could_violate": {}
  },
  {
-  "label": "<listcomp>: del",
+  "label": "self_test: del",
   "files": [
    [
     "del.yaml",
@@ -14382,7 +14382,7 @@
   "could_violate": {}
  },
  {
-  "label": "<listcomp>: pair",
+  "label": "self_test: pair",
   "files": [
    [
     "pair.yaml",
@@ -14404,7 +14404,7 @@
   "could_violate": {}
  },
  {
-  "label": "<listcomp>: astral",
+  "label": "self_test: astral",
   "files": [
    [
     "astral.yaml",
@@ -14423,7 +14423,7 @@
   "could_violate": {}
  },
  {
-  "label": "<listcomp>: agent",
+  "label": "self_test: agent",
   "files": [
    [
     "agent.yaml",
@@ -14472,7 +14472,7 @@
   }
  },
  {
-  "label": "<listcomp>: ruled",
+  "label": "self_test: ruled",
   "files": [
    [
     "ruled.yaml",
@@ -14514,7 +14514,7 @@
   }
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "named.yaml",
@@ -14549,7 +14549,7 @@
   }
  },
  {
-  "label": "<listcomp>: reach",
+  "label": "self_test: reach",
   "files": [
    [
     "reach.yaml",
@@ -14606,7 +14606,7 @@
   "could_violate": {}
  },
  {
-  "label": "<listcomp>: bounded",
+  "label": "self_test: bounded",
   "files": [
    [
     "bounded.yaml",
@@ -14628,7 +14628,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "desks.yaml",
@@ -14664,7 +14664,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "plain.yaml",
@@ -14687,7 +14687,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "held.yaml",
@@ -14722,7 +14722,7 @@
   }
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "taken.yaml",
@@ -14852,7 +14852,7 @@
   }
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "wide.yaml",
@@ -15015,7 +15015,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "m.yaml",
@@ -15037,7 +15037,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "ring.yaml",
@@ -15059,7 +15059,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "node.yaml",
@@ -15088,7 +15088,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "chain.yaml",
@@ -15110,7 +15110,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "level.yaml",
@@ -15129,7 +15129,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "da.yaml",
@@ -15155,7 +15155,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "ahead.yaml",
@@ -15177,7 +15177,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "held.yaml",
@@ -15208,7 +15208,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "wide.yaml",
@@ -15230,7 +15230,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "diamond.yaml",
@@ -15252,7 +15252,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "twice.yaml",
@@ -15274,7 +15274,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "within.yaml",
@@ -15299,7 +15299,7 @@
   }
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "ca.yaml",
@@ -15325,7 +15325,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "quoted.yaml",
@@ -15352,7 +15352,7 @@
   "could_violate": {}
  },
  {
-  "label": "self_test: two modules declaring their version's approvers differently",
+  "label": "self_test",
   "files": [
    [
     "bare.yaml",

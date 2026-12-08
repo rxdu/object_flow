@@ -8199,6 +8199,7 @@ def self_test(people, service, inventory, delivery, approvals, customers, servic
     differ = [x for x in found if x[3] == "names" and "publishing.taken_by" in x[4]]
     ok &= len(differ) == 1 and not [x for x in found if x[3] != "names"]
     print(f"  planted {name}: {'caught, at ' + differ[0][0] + ':' + str(differ[0][1]) + ' ' + differ[0][4][:70] if differ else 'MISSED ' + str(found[:2])}")
+    del name  # its plant ends here, so the checks after it are not labelled by it
     no = "values: [YES, NO]\n"
     strict, loose = load(no)["values"], yaml.safe_load(no)["values"]
     hit = "NO" in strict and False in loose
@@ -12318,9 +12319,15 @@ def recording(check):
             return text
         found, notes = check(files, previous, counts, examples, reading if read is not None else None, shapes, writers,
                              installed)
-        caller = sys._getframe(1)
-        name = caller.f_locals.get("name")
-        label = caller.f_code.co_name + (f": {name}" if isinstance(name, str) else "")
+        # labelled by the function, not a comprehension in it, and by a `name` the comprehension binds or else the
+        # function's: Python 3.12 inlines comprehensions (PEP 709), and the fixtures would otherwise differ by the
+        # interpreter that wrote them
+        named = sys._getframe(1)
+        name = named.f_locals.get("name")
+        while named.f_code.co_name in ("<listcomp>", "<dictcomp>", "<setcomp>"):
+            named = named.f_back
+            name = named.f_locals.get("name") if name is None else name
+        label = named.f_code.co_name + (f": {name}" if isinstance(name, str) else "")
         RECORDED.append((label, list(files), dict(previous or {}), found, notes, dict(counts), reads, dict(shapes),
                          dict(writers), installed))
         return found, notes
