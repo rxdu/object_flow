@@ -100,6 +100,17 @@ class Wire:
             return status, {"fault": out[:200].decode(errors="replace")}, took
 
 
+def given_back(url):
+    """How many times the service has given back the memory it freed, as its `/metrics` counts them (ADR-0187
+    decision 2), or None where it does not say."""
+    try:
+        with urllib.request.urlopen(url + "/metrics", timeout=10) as r:
+            m = re.search(rb"^objectflow_memory_given_back_total (\d+)$", r.read(), re.M)
+    except (urllib.error.URLError, TimeoutError, ConnectionError):
+        return None
+    return int(m.group(1)) if m else None
+
+
 class Record:
     """Each answer's class, status and duration, and each fault's count and the first reason given for it."""
 
@@ -394,12 +405,14 @@ def main():
         threads.append(threading.Thread(target=rss))
         machine = Machine(proc.pid, on_postgres)
         load = os.getloadavg()
+        before = given_back(wire.url)
         machine.start()
         for t in threads:
             t.start()
         for t in threads:
             t.join()
         machine.stop()
+        after = given_back(wire.url)
         failed = []
         print(f"Gate P: {pathlib.Path(a.store).name}, {len(claims)} claims, {len(staff)} employees, scale {a.scale}, "
               f"{a.seconds} s, {sessions} sessions, {reporters} report readers, {agents} agents, pauses "
@@ -422,6 +435,10 @@ def main():
         print(f"peak resident memory: {peak[0] / (1 << 20):.0f} MiB, against {memory_max / (1 << 20):.0f} MiB")
         if peak[0] > memory_max:
             failed.append(f"resident memory reached {peak[0] / (1 << 20):.0f} MiB")
+        # how often what the service freed was given back while the load ran, reported and not bounded: a request's
+        # time decides it (ADR-0187 decision 2), which the machine's speed moves
+        print("memory given back while the load ran: " + (f"{after - before} times" if None not in (before, after)
+                                                          else "not reported by the service"))
         undecided = machine.report("load.py")
         for f in failed:
             print(f"{'MISSED' if a.stress or undecided else 'FAILED'}: {f}")
