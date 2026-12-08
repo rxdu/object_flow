@@ -128,7 +128,8 @@ builds() {
   service_build
 }
 service_build() {
-  run "service build" env CARGO_TARGET_DIR="$PLAIN" "$CARGO" build -q --manifest-path "$ROOT/core/Cargo.toml" -p objectflow-service
+  # in core/, where its rust-toolchain.toml pins the toolchain: rustup reads it from the directory, not the manifest
+  run "service build" bash -c "cd '$ROOT/core' && CARGO_TARGET_DIR='$PLAIN' '$CARGO' build -q -p objectflow-service"
 }
 
 # Each lane's gates, in turn.
