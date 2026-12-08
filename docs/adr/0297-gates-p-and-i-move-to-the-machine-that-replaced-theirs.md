@@ -3,6 +3,7 @@
 - **Status:** **Decided** 2026-12-08 under the author's direction ("go with your recommendations"), on the recommendation put the same day once the author reported that the i7-8700 had stopped working: decisions 1 to 4 as put. ADR-0204 §1's reference machine, found while writing this record, is put to the author with the baseline and not decided here (*Consequences*).
 - **Date:** 2026-12-08
 - **Supersedes:** ADR-0258 decision 1 (the i7-8700 as the gates' machine), and its decision 2 where it moved development off the gates' machine; that decision's rule, no other work beside a gate, stands
+- **Refined by:** ADR-0298 — decision 3's question closed, the service still not pinned; and the question the consequences put on ADR-0204 §1 decided: the gates' machine is the reference, its bounds unchanged, and each release is read beside the one before
 - **Relates to:** ADR-0204 §1 (the reference machine); ADR-0214 decision 2 (a release's gates); ADR-0235 and ADR-0236 (a run that other work shared is not decided); ADR-0287 (the wait for a quiet machine); `design/audit/cost.md` §3 (Gates P and I); `core/README.md`, *Releases*; `scripts/release/gate`, `scripts/release/gates`, `scripts/release/published`
 
 ## Context

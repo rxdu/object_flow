@@ -204,7 +204,7 @@
 | [0201](0201-the-fourteenth-reviews-findings-decided.md) | The fourteenth review's findings, decided | Decided on the author's standing instruction — decision 4 superseded by ADR-0206; later refined by ADR-0202, ADR-0203, ADR-0204, ADR-0205, ADR-0209 |
 | [0202](0202-the-fifteenth-reviews-findings-decided.md) | The fifteenth review's findings, decided | Decided on the author's standing instruction — decision 3 superseded by ADR-0206; later refined by ADR-0203, ADR-0204, ADR-0205 |
 | [0203](0203-the-sixteenth-reviews-findings-decided.md) | The sixteenth review's findings, decided | Decided on the author's standing instruction — later refined by ADR-0205 |
-| [0204](0204-what-production-readiness-means-and-when-the-reviews-stop.md) | What production readiness means, and when the reviews stop | Decided by the author — later refined by ADR-0205, ADR-0206, ADR-0207, ADR-0210, ADR-0213 |
+| [0204](0204-what-production-readiness-means-and-when-the-reviews-stop.md) | What production readiness means, and when the reviews stop | Decided by the author — later refined by ADR-0205, ADR-0206, ADR-0207, ADR-0210, ADR-0213; §1's hardware line superseded by ADR-0298 |
 | [0205](0205-the-audits-decisions.md) | The audit's decisions | Decided by the author — later refined by ADR-0206, ADR-0207, ADR-0208 |
 | [0206](0206-a-read-by-a-personal-value-is-opted-into.md) | A read by a personal value is opted into | Decided on the author's standing instruction |
 | [0207](0207-a-restored-store-skips-what-its-copy-never-saw.md) | A restored store skips what its copy never saw | Decided on the author's standing instruction |
@@ -297,5 +297,6 @@
 | [0294](0294-a-creation-refused-for-an-entry-names-the-fields-its-rule-reads.md) | A creation refused for an entry names the fields its rule reads | Decided under the author's direction; built |
 | [0295](0295-a-follow-clause-selects-its-followers-by-a-condition.md) | A follow clause selects its followers by a condition, and a follower no clause selects still refuses | Decided by the author; built |
 | [0296](0296-an-offer-is-decided-with-the-inputs-its-client-gives.md) | An offer is decided with the inputs its client gives | Decided by the author; built |
-| [0297](0297-gates-p-and-i-move-to-the-machine-that-replaced-theirs.md) | Gates P and I move to the machine that replaced theirs, measured first by the release before | Decided under the author's direction |
+| [0297](0297-gates-p-and-i-move-to-the-machine-that-replaced-theirs.md) | Gates P and I move to the machine that replaced theirs, measured first by the release before | Decided under the author's direction — later refined by ADR-0298 |
+| [0298](0298-the-gates-bounds-are-held-on-their-machine-and-each-release-read-beside-the-one-before.md) | The gates' bounds are held on their machine, and each release is read beside the one before | Decided under the author's direction |
 | [0183](0183-production-readiness-the-authors-four-decisions-and-the-services-hardening.md) | Production readiness: the author's four decisions, and the service's hardening | Decisions 1–4 decided by the author; 5–10 built under them; SIGTERM's dependency put to the author |
