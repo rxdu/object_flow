@@ -2,7 +2,9 @@
 
 What each release of ObjectFlow's engine changed, for whoever runs it or builds on it. Releases follow semantic versioning (ADR-0180 decision 6), and from 1.0.0 the wire `/v1`, flow format 1 and the store's upgrade are held to ADR-0180's promise; a change that may refuse what an earlier release accepted is listed under its own heading. Each release is tagged `v<version>`, its service built from the tag with a SHA-256 checksum (`.github/workflows/release.yml`), from 0.3.0 on; 0.1.0 and 0.2.0 were never tagged.
 
-## Unreleased
+## 0.34.0, 2026-12-08
+
+A release before 1.0.0, as 0.33.1 was (ADR-0214), and a minor, since `availability` takes a new key, `inputs` (issue #124, ADR-0296 decision 7; ADR-0180 decision 6). It also lets a follow clause select its followers by a condition (issue #123, ADR-0295), and an applied example state the state its request moves its object on to (issue #125, D708). It refuses one thing 0.33.1 accepted, listed below: a cascade's or a follow's `inputs` reading a name its type does not declare (D709). It changes neither the store's own tables nor its built-ins, so its step from 0.33.1 records the release alone. It raises `serde_json` past two advisories (*Security*).
 
 ### Added
 
@@ -16,6 +18,10 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 ### Fixed
 
 - An applied example may state the state its object reaches through a transition its request reaches, by a call, a creation, a cascade or a follow, such as a follower's own transition calling back the object it follows. The checks allowed only the states the transition itself leaves its object in, while the run moved the object on, so no state the example could state was accepted by both. A state no transition the request reaches leaves the object in is still refused (issue #125, D708).
+
+### Security
+
+- JSON parsing is updated past two advisories published on 2026-12-06: `serde_json` 1.0.157 (RUSTSEC-2026-0649, a `RawValue` read from a map that skipped JSON's validation, and RUSTSEC-2026-0650, a value nested under serde_json's private `RawValue` key past its depth limit, which could overflow the stack). The service reads a request's body with its own reader, which takes that key as any other: 0.33.1 answered the advisory's payload in a request's body and did not abort (checked on `/v1/request` and `/v1/get`). 0.33.1's binary carries the earlier `serde_json`. `pin-project-lite` is raised to 0.2.19 as well, 0.2.17 having been yanked.
 
 ## 0.33.1, 2026-11-26
 
