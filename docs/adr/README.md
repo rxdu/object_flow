@@ -258,7 +258,7 @@
 | [0255](0255-a-values-invariant-is-held-as-its-holders-attribute-invariant.md) | A value's invariant is its holder's invariant `<attribute>_<invariant>` | Decided under the author's direction; built |
 | [0256](0256-a-moves-attribute-reading-what-the-installed-version-lacks-is-a-notice.md) | A move's attribute reading what the installed version lacks is a notice, and a move noticed where it leaves an attribute behind | Decided under the author's direction; built |
 | [0257](0257-a-text-declared-not-blank-is-never-written-blank.md) | A text declared `not_blank` is never written blank | Decided under the author's direction; built |
-| [0258](0258-gates-p-and-i-keep-their-machine.md) | Gates P and I keep their machine, and development moves off it | Decided under the author's direction |
+| [0258](0258-gates-p-and-i-keep-their-machine.md) | Gates P and I keep their machine, and development moves off it | Decided under the author's direction — decision 1, and decision 2 where it moved development off the machine, superseded by ADR-0297 |
 | [0259](0259-a-texts-not-blank-decides-no-answer-it-cannot-refuse.md) | A text's `not_blank` decides no answer it cannot refuse | Decided under the author's direction; built |
 | [0260](0260-a-transitions-answer-is-judged-by-all-its-request-may-evaluate.md) | A transition's answer is judged by all its request may evaluate | Decided under the author's direction; built |
 | [0261](0261-an-attributes-presence-decides-no-answer-it-cannot-refuse.md) | An attribute's presence decides no answer it cannot refuse | Decided under the author's direction; built |
@@ -297,4 +297,5 @@
 | [0294](0294-a-creation-refused-for-an-entry-names-the-fields-its-rule-reads.md) | A creation refused for an entry names the fields its rule reads | Decided under the author's direction; built |
 | [0295](0295-a-follow-clause-selects-its-followers-by-a-condition.md) | A follow clause selects its followers by a condition, and a follower no clause selects still refuses | Decided by the author; built |
 | [0296](0296-an-offer-is-decided-with-the-inputs-its-client-gives.md) | An offer is decided with the inputs its client gives | Decided by the author; built |
+| [0297](0297-gates-p-and-i-move-to-the-machine-that-replaced-theirs.md) | Gates P and I move to the machine that replaced theirs, measured first by the release before | Decided under the author's direction |
 | [0183](0183-production-readiness-the-authors-four-decisions-and-the-services-hardening.md) | Production readiness: the author's four decisions, and the service's hardening | Decisions 1–4 decided by the author; 5–10 built under them; SIGTERM's dependency put to the author |

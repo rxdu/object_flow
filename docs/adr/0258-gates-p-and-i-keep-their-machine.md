@@ -2,6 +2,7 @@
 
 - **Status:** **Decided** 2026-11-05 under the author's direction ("go with your recommendations"), on the recommendation put the same day in `TODO.md`.
 - **Date:** 2026-11-05
+- **Superseded by:** ADR-0297 — decision 1, the i7-8700 as the gates' machine, which stopped working on 2026-12-08, replaced by the machine the author moved to, measured first by the release before; and decision 2 where it moved development off the gates' machine, its rule, no other work beside a gate, kept. This record keeps the machine as it was decided.
 - **Relates to:** ADR-0214 decision 2 (a release's gates); ADR-0235 and ADR-0236 (a run that other work shared is not decided); `design/audit/cost.md` §3 (Gates P and I); `core/README.md`, *Releases* (`scripts/release/gate`)
 
 ## Context
