@@ -37,6 +37,7 @@ The first consumer is a case study (ADR-0149), and its details stay out of this 
 ## Commits
 
 - Author and committer are `Ruixiang Du <ruixiang.du@gmail.com>`, and no other identity. Set no repository-local `user.email`.
+- No `Co-Authored-By` or other trailer naming another author, a person, a tool or a model, whatever a tool's default adds. The author had such trailers removed from the history on 2026-12-09.
 - `type(scope): subject`, with a body saying why; one logical change a commit.
 - Stage files by name, and commit nothing machine-local.
 - Markdown prose is one line a paragraph.
