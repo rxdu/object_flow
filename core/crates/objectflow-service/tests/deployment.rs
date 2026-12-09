@@ -2627,6 +2627,19 @@ fn an_erasure_beside_a_long_dry_run_leaves_the_files() {
     let _ = std::fs::remove_dir_all(file.parent().expect("its directory"));
 }
 
+/// The `tally` module's notes made, their `a` from `from` to `to`: what the
+/// tests of a deadline add until the work they time passes it.
+fn notes_made(s: &Service, from: usize, to: usize) {
+    let op = json!({"id": "operator"});
+    for i in from..to {
+        post(
+            s,
+            "/v1/request",
+            &json!({"actor": op, "type": "Note", "transition": "make", "inputs": {"a": i}}),
+        );
+    }
+}
+
 /// A submit whose dry run passes its deadline, `--dry-run-timeout`, is
 /// answered `503 read_timeout` and records nothing, never computed again
 /// under the writer's lock (third production review PUBLISH-SCALE, N1;
@@ -2650,66 +2663,68 @@ fn a_submits_dry_run_past_the_deadline_is_answered_not_locked() {
     };
     publish(&s, &json!({"tally": note("")}));
     let op = json!({"id": "operator"});
-    for i in 0..150 {
-        post(
-            &s,
-            "/v1/request",
-            &json!({"actor": op, "type": "Note", "transition": "make", "inputs": {"a": i}}),
-        );
-    }
-    // an invariant whose cost over the notes is their cube
+    // an invariant whose cost over the notes is their cube, the notes doubled
+    // until a change's dry run passes its deadline as a submit and as a
+    // preview: an optimised build on a fast machine checks it over 150 notes
+    // in 1.4 s (docs/LESSONS.md); each answer within 5 s, so a dry run never
+    // stopped fails the test rather than holding it
     let slow = note(
         "    invariants:\n      ranked:\n        description: Every note is ranked.\n        expression: \"count(x in Note where count(y in Note where y.a <= x.a) > 0) > 0\"\n",
     );
-    let drafted = post(
-        &s,
-        "/v1/request",
-        &json!({"actor": op, "type": "DeclarationChange", "transition": "draft",
-        "inputs": {"source": {"tally": slow}, "source_ref": "test:slow"}}),
-    );
-    assert_eq!(drafted["kind"], "satisfied", "{drafted}");
-    let change = drafted["object_id"].as_str().expect("a change").to_string();
-    let began = std::time::Instant::now();
-    let (status, said) = call(
-        &s,
-        "POST",
-        "/v1/request",
-        Some(&json!({"actor": op, "object_id": change, "transition": "submit"})),
-    );
-    let took = began.elapsed();
-    assert_eq!(status, 503, "{said}");
-    assert!(
+    let stopped = |said: &Value| {
         said["fault"]
             .as_str()
-            .is_some_and(|f| f.starts_with("read_timeout: the change's dry run")),
-        "{said}"
-    );
-    assert!(
-        took < std::time::Duration::from_secs(5),
-        "answered after {took:?}"
-    );
-    let got = post(&s, "/v1/get", &json!({"id": change}));
-    assert_eq!(got["state"], "DRAFTED", "{got}");
-    // a preview is a read, under the same deadline, beside the writes
-    let began = std::time::Instant::now();
-    let (status, said) = call(
-        &s,
-        "POST",
-        "/v1/publish",
-        Some(&json!({"actor": op, "change": change, "dry_run": true})),
-    );
-    let took = began.elapsed();
-    assert_eq!(status, 503, "{said}");
-    assert!(
-        said["fault"]
-            .as_str()
-            .is_some_and(|f| f.starts_with("read_timeout: the change's dry run")),
-        "{said}"
-    );
-    assert!(
-        took < std::time::Duration::from_secs(5),
-        "answered after {took:?}"
-    );
+            .is_some_and(|f| f.starts_with("read_timeout: the change's dry run"))
+    };
+    let mut notes = 0;
+    loop {
+        let more = notes.max(150);
+        notes_made(&s, notes, notes + more);
+        notes += more;
+        let drafted = post(
+            &s,
+            "/v1/request",
+            &json!({"actor": op, "type": "DeclarationChange", "transition": "draft",
+            "inputs": {"source": {"tally": slow}, "source_ref": "test:slow"}}),
+        );
+        assert_eq!(drafted["kind"], "satisfied", "{drafted}");
+        let change = drafted["object_id"].as_str().expect("a change").to_string();
+        let (status, said, took) = asked_within(
+            &s,
+            "POST",
+            "/v1/request",
+            Some(&json!({"actor": op, "object_id": change, "transition": "submit"})),
+            std::time::Duration::from_secs(5),
+        )
+        .expect("a submit answered within 5 s, its dry run stopped at its deadline");
+        let (status, said, took) = if status == 503 {
+            assert!(stopped(&said), "{said}");
+            let got = post(&s, "/v1/get", &json!({"id": change}));
+            assert_eq!(got["state"], "DRAFTED", "{got}");
+            // a preview is a read, under the same deadline, beside the writes
+            let previewed = asked_within(
+                &s,
+                "POST",
+                "/v1/publish",
+                Some(&json!({"actor": op, "change": change, "dry_run": true})),
+                std::time::Duration::from_secs(5),
+            )
+            .expect("a preview answered within 5 s, its dry run stopped at its deadline");
+            if previewed.0 == 503 {
+                assert!(stopped(&previewed.1), "{}", previewed.1);
+                break;
+            }
+            previewed
+        } else {
+            (status, said, took)
+        };
+        // answered within the deadline: more notes, to a bound
+        assert_eq!(status, 200, "{said}");
+        assert!(
+            notes < 1200,
+            "a dry run over {notes} notes was answered within its deadline, in {took} s"
+        );
+    }
     let _ = std::fs::remove_dir_all(file.parent().expect("its directory"));
 }
 
@@ -2835,33 +2850,39 @@ fn a_read_past_its_deadline_is_stopped() {
     let note = "module: tally\ncategories: [live, closed]\ntypes:\n  Note:\n    description: A note.\n    tracking: record\n    attributes:\n      a: { type: int, indexed: true }\n    states:\n      OPEN: { category: live }\n      DONE: { category: closed, final: true }\n    transitions:\n      make: { kind: initial, to: OPEN, required_inputs: [a] }\n      finish: { kind: external, from: OPEN, to: DONE }\n";
     publish(&s, &json!({"tally": note}));
     let op = json!({"id": "operator"});
-    for i in 0..150 {
-        post(
+    // a filter whose cost over each note it answers is the square of the
+    // notes, the notes doubled until it passes its deadline: an optimised
+    // build on a fast machine answers it over 150 notes in 0.95 s
+    // (docs/LESSONS.md); each answer within 5 s, so a read never stopped
+    // fails the test rather than holding it
+    let mut notes = 0;
+    let said = loop {
+        let more = notes.max(150);
+        notes_made(&s, notes, notes + more);
+        notes += more;
+        let (status, said, took) = asked_within(
             &s,
-            "/v1/request",
-            &json!({"actor": op, "type": "Note", "transition": "make", "inputs": {"a": i}}),
+            "POST",
+            "/v1/query",
+            Some(&json!({"actor": op, "type": "Note",
+            "filter": "count(x in Note where count(y in Note where y.a <= x.a) > 0) > 0"})),
+            std::time::Duration::from_secs(5),
+        )
+        .expect("a query answered within 5 s, stopped at its deadline");
+        if status == 503 {
+            break said;
+        }
+        assert_eq!(status, 200, "{said}");
+        assert!(
+            notes < 1200,
+            "a query over {notes} notes was answered within its deadline, in {took} s"
         );
-    }
-    // a filter whose cost is the cube of the notes
-    let began = std::time::Instant::now();
-    let (status, said) = call(
-        &s,
-        "POST",
-        "/v1/query",
-        Some(&json!({"actor": op, "type": "Note",
-        "filter": "count(x in Note where count(y in Note where y.a <= x.a) > 0) > 0"})),
-    );
-    let took = began.elapsed();
-    assert_eq!(status, 503, "{said}");
+    };
     assert!(
         said["fault"]
             .as_str()
             .is_some_and(|f| f.starts_with("read_timeout")),
         "{said}"
-    );
-    assert!(
-        took < std::time::Duration::from_secs(5),
-        "stopped after {took:?}"
     );
     let (status, _) = call(&s, "GET", "/health", None);
     assert_eq!(status, 200);

@@ -57,7 +57,8 @@ CHECK_PG="host=localhost port=5432 user=objectflow password=objectflow dbname=ob
 TIMING=(an_erasure_beside_a_long_dry_run_leaves_the_files a_submits_dry_run_holds_no_write
   a_held_writer_is_seen_in_health_and_metrics reads_and_writes_a_second_measured
   the_metrics_listener_answers_beside_a_busy_main_one reads_answer_beside_a_write_waiting_on_the_lock
-  writes_stalled_behind_another_lock_are_said_by_health a_stall_is_said_in_the_log_as_it_waits)
+  writes_stalled_behind_another_lock_are_said_by_health a_stall_is_said_in_the_log_as_it_waits
+  a_read_past_its_deadline_is_stopped a_submits_dry_run_past_the_deadline_is_answered_not_locked)
 wants() { case ",$STAGES," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 stage() { echo "== $1 $(date +%T)"; }
 said() { echo "   $1 exit $2"; [ "$2" -eq 0 ] || failed+=("$1"); }
