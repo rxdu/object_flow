@@ -2,6 +2,12 @@
 
 What each release of ObjectFlow's engine changed, for whoever runs it or builds on it. Releases follow semantic versioning (ADR-0180 decision 6), and from 1.0.0 the wire `/v1`, flow format 1 and the store's upgrade are held to ADR-0180's promise; a change that may refuse what an earlier release accepted is listed under its own heading. Each release is tagged `v<version>`, its service built from the tag with a SHA-256 checksum (`.github/workflows/release.yml`), from 0.3.0 on; 0.1.0 and 0.2.0 were never tagged.
 
+## Unreleased
+
+### Fixed
+
+- The core's YAML loader reads three forms as the flow checker does, with saphyr-parser 0.4.1 (#118). A finding on a block scalar's value names its key's line, where it named the scalar's first line of text. A block scalar with neither `+` nor `-` after its `|` or `>`, whose text ends in a line of indentation alone, holds one line break at its end, where it held two. A plain value in an inline list may end in `-`, as `[x -]`, which was refused.
+
 ## 0.34.0, 2026-12-08
 
 A release before 1.0.0, as 0.33.1 was (ADR-0214), and a minor, since `availability` takes a new key, `inputs` (issue #124, ADR-0296 decision 7; ADR-0180 decision 6). It also lets a follow clause select its followers by a condition (issue #123, ADR-0295), and an applied example state the state its request moves its object on to (issue #125, D708). It refuses one thing 0.33.1 accepted, listed below: a cascade's or a follow's `inputs` reading a name its type does not declare (D709). It changes neither the store's own tables nor its built-ins, so its step from 0.33.1 records the release alone. It raises `serde_json` past two advisories (*Security*).
