@@ -8459,6 +8459,28 @@ def self_test(people, service, inventory, delivery, approvals, customers, servic
     hit = seen == [[(5, "yaml")], [(5, "yaml")], [(5, "yaml")], []]
     ok &= hit
     print(f"  planted characters YAML does not print and an escaped surrogate: {'refused at their line, an astral escape not' if hit else 'MISSED ' + str(seen)}")
+    # a tab is refused where PyYAML's scanner refuses it, at its line and in its words, as the core's loader refuses it:
+    # after a key's colon, between a flow collection's entries, ending a value, before a comment, indenting a line, alone
+    # on a line, on a block scalar's header and beginning its content; and read inside a quoted scalar, a block scalar's
+    # content and a comment (D710)
+    token = "found character '\\t' that cannot start any token"
+    tabbed = [("colon", shown.replace("tracking: record", "tracking:\trecord"), 6, token),
+              ("entries", shown.replace("category: live, description: Open.", "category: live,\tdescription: Open."), 7, token),
+              ("ending", shown.replace("tracking: record", "tracking: record\t"), 6, token),
+              ("comment", shown.replace("tracking: record", "tracking: record\t# kept"), 6, token),
+              ("indent", shown.replace("    tracking: record", "\ttracking: record"), 6, token),
+              ("blank", shown.replace("    tracking: record\n", "\t\n    tracking: record\n"), 6, token),
+              ("header", shown.replace("description: A record.", "description: |\t\n      A record."), 5,
+               "expected chomping or indentation indicators, but found '\\t'"),
+              ("content", shown.replace("description: A record.", "description: |\n\tA record."), 6, token),
+              ("quoted", shown.replace("description: A record.", 'description: "A\trecord."'), None, None),
+              ("block", shown.replace("description: A record.", "description: |\n      A\trecord."), None, None),
+              ("remark", shown.replace("tracking: record", "tracking: record # kept\tso"), None, None)]
+    assert all(text != shown for _n, text, _l, _m in tabbed)
+    seen = [[(x[1], x[4]) for x in check([(f"{name}.yaml", text)])[0] if x[3] == "yaml"] for name, text, _l, _m in tabbed]
+    hit = seen == [[(line, message)] if line else [] for _n, _t, line, message in tabbed]
+    ok &= hit
+    print(f"  planted tabs: {'refused at their line where PyYAML refuses them, and read in a quoted or block scalar and a comment' if hit else 'MISSED ' + str(seen)}")
     agent = shown.replace("types:\n", "types:\n  Bot:\n    description: An agent.\n    tracking: record\n    taken_by: [human]\n"
                           "    attributes:\n      key: { type: identity, actor_kind: agent }\n"
                           "    states: { ON: { category: live, description: On. }, OFF: { category: live, final: true, description: Off. } }\n"

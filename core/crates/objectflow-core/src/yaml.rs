@@ -11,6 +11,9 @@
 //! - Inside `{ … }` or `[ … ]`, a plain scalar holding `?` is refused, as
 //!   PyYAML's scanner ends a plain scalar there and refuses what follows,
 //!   where YAML 1.2 reads `file?` as one scalar.
+//! - A tab is text inside a quoted scalar, a block scalar's content and a
+//!   comment, and is refused anywhere else, as PyYAML's scanner refuses
+//!   it, where YAML 1.2 lets a tab separate tokens (D710).
 
 use std::fmt;
 
@@ -247,6 +250,155 @@ fn line_of(span: &Span) -> usize {
     span.start.line()
 }
 
+/// PyYAML's words for a tab it refuses where it looks for a token, the
+/// flow checker's (D710).
+const TAB: &str = "found character '\\t' that cannot start any token";
+/// PyYAML's words for a tab right after a block scalar's indicators.
+const TAB_AFTER_INDICATORS: &str = "expected chomping or indentation indicators, but found '\\t'";
+/// PyYAML's words for a tab after a block scalar's indicators and a space.
+const TAB_IN_HEADER: &str = "expected a comment or a line break, but found '\\t'";
+
+/// The 1-indexed line of the character at `at`.
+fn line_at(chars: &[char], at: usize) -> usize {
+    let breaks = chars[..at]
+        .iter()
+        .enumerate()
+        .filter(|&(i, c)| *c == '\n' || (*c == '\r' && chars.get(i + 1) != Some(&'\n')))
+        .count();
+    breaks + 1
+}
+
+/// The tabs of a text judged as PyYAML's scanner takes them (D710): text
+/// inside a quoted scalar, a block scalar's content and a comment, and
+/// refused anywhere else. Each is judged in the text's order, from the
+/// spans of the parser's events, before the event after it is taken.
+struct Tabs<'a> {
+    chars: &'a [char],
+    /// every tab before this index is judged
+    judged: usize,
+}
+
+impl Tabs<'_> {
+    fn refused(&self, at: usize, message: &str) -> YamlError {
+        YamlError {
+            line: line_at(self.chars, at),
+            message: message.to_string(),
+        }
+    }
+
+    /// The tabs before `to`, between tokens, where only a comment holds one.
+    /// A comment's `#` begins a line or follows a blank, as saphyr-parser
+    /// refuses one that does not, and a plain scalar may hold `#`.
+    fn between(&mut self, to: usize) -> Result<(), YamlError> {
+        let to = to.min(self.chars.len());
+        let mut comment = false;
+        for i in self.judged..to {
+            match self.chars[i] {
+                '\n' | '\r' => comment = false,
+                '#' if i == 0 || matches!(self.chars[i - 1], ' ' | '\t' | '\n' | '\r') => {
+                    comment = true;
+                }
+                '\t' if !comment => return Err(self.refused(i, TAB)),
+                _ => {}
+            }
+        }
+        self.judged = self.judged.max(to);
+        Ok(())
+    }
+
+    /// The tabs of a plain scalar ending before `to`: PyYAML ends a plain
+    /// scalar at a tab and then refuses the tab.
+    fn plain(&mut self, to: usize) -> Result<(), YamlError> {
+        let to = to.min(self.chars.len());
+        if let Some(i) = (self.judged..to).find(|&i| self.chars[i] == '\t') {
+            return Err(self.refused(i, TAB));
+        }
+        self.judged = self.judged.max(to);
+        Ok(())
+    }
+
+    /// A quoted scalar whose span begins at `start`, at its tag where it has
+    /// one: the tabs before its opening quote, between tokens, and its own,
+    /// which are text. Its span ends past the blanks and the comment after
+    /// its closing quote, so the closing quote is found here.
+    fn quoted(&mut self, start: usize) -> Result<(), YamlError> {
+        let chars = self.chars;
+        let Some(open) = (start..chars.len()).find(|&i| matches!(chars[i], '\'' | '"')) else {
+            return Ok(());
+        };
+        self.between(open)?;
+        let quote = chars[open];
+        let mut i = open + 1;
+        while i < chars.len() {
+            match chars[i] {
+                '\\' if quote == '"' => i += 2,
+                '\'' if quote == '\'' && chars.get(i + 1) == Some(&'\'') => i += 2,
+                c if c == quote => break,
+                _ => i += 1,
+            }
+        }
+        self.judged = self.judged.max(i + 1);
+        Ok(())
+    }
+
+    /// A block scalar whose span is `start..end`, at its tag where it has
+    /// one: the tabs before its indicator, between tokens; on its header's
+    /// line, where only a comment holds one; and its content's, which are
+    /// text. The parser ends its span at a tab before its content's
+    /// indentation, which is then judged between tokens, as PyYAML ends
+    /// the scalar there and refuses the tab.
+    fn block(&mut self, start: usize, end: usize) -> Result<(), YamlError> {
+        let chars = self.chars;
+        let Some(indicator) = (start..chars.len()).find(|&i| matches!(chars[i], '|' | '>')) else {
+            return Ok(());
+        };
+        self.between(indicator)?;
+        // past the chomping and the indentation indicators, in either order
+        let mut i = indicator + 1;
+        while i < indicator + 3 && matches!(chars.get(i), Some('+' | '-' | '1'..='9')) {
+            i += 1;
+        }
+        if chars.get(i) == Some(&'\t') {
+            return Err(self.refused(i, TAB_AFTER_INDICATORS));
+        }
+        while chars.get(i) == Some(&' ') {
+            i += 1;
+        }
+        if chars.get(i) == Some(&'\t') {
+            return Err(self.refused(i, TAB_IN_HEADER));
+        }
+        self.judged = self.judged.max(end);
+        Ok(())
+    }
+
+    /// Where the parser refused the text at `at` with `info`: a tab PyYAML
+    /// refuses before that point, or the tab the refusal stands for where
+    /// saphyr-parser places it at the start of the block or plain scalar
+    /// holding the tab. A quoted scalar's continuation line beginning with
+    /// a tab is the parser's refusal alone, as PyYAML reads it (D711).
+    fn refusal(&mut self, at: usize, info: &str) -> Option<YamlError> {
+        let chars = self.chars;
+        let first_tab = |from: usize| (from..chars.len()).find(|&i| chars[i] == '\t');
+        let judged = match info {
+            "tab cannot be used as indentation" => Ok(()),
+            // its header's line, and the tab beginning its content's first
+            "a block scalar content cannot start with a tab" => {
+                let eol = (at..chars.len())
+                    .find(|&i| matches!(chars[i], '\n' | '\r'))
+                    .unwrap_or(chars.len());
+                let end = first_tab(eol).map_or(chars.len(), |t| t + 1);
+                self.block(at, eol).and_then(|()| self.plain(end))
+            }
+            "while scanning a plain scalar, found a tab" => {
+                let end = first_tab(at).map_or(chars.len(), |t| t + 1);
+                self.between(at).and_then(|()| self.plain(end))
+            }
+            _ => self.between(at + 1),
+        };
+        judged.err()
+    }
+}
+
 /// How deep a description's collections may nest, which no module comes
 /// near, so no walk or drop over the tree overflows the stack, as one over a
 /// tree 300,000 deep would (YAML-DEPTH). `check-flows.py`'s `NESTING`.
@@ -262,6 +414,10 @@ pub fn load(text: &str) -> Result<Node, YamlError> {
     // for each open collection written in flow style, the character that
     // closes it
     let mut flows: Vec<Option<char>> = Vec::new();
+    let mut tabs = text.contains('\t').then(|| Tabs {
+        chars: &chars,
+        judged: 0,
+    });
     let mut stack: Vec<Open> = Vec::new();
     let mut root: Option<Node> = None;
     let mut documents = 0;
@@ -303,16 +459,44 @@ pub fn load(text: &str) -> Result<Node, YamlError> {
     }
 
     while let Some(next) = parser.next_event() {
-        let (event, span) = next.map_err(|e| YamlError {
-            line: e.marker().line(),
-            // in PyYAML's words, which the flow checker's messages follow
-            message: match e.info() {
-                "mapping values are not allowed in this context" => {
-                    "mapping values are not allowed here".to_string()
+        let (event, span) = match next {
+            Ok(next) => next,
+            Err(e) => {
+                if let Some(refused) = tabs
+                    .as_mut()
+                    .and_then(|t| t.refusal(e.marker().index(), e.info()))
+                {
+                    return Err(refused);
                 }
-                other => other.to_string(),
-            },
-        })?;
+                return Err(YamlError {
+                    line: e.marker().line(),
+                    // in PyYAML's words, which the flow checker's messages follow
+                    message: match e.info() {
+                        "mapping values are not allowed in this context" => {
+                            "mapping values are not allowed here".to_string()
+                        }
+                        other => other.to_string(),
+                    },
+                });
+            }
+        };
+        if let Some(tabs) = tabs.as_mut() {
+            let (start, end) = (span.start.index(), span.end.index());
+            match &event {
+                Event::Scalar(_, ScalarStyle::Plain, ..) => {
+                    tabs.between(start)?;
+                    tabs.plain(end)?;
+                }
+                Event::Scalar(_, ScalarStyle::SingleQuoted | ScalarStyle::DoubleQuoted, ..) => {
+                    tabs.quoted(start)?;
+                }
+                Event::Scalar(_, ScalarStyle::Literal | ScalarStyle::Folded, ..) => {
+                    tabs.block(start, end)?;
+                }
+                // the stream's end among them, at the text's end
+                _ => tabs.between(start)?,
+            }
+        }
         let line = line_of(&span);
         match event {
             Event::StreamStart | Event::StreamEnd | Event::DocumentEnd | Event::Nothing => {}
@@ -557,6 +741,80 @@ mod tests {
         assert!(load("p: { q: 'why?' }\n").is_ok());
         // a multi-byte character before the collection leaves it found
         assert!(load("é: { type: file? }\n").is_err());
+    }
+
+    /// A tab is refused where PyYAML's scanner, the flow checker's, refuses
+    /// it, at its line and in its words: between tokens, in or after a
+    /// plain scalar, before a comment, on a block scalar's header, and on a
+    /// line of its content before its indentation (D710).
+    #[test]
+    fn a_tab_is_refused_where_the_flow_checker_refuses_it() {
+        for (text, line, message) in [
+            ("a:\tb\n", 1, TAB),
+            ("a: \tb\n", 1, TAB),
+            ("a: b\tc\n", 1, TAB),
+            ("a: b\t\n", 1, TAB),
+            ("a: b\t# c\n", 1, TAB),
+            ("a: \"b\"\t\n", 1, TAB),
+            ("a: [b,\tc]\n", 1, TAB),
+            ("a: {b:\tc}\n", 1, TAB),
+            ("- \tb\n", 1, TAB),
+            ("\ta: 1\n", 1, TAB),
+            ("\u{FEFF}\ta: 1\n", 1, TAB),
+            ("a: 1\n\t\nb: 2\n", 2, TAB),
+            ("a: 1\n\t# c\n", 2, TAB),
+            ("a: 1\r\n\t\r\nb: 2\r\n", 2, TAB),
+            ("a: 1\n...\t\n", 2, TAB),
+            ("a: [b,\n\tc]\n", 2, TAB),
+            ("a: b\n  \tc\n", 2, TAB),
+            ("?\ta\n: b\n", 1, TAB),
+            ("a: |\t\n  b\n", 1, TAB_AFTER_INDICATORS),
+            ("a: |2\t\n   b\n", 1, TAB_AFTER_INDICATORS),
+            ("a: | \t\n  b\n", 1, TAB_IN_HEADER),
+            ("a: |\n  b\n\t\n  c\n", 3, TAB),
+            ("a:\n  b: |\n  \tx\n", 3, TAB),
+            // where saphyr-parser refuses the text itself, in its own words
+            ("a:\n\tb: 1\n", 2, TAB),
+            ("a: b\n\tc\n", 2, TAB),
+            ("a: |\n\tb\n", 2, TAB),
+            ("a:\n- - x\n- |\n\tb\n", 4, TAB),
+        ] {
+            let refused = load(text).unwrap_err();
+            assert_eq!(
+                (refused.line, refused.message.as_str()),
+                (line, message),
+                "{text:?}"
+            );
+        }
+        // a quoted scalar's continuation line beginning with a tab, which
+        // PyYAML reads, is the parser's refusal, in its words (D711)
+        let refused = load("a: \"b\n\tc\"\n").unwrap_err();
+        assert_eq!(refused.message, "tab cannot be used as indentation");
+    }
+
+    /// A tab is text inside a quoted scalar, a block scalar's content at or
+    /// past its indentation, and a comment, as PyYAML reads it (D710).
+    #[test]
+    fn a_tab_is_text_in_a_quoted_or_block_scalar_and_a_comment() {
+        for (text, value) in [
+            ("a: \"b\tc\"\n", "b\tc"),
+            ("a: 'b\tc'\n", "b\tc"),
+            ("a: \"b\t\n  c\"\n", "b c"),
+            ("a: |\n  b\tc\n", "b\tc\n"),
+            ("a: |\n \tb\n", "\tb\n"),
+            ("a: |2\n   \tb\n", " \tb\n"),
+            ("a: >\n  b\n  \tc\n", "b\n\tc\n"),
+            ("a: | # c\td\n  b\n", "b\n"),
+            ("a: b # c\td\n", "b"),
+            ("# c\td\na: b\n", "b"),
+        ] {
+            let doc = load(text).unwrap();
+            assert_eq!(doc.get("a").and_then(Node::text), Some(value), "{text:?}");
+        }
+        // a block scalar in a sequence its mapping does not indent
+        let doc = load("a:\n- - x\n- |\n \tb\n").unwrap();
+        let items = doc.get("a").unwrap().items();
+        assert_eq!(items[1].text(), Some("\tb\n"));
     }
 
     #[test]

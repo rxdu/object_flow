@@ -14423,6 +14423,239 @@
   "could_violate": {}
  },
  {
+  "label": "self_test: colon",
+  "files": [
+   [
+    "colon.yaml",
+    "abbf37ce776f5c9a"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "colon.yaml",
+    6,
+    "fatal",
+    "yaml",
+    "found character '\\t' that cannot start any token"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: entries",
+  "files": [
+   [
+    "entries.yaml",
+    "628751861b13d076"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "entries.yaml",
+    7,
+    "fatal",
+    "yaml",
+    "found character '\\t' that cannot start any token"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: ending",
+  "files": [
+   [
+    "ending.yaml",
+    "e9d08fbe3722e5be"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "ending.yaml",
+    6,
+    "fatal",
+    "yaml",
+    "found character '\\t' that cannot start any token"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: comment",
+  "files": [
+   [
+    "comment.yaml",
+    "49e20444fa84b48e"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "comment.yaml",
+    6,
+    "fatal",
+    "yaml",
+    "found character '\\t' that cannot start any token"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: indent",
+  "files": [
+   [
+    "indent.yaml",
+    "3fed65c8a090ac4c"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "indent.yaml",
+    6,
+    "fatal",
+    "yaml",
+    "found character '\\t' that cannot start any token"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: blank",
+  "files": [
+   [
+    "blank.yaml",
+    "0cdbffbfbc05aa0b"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "blank.yaml",
+    6,
+    "fatal",
+    "yaml",
+    "found character '\\t' that cannot start any token"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: header",
+  "files": [
+   [
+    "header.yaml",
+    "f1cdf7a6f82a9ddd"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "header.yaml",
+    5,
+    "fatal",
+    "yaml",
+    "expected chomping or indentation indicators, but found '\\t'"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: content",
+  "files": [
+   [
+    "content.yaml",
+    "5cf4228e8663cee7"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "content.yaml",
+    6,
+    "fatal",
+    "yaml",
+    "found character '\\t' that cannot start any token"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: quoted",
+  "files": [
+   [
+    "quoted.yaml",
+    "dd8034de0b21fd00"
+   ]
+  ],
+  "previous": {},
+  "findings": [],
+  "analysed": {
+   "T": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: block",
+  "files": [
+   [
+    "block.yaml",
+    "51664aa7d277c6bc"
+   ]
+  ],
+  "previous": {},
+  "findings": [],
+  "analysed": {
+   "T": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: remark",
+  "files": [
+   [
+    "remark.yaml",
+    "94a2cbddbff01b10"
+   ]
+  ],
+  "previous": {},
+  "findings": [],
+  "analysed": {
+   "T": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
   "label": "self_test: agent",
   "files": [
    [

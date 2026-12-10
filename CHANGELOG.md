@@ -4,6 +4,10 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ## Unreleased
 
+### Changed, and may refuse what 0.34.0 accepted
+
+- A tab is refused outside a quoted scalar, a block scalar's content and a comment, as the flow checker refuses it, at its line and in its words: after a key's colon, between an inline collection's entries, in or ending a plain value, before a comment, alone on a line, and on a block scalar's header. A module holding one loaded in the core where the flow checker refused it, and saphyr-parser 0.4.1 loads more such tabs than 0.3.4 did (D710).
+
 ### Fixed
 
 - The core's YAML loader reads three forms as the flow checker does, with saphyr-parser 0.4.1 (#118). A finding on a block scalar's value names its key's line, where it named the scalar's first line of text. A block scalar with neither `+` nor `-` after its `|` or `>`, whose text ends in a line of indentation alone, holds one line break at its end, where it held two. A plain value in an inline list may end in `-`, as `[x -]`, which was refused.
