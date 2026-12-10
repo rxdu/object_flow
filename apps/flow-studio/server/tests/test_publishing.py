@@ -851,10 +851,18 @@ TIERS = ("    metrics:\n      tiers: { description: Spans by tier., source: "
 
 
 def personal_tier(text: str) -> str:
-    """A shop whose `tier` is personal, counting its intervals by value."""
+    """A shop whose `tier` is personal, which no metric reads
+    (`declaration-syntax.md` §6.9, D730)."""
     return text.replace("tier: { type: Tier, optional: true }",
-                        "tier: { type: Tier, optional: true, personal: true }"
-                        ).replace(FORGET, FORGET + TIERS, 1)
+                        "tier: { type: Tier, optional: true, personal: true }")
+
+
+def observed(tee) -> list:
+    """The tier intervals as a version leaving `tier` unmarked reads them,
+    counting them by value: unmarking changes no value, so it shows what an
+    erasure or a publish's redaction left (`declaration-syntax.md` §6.9)."""
+    published(tee, SHOP_V1.replace(FORGET, FORGET + TIERS, 1))
+    return tiers(tee)
 
 
 def published(tee, text: str, ref: str = "git:shop@2") -> None:
@@ -1803,14 +1811,15 @@ def test_an_erasure_reaches_a_name_personal_when_written(tee, what):
 
 
 def test_an_erasure_clears_a_personal_tiers_intervals(tee):
-    """With no publish, an erased customer's intervals of a personal
-    enumeration hold no value, the one before the erasure included
-    (`storage-schema.md` §9 step 9, D540)."""
+    """An erasure, with no publish between, leaves an erased customer's
+    intervals of a personal enumeration holding no value, the one before it
+    included (`storage-schema.md` §9 step 9, D540), as a later version
+    leaving `tier` unmarked reads them."""
     load(tee, "shop", personal_tier(SHOP_V1))
     ana = made(tee, "Customer", "join", tier="GOLD")
     tee.found.clear()
     took(tee, ana, "forget", reason="asked")
-    assert tiers(tee) == [(None, 2)]
+    assert observed(tee) == [(None, 2)]
     alike(tee)
 
 
@@ -1827,7 +1836,7 @@ def test_an_erasure_clears_intervals_by_the_version_that_wrote_them(tee):
         "      leave: { kind: external, from: [ACTIVE], to: GONE }\n",
         "      leave: { kind: external, from: [ACTIVE], to: GONE }\n"
         "      retier: { kind: internal, from: [ACTIVE], "
-        "required_inputs: [tier] }\n"))
+        "required_inputs: [tier] }\n").replace(FORGET, FORGET + TIERS, 1))
     tee.post("/sandbox/clock", {"advance": "1 min"})
     took(tee, bo, "retier", tier="SILVER")
     took(tee, bo, "forget", reason="asked")
@@ -2549,7 +2558,7 @@ def test_a_tier_newly_personal_is_cleared_erased_before_or_after(tee,
     published(tee, personal_tier(SHOP_V1))
     if not erased_first:
         took(tee, ana, "forget", reason="asked")
-    assert tiers(tee) == [(None, 1 if erased_first else 2)]
+    assert observed(tee) == [(None, 1 if erased_first else 2)]
     assert tee.post("/v1/get", {"id": ana})["attributes"].get("tier") is None
     tee.post("/v1/history", {"id": ana})
     alike(tee)
