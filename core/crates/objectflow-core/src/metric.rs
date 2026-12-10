@@ -3110,23 +3110,25 @@ pub fn person_dimensions(lib: &Library, tn: &str) -> Result<Vec<String>, NotRun>
             // declares (D721)
             let names_one = match &e {
                 Expr::Path(base, m) => {
-                    reached_type(lib, &owner, &source, &item, base).is_some_and(|t| {
-                        (m == "id" && actor(&t))
-                            || lib.type_(&t).and_then(|t| t.attribute(m)).is_some_and(|a| {
-                                a.declared == Declared::Scalar("identity".to_string())
-                            })
-                    })
-                    // and by the base's kind, which a derived member resolves
-                    // too, one object or many
-                    || (m == "id"
-                        && matches!(
-                            r.kind(base, &env, lib.type_(&owner))?,
-                            Kind::Object(k) | Kind::Objects(k) if actor(&k)
-                        ))
+                    // the base's type, by the path it reaches or by its kind,
+                    // which a derived member resolves too, one object or many
+                    let by_kind = match r.kind(base, &env, lib.type_(&owner))? {
+                        Kind::Object(k) | Kind::Objects(k) => Some(k),
+                        _ => None,
+                    };
+                    [reached_type(lib, &owner, &source, &item, base), by_kind]
+                        .into_iter()
+                        .flatten()
+                        .any(|t| {
+                            (m == "id" && actor(&t))
+                                || lib.type_(&t).and_then(|t| t.attribute(m)).is_some_and(|a| {
+                                    a.declared == Declared::Scalar("identity".to_string())
+                                })
+                        })
                 }
                 _ => false,
             };
-            if let Kind::Object(k) = kind
+            if let Kind::Object(k) | Kind::Objects(k) = kind
                 && actor(&k)
             {
                 out.push(format!("{tn}.{n}.{d}"));
@@ -3389,6 +3391,7 @@ types:
       crew: { reference: "User[]", optional: true }
     derived_attributes:
       lead: { description: Who leads it., expression: engineer }
+      hands: { description: Who works it., expression: crew }
     states:
       OPEN: { category: live }
     transitions:
@@ -3403,6 +3406,8 @@ types:
       by_span_id: { description: x, source: intervals(engineer), item: i, dimensions: { who: i.value.id }, expression: count() }
       by_holder: { description: x, source: transitions, item: t, dimensions: { who: t.held(engineer).login }, expression: count() }
       by_lead: { description: x, source: objects, item: o, dimensions: { who: o.lead.id }, expression: count() }
+      by_lead_login: { description: x, source: objects, item: o, dimensions: { who: o.lead.login }, expression: count() }
+      by_hands: { description: x, source: objects, item: o, dimensions: { who: o.hands }, expression: count() }
 "#;
         let lib = Library::load(&[("crew.yaml".into(), text.into())]).unwrap();
         let marked = person_dimensions(&lib, "Job").unwrap();
@@ -3415,6 +3420,8 @@ types:
             "Job.by_span_id.who",
             "Job.by_holder.who",
             "Job.by_lead.who",
+            "Job.by_lead_login.who",
+            "Job.by_hands.who",
         ] {
             assert!(marked.contains(&d.to_string()), "{d}: {marked:?}");
         }

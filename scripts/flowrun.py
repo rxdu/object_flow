@@ -4556,14 +4556,15 @@ def person_dimensions(store, tn):
             # what the dimension's base reaches, by what it is, never by how it is spelt (D721)
             base = reached_type(store.kinds, owner, f["source"], item, e[1]) if e[0] == "path" else None
             identity = base and ((((store.kinds.get(base) or {}).get("attributes") or {}).get(e[2]) or {}).get("type") == "identity")
-            if kind[0] == "object" and store.actor_attr(kind[1]) is not None:
+            if kind[0] in ("object", "objects") and store.actor_attr(kind[1]) is not None:
                 out.append(f"{tn}.{n}.{d}")
             elif (whole := reached_type(store.kinds, owner, f["source"], item, e)) and store.actor_attr(whole) is not None:
                 out.append(f"{tn}.{n}.{d}")         # an actor's object however reached: what a member held, a span's value, a set
             elif base and ((e[2] == "id" and store.actor_attr(base) is not None) or identity):
                 out.append(f"{tn}.{n}.{d}")         # an actor's own id, or an identity its type declares
-            elif e[0] == "path" and e[2] == "id" and (held := ev.kind(e[1], {item: row}))[0] in ("object", "objects") and \
-                    store.actor_attr(held[1]) is not None:
+            elif e[0] == "path" and (held := ev.kind(e[1], {item: row}))[0] in ("object", "objects") and (
+                    (e[2] == "id" and store.actor_attr(held[1]) is not None)
+                    or (((store.kinds.get(held[1]) or {}).get("attributes") or {}).get(e[2]) or {}).get("type") == "identity"):
                 out.append(f"{tn}.{n}.{d}")         # and by the base's kind, which a derived member resolves too
             elif rows and identity_path(store.kinds, rows, item, e):
                 # an actor's identity, as `actor.id` records it (D565), on an object of the type or an observation
