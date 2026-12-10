@@ -3315,7 +3315,8 @@ class Runner:
                 wholes.append(inputs[k])
         personal = {a for a, sp in attrs.items() if (sp or {}).get("personal")}
         if oid is not None and x["kind"] != "erasure" and work.objects[oid].erased:
-            writes = set(inputs) & set(x.get("required_inputs", []) + x.get("optional_inputs", []))
+            # an input given a value: a clearable one given null writes absence, as a clear does (ADR-0262, D723)
+            writes = {k for k, v in inputs.items() if v is not ABSENT} & set(x.get("required_inputs", []) + x.get("optional_inputs", []))
             # decided here, from the inputs and the steps that assign or add to an attribute, whatever they compute; a
             # clear writes absence and passes (ADR-0147)
             writes |= written_locations(x.get("effect"))
@@ -5938,6 +5939,8 @@ def self_test():
                                     "alias": {"kind": "internal", "from": ["ACTIVE"], "inputs": {"n": {"type": "string"}},
                                               "effect": [{"add": {"location": "aliases", "expr": "inputs.n"}}]},
                                     "wipe": {"kind": "internal", "from": ["ACTIVE"], "effect": [{"clear": ["name"]}]},
+                                    "unname": {"kind": "internal", "from": ["ACTIVE"], "optional_inputs": ["name"],
+                                               "clearable_inputs": ["name"]},
                                     "forget": {"kind": "erasure", "inputs": {"reason": {"type": "string"}}}}},
          "Order": {"attributes": {"customer": {"reference": "Person"}},
                    "states": {"OPEN": {"category": "live"}},
@@ -5960,6 +5963,8 @@ def self_test():
             return e.clause
     check("not_erased refuses an assignment and an add to a personal attribute, and passes a clear",
           (after("rename", n="Bo"), after("alias", n="B"), after("wipe")), ("not_erased", "not_erased", "applied"))
+    check("not_erased refuses a personal input given a value, and passes a clearable one given null (D723)",
+          (after("unname", name="Bo"), after("unname", name=None)), ("not_erased", "applied"))
     # a proposal of a backdatable transition keeps its occurred time, bounded at filing, so an approval two days later
     # dates the change when it happened; one dated past the bound is refused when filed (ADR-0147)
     k = {"Operator": kinds["Operator"], "Unit": {

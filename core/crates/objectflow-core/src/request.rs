@@ -2177,11 +2177,13 @@ fn take_unwound(
         && let Some(o) = ctx.work.get_if(oid.as_deref())?
         && ctx.work.parts(o)?.erased
     {
+        // an input given a value; a clearable one given null writes
+        // absence, as a `clear` does, and passes (ADR-0262, D723)
         let by_input = x
             .required_inputs
             .iter()
             .chain(&x.optional_inputs)
-            .filter(|k| inputs.contains_key(*k));
+            .filter(|k| inputs.get(*k).is_some_and(|v| !v.is_absent()));
         // a step at any depth, a loop's among them (the audit's write path
         // R-02)
         fn written(steps: &[Step], out: &mut Vec<String>) {
@@ -14298,6 +14300,56 @@ types:
             !row.request_values.to_string().contains("Allison"),
             "{}",
             row.request_values
+        );
+    }
+
+    /// A clearable input given null on an erased object's personal attribute
+    /// writes absence, as a `clear` does, so `not_erased` passes it, while a
+    /// value is refused (D723).
+    #[test]
+    fn a_clearing_null_on_an_erased_object_writes_absence_and_passes() {
+        let text = "\nmodule: crm\ncategories: [live]\ntypes:\n  Person:\n    attributes:\n      nickname: { type: string, optional: true, personal: true }\n    states:\n      ON: { category: live }\n    transitions:\n      join: { kind: initial, to: ON, optional_inputs: [nickname] }\n      rename: { kind: internal, from: [ON], optional_inputs: [nickname], clearable_inputs: [nickname] }\n      forget: { kind: erasure, inputs: { reason: { type: string } } }\n";
+        let lib = Library::load(&[("crm.yaml".into(), text.into())]).unwrap();
+        let mut s = Store::sandbox(lib, 0).unwrap();
+        let ana = created(&req(
+            &mut s,
+            "join",
+            OPERATOR,
+            ("Person", true),
+            json!({"nickname": "Annie"}),
+        ));
+        created(&req(
+            &mut s,
+            "forget",
+            OPERATOR,
+            (&ana, false),
+            json!({"reason": "asked"}),
+        ));
+        // a value is refused, and a null, which clears, applies (D723)
+        assert_eq!(
+            req(
+                &mut s,
+                "rename",
+                OPERATOR,
+                (&ana, false),
+                json!({"nickname": "Ann"})
+            ),
+            Verdict::Unsatisfied {
+                clause: "not_erased".into(),
+                remedy: Some(Remedy::UnreachableFromHere),
+            }
+        );
+        created(&req(
+            &mut s,
+            "rename",
+            OPERATOR,
+            (&ana, false),
+            json!({"nickname": null}),
+        ));
+        let w = s.snapshot().unwrap();
+        assert_eq!(
+            w.get(&ana).unwrap().unwrap().attr("nickname"),
+            Value::Absent
         );
     }
 
