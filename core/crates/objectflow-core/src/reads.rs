@@ -140,11 +140,28 @@ pub fn get(world: &World<'_>, id: &str) -> Result<Option<View>, NotRun> {
             }),
         ));
     }
+    let mut object = o.clone();
+    if expired(world, o) {
+        object.state = EXPIRED.into();
+    }
     Ok(Some(View {
-        object: o.clone(),
+        object,
         derived,
         open: !t.finished(&o.state),
     }))
+}
+
+/// The state a read reports a proposal past its expiry in, which no
+/// lifecycle declares: expiry is derived, not driven (ADR-0044 decision 5,
+/// `DESIGN.md` §9).
+pub(crate) const EXPIRED: &str = "expired";
+
+/// Whether an object is a proposal still pending past its expiry, which a
+/// read reports `expired` and an approval refuses (D717).
+pub(crate) fn expired(world: &World<'_>, o: &Object) -> bool {
+    o.type_ == crate::model::PROPOSAL
+        && o.state == "PENDING"
+        && matches!(o.attr("expires_at"), Value::Timestamp(e) if world.now >= e)
 }
 
 /// One object of a query's page: its id, its type, and the fields asked
@@ -3078,6 +3095,11 @@ fn offers_of(
             } else if o.state != "PENDING" {
                 Some(Verdict::Unavailable {
                     state: o.state.clone(),
+                })
+            } else if xn == "approve" && expired(world, o) {
+                // an expired proposal may still be rejected or withdrawn
+                Some(Verdict::Unavailable {
+                    state: EXPIRED.into(),
                 })
             } else {
                 None

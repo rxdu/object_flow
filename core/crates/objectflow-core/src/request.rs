@@ -17439,6 +17439,30 @@ types:
                 state: "expired".into()
             }
         );
+        // a read reports it expired, and offers its rejection and withdrawal,
+        // not its approval (D717)
+        {
+            let w = s.snapshot().unwrap();
+            let view = crate::reads::get(&w, &late).unwrap().unwrap();
+            assert_eq!(view.object.state, "expired");
+            let offers = crate::reads::availability(&w, OPERATOR, &late)
+                .unwrap()
+                .unwrap();
+            let told = |xn: &str| {
+                offers
+                    .iter()
+                    .find(|o| o.transition == xn)
+                    .map(|o| o.verdict.clone())
+                    .unwrap()
+            };
+            assert_eq!(
+                told("approve"),
+                Some(Verdict::Unavailable {
+                    state: "expired".into()
+                })
+            );
+            assert_eq!((told("reject"), told("withdraw")), (None, None));
+        }
         // an erasure of its object invalidates it, and redacts its inputs
         created(&req(
             &mut s,

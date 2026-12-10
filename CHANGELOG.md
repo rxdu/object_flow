@@ -13,6 +13,7 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ### Fixed
 
+- `get` reports a proposal past its expiry in the state `expired`, and `availability` no longer offers its `approve`, which the approval refuses; its `reject` and `withdraw` stay offered (D717).
 - A backfill, and a clear's condition, may read the members every object has, `id`, `open`, `created_at`, `created_by_kind`, `recorded_from` and `declaration_version`, as the flow format says; both checkers refused all but `state`. A backfill's `declaration_version` is the object's own before the publish, where the core read the version being published (D716).
 - A refresh of an erased object no longer writes the personal values the erasure removed back into the store: the batch's in the import event's inputs, and a personal tracked member's intermediate values in its intervals (D714).
 - The core's YAML loader reads three forms as the flow checker does, with saphyr-parser 0.4.1 (#118). A finding on a block scalar's value names its key's line, where it named the scalar's first line of text. A block scalar with neither `+` nor `-` after its `|` or `>`, whose text ends in a line of indentation alone, holds one line break at its end, where it held two. A plain value in an inline list may end in `-`, as `[x -]`, which was refused.
