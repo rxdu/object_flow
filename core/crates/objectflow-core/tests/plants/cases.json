@@ -45294,6 +45294,189 @@
   }
  },
  {
+  "label": "reached",
+  "files": [
+   [
+    "people.yaml",
+    "db7b387651b3778c"
+   ],
+   [
+    "service.yaml",
+    "1e838364d990f281"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "people.yaml",
+    10,
+    "fatal",
+    "names",
+    "User holds personal data and declares no erasure (check 60)"
+   ],
+   [
+    "service.yaml",
+    3,
+    "notice",
+    "agent_open",
+    "an agent may take on the wire the transitions here that name no taken_by: InspectionCheck (2), ServiceJob (5), since the version declares an agent kind of actor (Agent.key_id); an agent's generated tools offer them only for proposing, where they may be proposed (ADR-0189)"
+   ],
+   [
+    "service.yaml",
+    123,
+    "notice",
+    "audit",
+    "photo_attached is audited: its failures are recorded and it refuses nothing"
+   ],
+   [
+    "service.yaml",
+    133,
+    "fatal",
+    "names",
+    "metric by_holder reads t.held(engineer).name, which reaches the personal User.name; a metric reads no personal value, through a reference or a derived attribute either (ADR-0203)"
+   ]
+  ],
+  "analysed": {},
+  "forms": {
+   "Agent.issue_taken_by": "local",
+   "Agent.revoke_taken_by": "local",
+   "Service.register_taken_by": "local",
+   "Service.retire_taken_by": "local",
+   "User.add_taken_by": "local",
+   "User.leave_taken_by": "local",
+   "User.rename_taken_by": "local"
+  },
+  "could_violate": {
+   "Agent.issue_taken_by": [
+    "Agent.issue"
+   ],
+   "Agent.revoke_taken_by": [
+    "Agent.issue",
+    "Agent.revoke"
+   ],
+   "Service.register_taken_by": [
+    "Service.register"
+   ],
+   "Service.retire_taken_by": [
+    "Service.register",
+    "Service.retire"
+   ],
+   "User.add_taken_by": [
+    "User.add"
+   ],
+   "User.leave_taken_by": [
+    "User.add",
+    "User.leave"
+   ],
+   "User.rename_taken_by": [
+    "User.add",
+    "User.rename"
+   ]
+  }
+ },
+ {
+  "label": "reached",
+  "files": [
+   [
+    "people.yaml",
+    "db7b387651b3778c"
+   ],
+   [
+    "service.yaml",
+    "2157e52333d87bf5"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "people.yaml",
+    10,
+    "fatal",
+    "names",
+    "User holds personal data and declares no erasure (check 60)"
+   ],
+   [
+    "service.yaml",
+    3,
+    "notice",
+    "agent_open",
+    "an agent may take on the wire the transitions here that name no taken_by: InspectionCheck (2), ServiceJob (5), since the version declares an agent kind of actor (Agent.key_id); an agent's generated tools offer them only for proposing, where they may be proposed (ADR-0189)"
+   ],
+   [
+    "service.yaml",
+    38,
+    "fatal",
+    "names",
+    "ServiceJob.engineer is personal and required; erasure writes absence, so a personal attribute is optional"
+   ],
+   [
+    "service.yaml",
+    123,
+    "notice",
+    "audit",
+    "photo_attached is audited: its failures are recorded and it refuses nothing"
+   ],
+   [
+    "service.yaml",
+    133,
+    "fatal",
+    "names",
+    "metric by_span reads i.value, which reaches the personal ServiceJob.engineer; a metric reads no personal value, through a reference or a derived attribute either (ADR-0203)"
+   ],
+   [
+    "service.yaml",
+    146,
+    "fatal",
+    "names",
+    "metric inspection_pass_rate reads r.subject.engineer, which reaches the personal ServiceJob.engineer; a metric reads no personal value, through a reference or a derived attribute either (ADR-0203)"
+   ],
+   [
+    "service.yaml",
+    157,
+    "fatal",
+    "names",
+    "metric handoffs_per_job reads o.handoffs, which reaches the derived ServiceJob.handoffs, which reads the personal ServiceJob.engineer; a metric reads no personal value, through a reference or a derived attribute either (ADR-0203)"
+   ]
+  ],
+  "analysed": {},
+  "forms": {
+   "Agent.issue_taken_by": "local",
+   "Agent.revoke_taken_by": "local",
+   "Service.register_taken_by": "local",
+   "Service.retire_taken_by": "local",
+   "User.add_taken_by": "local",
+   "User.leave_taken_by": "local",
+   "User.rename_taken_by": "local"
+  },
+  "could_violate": {
+   "Agent.issue_taken_by": [
+    "Agent.issue"
+   ],
+   "Agent.revoke_taken_by": [
+    "Agent.issue",
+    "Agent.revoke"
+   ],
+   "Service.register_taken_by": [
+    "Service.register"
+   ],
+   "Service.retire_taken_by": [
+    "Service.register",
+    "Service.retire"
+   ],
+   "User.add_taken_by": [
+    "User.add"
+   ],
+   "User.leave_taken_by": [
+    "User.add",
+    "User.leave"
+   ],
+   "User.rename_taken_by": [
+    "User.add",
+    "User.rename"
+   ]
+  }
+ },
+ {
   "label": "run",
   "files": [
    [

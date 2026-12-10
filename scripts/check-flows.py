@@ -1757,8 +1757,15 @@ def personal_errors(doc, library):
     # item's own members alone, does not see (sixteenth production review N6, ADR-0203 decision 2), over whatever
     # source: an observation's, a label's, a span's, a transition's or an attempt's row reaches its object too (D730)
     def chains(tree, item):
-        """Each path read from the item, as its members, every path of the tree, outermost first."""
+        """Each path read from the item, as its members, every path of the tree, outermost first; one through
+        `<item>.held(<member>)` starts with `held(<member>)`, which reads that member as it was (D730)."""
         found = []
+
+        def held(n):
+            if (isinstance(n, tuple) and n[:1] == ("call",) and n[1] == ("path", ("name", item), "held")
+                    and len(n[2]) == 1 and isinstance(n[2][0], tuple) and n[2][0][:1] == ("name",)):
+                return f"held({n[2][0][1]})"
+            return None
 
         def visit(n):
             if isinstance(n, tuple) and n[:1] == ("path",):
@@ -1768,6 +1775,10 @@ def personal_errors(doc, library):
                     base = base[1]
                 if base == ("name", item):
                     found.append(members)
+                elif held(base):
+                    found.append([held(base)] + members)
+            elif held(n):
+                found.append([held(n)])
             if isinstance(n, (tuple, list)):
                 for c in n:
                     visit(c)
@@ -1806,6 +1817,9 @@ def personal_errors(doc, library):
         """Where a path from a metric's row starts: the type, the members from there, and the first of them a personal
         value counts at; the row's own first member is check 56's, and a path past its object counts from the first."""
         observed = (t.get("observations") or {}).get(source)
+        if members and members[0].startswith("held("):
+            # a member as it was, its own personal flag read too
+            return tn, [members[0][len("held("):-1]] + members[1:], 0
         if source == "objects":
             return tn, members, 1
         if isinstance(observed, dict) and observed.get("kind"):
@@ -1816,8 +1830,8 @@ def personal_errors(doc, library):
             return (tn, members[1:], 0) if members[0] == "subject" else None
         tracked = re.fullmatch(r"intervals\((\w+)\)", source)
         if tracked and members[0] == "value":
-            ref = ((t.get("attributes") or {}).get(tracked.group(1)) or {}).get("reference")
-            return (str(ref).rstrip("[]"), members[1:], 0) if ref else None
+            # the tracked member's value, its own personal flag read first
+            return tn, [tracked.group(1)] + members[1:], 0
         if source in ("transitions", "attempts", "attempt_counts", "intervals") or tracked:
             return (tn, members[1:], 0) if members[0] == "object" else None
         return None
@@ -11018,9 +11032,20 @@ def personal_reach_plants(people):
     taken = reached(service.replace(block, "    metrics:\n      by_name: { description: Transitions by who holds the job., "
                                            "source: transitions, item: t, dimensions: { who: t.object.engineer.name }, "
                                            "expression: count() }\n      time_working:\n"))
-    ok = not plain and any("the personal User.name" in f for f in through) and any("the personal User.name" in f for f in taken)
-    print(f"  a metric over observations or transitions reads no personal value through its row's object: "
-          f"{'yes' if ok else 'NO ' + str((plain, through, taken))}")
+    held = reached(service.replace(block, "    metrics:\n      by_holder: { description: Transitions by who held the job., "
+                                          "source: transitions, item: t, dimensions: { who: t.held(engineer).name }, "
+                                          "expression: count() }\n      time_working:\n"))
+    # a tracked member's own value, where the member is personal
+    owner = "      engineer: { reference: User, assignee: true }\n"
+    assert service.count(owner) == 1
+    spans = service.replace(owner, "      engineer: { reference: User, assignee: true, personal: true }\n").replace(
+        block, "    metrics:\n      by_span: { description: Spans by who held them., source: intervals(engineer), item: i, "
+               "dimensions: { who: i.value }, expression: count() }\n      time_working:\n")
+    value = reached(spans)
+    ok = (not plain and any("the personal User.name" in f for f in through) and any("the personal User.name" in f for f in taken)
+          and any("the personal User.name" in f for f in held) and any("the personal ServiceJob.engineer" in f for f in value))
+    print(f"  a metric over observations, transitions or spans reads no personal value through its row's object, what a "
+          f"member held, or a tracked member's value: {'yes' if ok else 'NO ' + str((plain, through, taken, held, value))}")
     return ok
 
 

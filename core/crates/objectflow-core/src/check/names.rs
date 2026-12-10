@@ -2421,6 +2421,21 @@ fn personal_errors(doc: &Value, library: &Obj) -> Found {
     // alone, does not see (sixteenth production review N6, ADR-0203 decision
     // 2), over whatever source: an observation's, a label's, a span's, a
     // transition's or an attempt's row reaches its object too (D730)
+    // a path through `<item>.held(<member>)` starts with `held(<member>)`,
+    // which reads that member as it was (D730)
+    fn held(e: &Expr, item: &str) -> Option<String> {
+        match e {
+            Expr::Call(f, args) => match (&**f, args.as_slice()) {
+                (Expr::Path(b, h), [Expr::Name(m)])
+                    if h == "held" && matches!(&**b, Expr::Name(n) if n == item) =>
+                {
+                    Some(format!("held({m})"))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
     fn chains(e: &Expr, item: &str, out: &mut Vec<Vec<String>>) {
         if let Expr::Path(..) = e {
             let mut members = Vec::new();
@@ -2431,7 +2446,12 @@ fn personal_errors(doc: &Value, library: &Obj) -> Found {
             }
             if matches!(base, Expr::Name(n) if n == item) {
                 out.push(members);
+            } else if let Some(h) = held(base, item) {
+                members.insert(0, h);
+                out.push(members);
             }
+        } else if let Some(h) = held(e, item) {
+            out.push(vec![h]);
         }
         for c in super::children_of(e) {
             chains(c, item, out);
@@ -2481,6 +2501,16 @@ fn personal_errors(doc: &Value, library: &Obj) -> Found {
     // first member is check 56's, and a path past its object counts from the
     // first
     let start = |tn: &str, t: &Value, source: &str, members: &[String]| {
+        if let Some(m) = members
+            .first()
+            .and_then(|f| f.strip_prefix("held("))
+            .and_then(|f| f.strip_suffix(')'))
+        {
+            // a member as it was, its own personal flag read too
+            let mut path = vec![m.to_string()];
+            path.extend_from_slice(&members[1..]);
+            return Some((tn.to_string(), path, 0));
+        }
         if source == "objects" {
             return Some((tn.to_string(), members.to_vec(), 1));
         }
@@ -2501,11 +2531,10 @@ fn personal_errors(doc: &Value, library: &Obj) -> Found {
         if let Some(m) = tracked
             && lead == "value"
         {
-            let target = obj(t, "attributes")
-                .get(m)
-                .and_then(|a| a.get("reference"))
-                .map(|r| py_str(r).trim_end_matches(['[', ']']).to_string())?;
-            return Some((target, rest.to_vec(), 0));
+            // the tracked member's value, its own personal flag read first
+            let mut path = vec![m.to_string()];
+            path.extend_from_slice(rest);
+            return Some((tn.to_string(), path, 0));
         }
         let spans_events_attempts = matches!(
             source,
