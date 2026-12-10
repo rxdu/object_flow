@@ -172,17 +172,20 @@ fn standard(name: &str) -> Option<Json> {
             "dimensions": {"state": "o.state"}, "expression": "max(now - o.entered_at(state))"}),
         "transition_counts" => json!({"source": "transitions", "item": "t",
             "filter": "not t.imported and not t.migrated and not t.redacted",
-            "dimensions": {"transition": "t.transition", "actor_kind": "t.actor_kind", "week": "week(t.occurred_at)"},
+            "dimensions": {"transition": "t.transition", "week": "week(t.occurred_at)",
+                           "version": "t.declaration_version", "actor_kind": "t.actor_kind"},
             "expression": "count()"}),
         "refusals" => json!({"source": "attempt_counts", "item": "a", "filter": "a.enforced",
             "dimensions": {"transition": "a.transition", "clause": "a.clause", "remedy": "a.remedy",
-                           "actor_kind": "a.actor_kind", "week": "week(a.day)"}, "expression": "sum(a.count)"}),
+                           "week": "week(a.day)", "version": "a.declaration_version", "actor_kind": "a.actor_kind"},
+            "expression": "sum(a.count)"}),
         "flags_raised" => json!({"source": "attempt_counts", "item": "a", "filter": "a.flagged",
             "dimensions": {"transition": "a.transition", "clause": "a.clause", "remedy": "a.remedy",
-                           "actor_kind": "a.actor_kind", "week": "week(a.day)"}, "expression": "sum(a.count)"}),
+                           "week": "week(a.day)", "version": "a.declaration_version", "actor_kind": "a.actor_kind"},
+            "expression": "sum(a.count)"}),
         "refusal_rate" => {
             json!({"input_metrics": {"refused": "<T>.refusals", "applied": "<T>.transition_counts"},
-            "group_by": ["transition", "clause", "actor_kind", "week"], "expression": "refused * 1.000 / (refused + applied)"})
+            "group_by": ["transition", "clause", "week", "version", "actor_kind"], "expression": "refused * 1.000 / (refused + applied)"})
         }
         "override_counts" => {
             json!({"source": "transitions", "item": "t", "filter": "t.overrides and not t.imported",
@@ -5433,6 +5436,24 @@ types:
             )),
             rat(1, 1)
         );
+        // each splits by version, as declaration-syntax.md §6.11 declares,
+        // and a default read keeps it (D719)
+        let by_version = page_of(&s, "Job.refusal_rate", &[], Some(&["version"]), None, None);
+        assert_eq!(by_version.refused, None);
+        assert!(
+            rows_of(&by_version)
+                .iter()
+                .all(|(d, _)| d == &dims(&[("version", Value::Int(1))]))
+        );
+        for name in ["Job.transition_counts", "Job.refusals", "Job.flags_raised"] {
+            let page = page_of(&s, name, &[], None, None, None);
+            assert!(
+                page.rows
+                    .iter()
+                    .all(|r| r.dimensions.iter().any(|(d, _)| d == "version")),
+                "{name}"
+            );
+        }
         assert_eq!(
             read(&s, &jr, "count(a in this.attempts where a.enforced)", &[]),
             Value::Int(4)

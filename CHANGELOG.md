@@ -13,6 +13,7 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ### Fixed
 
+- The standard `transition_counts`, `refusals`, `flags_raised` and `refusal_rate` have the `version` dimension the standard metrics' table gives them, so a default read keeps it and `refusal_rate` is read by version, which 0.34.0 refused `unknown_dimension` (D719).
 - The printed `Proposal` declaration names `propose`, the transition its creation's event records, and its `invalidate`, like `DeclarationChange`'s `supersede`, says that only the engine takes it (D718).
 - `get` reports a proposal past its expiry in the state `expired`, and `availability` no longer offers its `approve`, which the approval refuses; its `reject` and `withdraw` stay offered (D717).
 - A backfill, and a clear's condition, may read the members every object has, `id`, `open`, `created_at`, `created_by_kind`, `recorded_from` and `declaration_version`, as the flow format says; both checkers refused all but `state`. A backfill's `declaration_version` is the object's own before the publish, where the core read the version being published (D716).
