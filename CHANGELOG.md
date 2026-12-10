@@ -6,6 +6,7 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ### Changed, and may refuse what 0.34.0 accepted
 
+- Every two types a supersession joins into one group that each declare an erasure must take the same inputs, however a chain or a family joins them, where both checkers compared only a type with its direct successor (D725).
 - A minted identifier's scope, and each value its format reads, must be a required input of every initial transition or have a default, since the identifier is minted before the creation's effect. A module whose effect alone assigns one, which both checkers accepted and whose creation then failed to mint, is refused at step 3 (D727).
 - A metric over an observation kind, spans, transitions, labels or attempts that reads a personal value through its row's object, as `r.subject.engineer.name` where a user's name is personal, is refused at step 3, as a metric over objects already was, and so is one reading a personal value through what a member held, `t.held(engineer).name`, or a span's `.value` of a personal tracked member (D730).
 - A read binding a dimension of a combined metric that names a person, as `engineer` on a metric combining `Job.passes`, is refused `personal` without `reads_personal`, as binding it on the input is, and so is such a binding on any metric however its name is written, bare or spaced, as `passes` or `Job . passes`. 0.34.0 answered each with that person's figure (D713).

@@ -45573,6 +45573,85 @@
   }
  },
  {
+  "label": "erasure_chain_plant",
+  "files": [
+   [
+    "chain.yaml",
+    "4d57f82444894c0f"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "chain.yaml",
+    5,
+    "fatal",
+    "names",
+    "A and C, which supersessions join into one group, take different erasure inputs: C's takes reason, ticket where A's takes reason; a group's erasures receive one request's inputs, so they require the same, by name, type and optionality"
+   ],
+   [
+    "chain.yaml",
+    9,
+    "notice",
+    "unwritten",
+    "A.name is optional and nothing writes it: no transition takes it as an input or sets it, and no migration backfills it, so it is always absent"
+   ],
+   [
+    "chain.yaml",
+    52,
+    "notice",
+    "unwritten",
+    "C.name is optional and nothing writes it: no transition takes it as an input or sets it, and no migration backfills it, so it is always absent"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "erasure_chain_plant",
+  "files": [
+   [
+    "chain.yaml",
+    "0114c19c295274b4"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "chain.yaml",
+    9,
+    "notice",
+    "unwritten",
+    "A.name is optional and nothing writes it: no transition takes it as an input or sets it, and no migration backfills it, so it is always absent"
+   ],
+   [
+    "chain.yaml",
+    52,
+    "notice",
+    "unwritten",
+    "C.name is optional and nothing writes it: no transition takes it as an input or sets it, and no migration backfills it, so it is always absent"
+   ],
+   [
+    "chain.yaml",
+    54,
+    "fatal",
+    "check 15",
+    "C.OPEN is non-terminal with no outgoing transition"
+   ],
+   [
+    "chain.yaml",
+    55,
+    "fatal",
+    "check 15",
+    "C.MERGED is reachable by nothing"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
   "label": "run",
   "files": [
    [

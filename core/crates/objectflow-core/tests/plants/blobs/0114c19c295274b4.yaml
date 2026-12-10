@@ -1,0 +1,62 @@
+module: chain
+categories: [live, closed]
+
+types:
+  A:
+    description: A A.
+    tracking: record
+    attributes:
+      name: { type: string, optional: true, personal: true, description: A name. }
+    states:
+      OPEN: { category: live, description: Open. }
+      MERGED: { category: closed, final: true, superseding: true, description: Merged. }
+    transitions:
+      start: { kind: initial, to: OPEN, description: Starts one. }
+      merge:
+        kind: external
+        from: [OPEN]
+        to: MERGED
+        description: Merges it.
+        inputs:
+          successor: { reference: B, description: Its successor. }
+        effect:
+          - supersede: inputs.successor
+      forget:
+        kind: erasure
+        description: Erases it.
+        inputs:
+          reason: { type: string, description: Why. }
+
+  B:
+    description: A B.
+    tracking: record
+    states:
+      OPEN: { category: live, description: Open. }
+      MERGED: { category: closed, final: true, superseding: true, description: Merged. }
+    transitions:
+      start: { kind: initial, to: OPEN, description: Starts one. }
+      merge:
+        kind: external
+        from: [OPEN]
+        to: MERGED
+        description: Merges it.
+        inputs:
+          successor: { reference: C, description: Its successor. }
+        effect:
+          - supersede: inputs.successor
+
+  C:
+    description: A C.
+    tracking: record
+    attributes:
+      name: { type: string, optional: true, personal: true, description: A name. }
+    states:
+      OPEN: { category: live, description: Open. }
+      MERGED: { category: closed, final: true, superseding: true, description: Merged. }
+    transitions:
+      start: { kind: initial, to: OPEN, description: Starts one. }
+      forget:
+        kind: erasure
+        description: Erases it.
+        inputs:
+          reason: { type: string, description: Why. }

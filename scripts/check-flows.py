@@ -5889,6 +5889,54 @@ def supersession_errors(doc, tn, t, library):
                             f"{tn}.{xn} supersedes with a {other}, whose erasure takes {', '.join(sorted(theirs)) or 'no input'} "
                             f"where {tn}'s takes {', '.join(sorted(mine)) or 'no input'}; a group's erasures receive one "
                             "request's inputs, so they require the same, by name, type and optionality"))
+    # and any two types of one group, however a chain or a family joins them, that each declare an erasure (check 60,
+    # D725): a chain through a type with none, or an abstract successor's subtypes, which no one step compares
+    def successors(u):
+        named = set()
+        for x in ((library.get(u) or {}).get("transitions") or {}).values():
+            for st, kind, _p, _d in walk(x.get("effect")):
+                if kind != "supersede":
+                    continue
+                who = " ".join(str(st["supersede"]).split())
+                m = re.fullmatch(r"inputs\.([a-z][a-z0-9_]*)", who)
+                ref = str(((x.get("inputs") or {}).get(m.group(1)) or {}).get("reference", "")) if m else ""
+                made = [c["create"]["type"] for c, ck, _p2, _dd in walk(x.get("effect")) if ck == "create" and c["create"].get("result") == who]
+                other = ref.rstrip("[]") or (made[0] if made else "")
+                if other and other != u:
+                    named.add(other)
+        return named
+
+    def extends(u, base):
+        seen = set()
+        while u and u not in seen:
+            if u == base:
+                return True
+            seen.add(u)
+            u = (library.get(u) or {}).get("extends")
+        return False
+    mine = erasure_needs(t)
+    if mine is not None:
+        joins = {u: set() for u in library}
+        for u in library:
+            for other in successors(u):
+                for v in [w for w in library if extends(w, other)] or [other]:
+                    joins.setdefault(u, set()).add(v)
+                    joins.setdefault(v, set()).add(u)
+        group, todo = {tn}, [tn]
+        while todo:
+            for v in joins.get(todo.pop(), ()):
+                if v not in group:
+                    group.add(v)
+                    todo.append(v)
+        direct = successors(tn) | {u for u in library if tn in successors(u)}
+        for u in sorted(group):
+            theirs = erasure_needs(library.get(u))
+            if u > tn and u not in direct and theirs is not None and theirs != mine:
+                out.append((("types", tn), "names",
+                            f"{tn} and {u}, which supersessions join into one group, take different erasure inputs: {u}'s "
+                            f"takes {', '.join(sorted(theirs)) or 'no input'} where {tn}'s takes "
+                            f"{', '.join(sorted(mine)) or 'no input'}; a group's erasures receive one request's inputs, so "
+                            "they require the same, by name, type and optionality"))
     takes_part = any(v.get("superseding") for v in states.values())
     for other in library.values():
         for x in (other.get("transitions") or {}).values():
@@ -11188,6 +11236,85 @@ def family_admission_plant():
     return ok
 
 
+CHAIN = """module: chain
+categories: [live, closed]
+
+types:
+  A:
+    description: A A.
+    tracking: record
+    attributes:
+      name: { type: string, optional: true, personal: true, description: A name. }
+    states:
+      OPEN: { category: live, description: Open. }
+      MERGED: { category: closed, final: true, superseding: true, description: Merged. }
+    transitions:
+      start: { kind: initial, to: OPEN, description: Starts one. }
+      merge:
+        kind: external
+        from: [OPEN]
+        to: MERGED
+        description: Merges it.
+        inputs:
+          successor: { reference: B, description: Its successor. }
+        effect:
+          - supersede: inputs.successor
+      forget:
+        kind: erasure
+        description: Erases it.
+        inputs:
+          reason: { type: string, description: Why. }
+
+  B:
+    description: A B.
+    tracking: record
+    states:
+      OPEN: { category: live, description: Open. }
+      MERGED: { category: closed, final: true, superseding: true, description: Merged. }
+    transitions:
+      start: { kind: initial, to: OPEN, description: Starts one. }
+      merge:
+        kind: external
+        from: [OPEN]
+        to: MERGED
+        description: Merges it.
+        inputs:
+          successor: { reference: C, description: Its successor. }
+        effect:
+          - supersede: inputs.successor
+
+  C:
+    description: A C.
+    tracking: record
+    attributes:
+      name: { type: string, optional: true, personal: true, description: A name. }
+    states:
+      OPEN: { category: live, description: Open. }
+      MERGED: { category: closed, final: true, superseding: true, description: Merged. }
+    transitions:
+      start: { kind: initial, to: OPEN, description: Starts one. }
+      forget:
+        kind: erasure
+        description: Erases it.
+        inputs:
+          reason: { type: string, description: Why. }
+          ticket: { type: string, description: The ticket. }
+"""
+
+
+def erasure_chain_plant():
+    """Any two types of one group that each declare an erasure take the same inputs, however a chain joins them: A
+    superseded by a B superseded by a C, B declaring no erasure, joins A and C, whose erasures differ (check 60, D725)."""
+    group = "A and C, which supersessions join into one group, take different erasure inputs"
+    found, _n = check([("chain.yaml", CHAIN)])
+    differ = any(group in f[4] for f in found)
+    found, _n = check([("chain.yaml", CHAIN.replace("          ticket: { type: string, description: The ticket. }\n", ""))])
+    same = not any(group in f[4] for f in found)
+    ok = differ and same
+    print(f"  a chain through a type with no erasure joins the erasures at its ends: {'yes' if ok else 'NO ' + str((differ, same))}")
+    return ok
+
+
 def family_mapping_plants():
     """Against the version before, a rename or a backfill keyed by an abstract base reaches every type of its family
     (ADR-0147): a member's attribute the base's rename carries is not noticed as gone, nor one its backfill fills as
@@ -16005,6 +16132,7 @@ def main():
     ok &= personal_reach_plants(people)
     ok &= mint_scope_plants()
     ok &= family_admission_plant()
+    ok &= erasure_chain_plant()
     ok &= family_mapping_plants()
     ok &= metric_more_plants(people)
     ok &= cluster3_plants(people)
