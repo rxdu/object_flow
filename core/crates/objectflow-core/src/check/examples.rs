@@ -1311,6 +1311,17 @@ fn expect_errors(
         }
         let attrs = obj(t, "attributes");
         for k in super::doc::as_obj(want.get("values").unwrap_or(&Value::Null)).keys() {
+            if k == "id" {
+                // An id is opaque, and the alias names the object
+                // (`flow-format.md` §11.4, ADR-0299).
+                c.out.push(finding(
+                    ext(here, segs!["values", k]),
+                    "names",
+                    "an example names no object's id, which is opaque; its alias names the object (ADR-0299)"
+                        .to_string(),
+                ));
+                continue;
+            }
             let known = attrs.contains_key(k)
                 || obj(t, "derived_attributes").contains_key(k)
                 || BUILT_IN_MEMBERS.contains(&k.as_str())

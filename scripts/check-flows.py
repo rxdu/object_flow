@@ -7611,6 +7611,11 @@ def example_errors(doc, kinds, modules):
                     out.append((here + ("state",), "names", f"{tn}.{xn} does not leave an object in {st}"))
             attrs = kinds[tn].get("attributes") or {}
             for k in (want.get("values") or {}):
+                if k == "id":
+                    # an id is opaque, and the alias names the object (flow-format.md §11.4, ADR-0299)
+                    out.append((here + ("values", k), "names", "an example names no object's id, which is opaque; "
+                                                               "its alias names the object (ADR-0299)"))
+                    continue
                 # an attribute, a derived attribute, or a member every object has (flow-format.md §5, ADR-0147)
                 if k not in attrs and k not in (kinds[tn].get("derived_attributes") or {}) and k not in BUILT_IN_MEMBERS \
                         and not (k == "recorded_by_kind" and "subject" in attrs):
@@ -9720,6 +9725,8 @@ def example_rule_plants():
          [("service.examples.yaml", opens, opens.replace("verdict: applied, state: OPEN }", "verdict: applied }"))]),
         ("a value of an attribute the type does not declare", "names", "declares no attribute", service,
          [("service.examples.yaml", "values: { signed_off_by_user: ana }", "values: { signed_by: ana }")]),
+        ("an object's id among the values expected", "names", "names no object's id, which is opaque", service,
+         [("service.examples.yaml", "values: { signed_off_by_user: ana }", "values: { signed_off_by_user: ana, id: x }")]),
         ("a cascade to a transition no module declares", "names", "names no transition a module checked declares", service,
          [("service.examples.yaml", opens, opens.replace("state: OPEN }", "state: OPEN, cascaded: [ServiceJob.close] }"))]),
         ("a warning by a condition of no type", "names", "names no condition of a type", service,
