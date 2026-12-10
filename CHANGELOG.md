@@ -14,6 +14,7 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ### Fixed
 
+- The reference runner names the loop and the bound of a loop's or a cascade's over-limit refusal, as the core does (D728).
 - A clearable input given null on an erased object's personal attribute clears it, as a `clear` step does, where `not_erased` refused it (D723).
 - An example calling an evaluator function its chain stubs no answer for fails, as the flow format says, where the core reported it not run; a publish whose examples hold one is refused (D722).
 - A metric's dimension may follow two references whatever it reads at their end: both checkers counted the member read last, and an observation's or a label's `.subject`, as hops, so `r.subject.engineer.login`, one hop, was refused as three (D720).

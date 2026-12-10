@@ -3704,7 +3704,9 @@ class Runner:
                     items = [i for i in items if truth(Evaluator(work, tn, o.id, inputs, ctx.who, ctx.stubs, filter_mode=True)
                                                        .value(where, dict(env, **{spec["item"]: i}))) is True]
                 if len(items) > spec["limit"]:
+                    # named as library-api.md §4 names it, as the core does (D728)
                     raise Refused("over_limit", remedy="unreachable_from_here",
+                                  loop=f"the loop over {spec.get('array', spec.get('range'))}", bound=spec["limit"],
                                   detail=f"the loop over {spec.get('array', spec.get('range'))} selects {len(items)}, over its limit of {spec['limit']}")
                 for item in items:
                     reached |= self.effects(ctx, tn, o, spec["steps"], inputs, dict(env, **{spec["item"]: item}), depth)
@@ -3748,7 +3750,8 @@ class Runner:
                 if not driven:
                     continue
                 if len(driven) > clause.get("limit", len(driven)):
-                    raise Refused("over_limit", remedy="unreachable_from_here",
+                    raise Refused("over_limit", remedy="unreachable_from_here", loop=f"the cascade on {an}",
+                                  bound=clause["limit"],
                                   detail=f"the cascade on {an} drives {len(driven)}, over its limit of {clause['limit']}")
                 for p in driven:
                     values = {}
@@ -5593,7 +5596,16 @@ def self_test():
         r.attempt(s, "Order", "cancel", order, OPERATOR, {}, {}, {})
         check("a cascade over its limit", "applied", "over_limit")
     except Refused as e:
-        check("a cascade over its limit", e.verdict, "over_limit")
+        check("a cascade over its limit, named as the core names it (D728)", (e.verdict, e.loop, e.bound),
+              ("over_limit", "the cascade on lines", 2))
+    r, s, order, _ = fresh(1, 1)
+    r.kinds["Order"]["transitions"]["ship"]["effect"][0]["foreach"]["limit"] = 1
+    try:
+        r.attempt(s, "Order", "ship", order, OPERATOR, {}, {}, {})
+        check("a loop over its limit, named as the core names it (D728)", "applied", "over_limit")
+    except Refused as e:
+        check("a loop over its limit, named as the core names it (D728)", (e.verdict, e.loop, e.bound),
+              ("over_limit", "the loop over lines", 1))
     r, s, order, _ = fresh(1, 1)
     first = min((o for o in s.objects.values() if o.type == "Line"), key=lambda o: o.id_order).id
     r.attempt(s, "Line", "void", first, OPERATOR, {}, {}, {})
