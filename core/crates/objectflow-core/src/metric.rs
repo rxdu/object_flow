@@ -3104,22 +3104,59 @@ pub fn person_dimensions(lib: &Library, tn: &str) -> Result<Vec<String>, NotRun>
                 }
                 _ => r.kind(&e, &env, lib.type_(&owner))?,
             };
+            let rows = row_type(lib, &owner, &source);
+            // an actor's own id, `.id` of an object of an actor type (D721)
+            let own_id = match &e {
+                Expr::Path(base, m) if m == "id" => matches!(
+                    r.kind(base, &env, lib.type_(&owner))?,
+                    Kind::Object(k) if lib.type_(&k).and_then(Type::actor_identity).is_some()
+                ),
+                _ => false,
+            };
             if let Kind::Object(k) = kind
                 && lib.type_(&k).and_then(Type::actor_identity).is_some()
             {
                 out.push(format!("{tn}.{n}.{d}"));
-            } else if let Some(row) = row_type(lib, &owner, &source)
-                && identity_path(lib, &row, &item, &e)
+            } else if own_id {
+                out.push(format!("{tn}.{n}.{d}"));
+            } else if let Some(row) = &rows
+                && identity_path(lib, row, &item, &e)
             {
                 // an actor's identity, as `actor.id` records it (D565), on
                 // an object of the type or an observation of one of its
                 // kinds (the audit's personal data R8)
+                out.push(format!("{tn}.{n}.{d}"));
+            } else if rows.is_none()
+                && let Some(past) = rebased(
+                    &e,
+                    &item,
+                    if source == "labels" {
+                        "subject"
+                    } else {
+                        "object"
+                    },
+                )
+                && identity_path(lib, &owner, &item, &past)
+            {
+                // one read past a span's, a transition's or an attempt's
+                // `.object`, or a label's `.subject` (D721)
                 out.push(format!("{tn}.{n}.{d}"));
             }
         }
     }
     out.sort();
     Ok(out)
+}
+
+/// A path past its row's own object, `<item>.object` or a label's
+/// `<item>.subject`, read from the item instead; none where it does not
+/// start there (D721).
+fn rebased(e: &Expr, item: &str, member: &str) -> Option<Expr> {
+    let Expr::Path(base, m) = e else { return None };
+    if matches!(&**base, Expr::Name(n) if n == item) {
+        return (m == member).then(|| Expr::Name(item.to_string()));
+    }
+    rebased(base, item, member).map(|inner| Expr::Path(Box::new(inner), m.clone()))
 }
 
 /// The type a metric's rows are objects of: the owner's for `objects`, an
@@ -3294,6 +3331,47 @@ types:
     /// `declaration`'s marks (`library-api.md` §6, D451): an actor's id and
     /// every standard assignment metric's assignee, an object of a type that
     /// marks an actor identity, and not a queue, which marks none.
+    /// An actor's own `.id` names an actor, and so does an identity read
+    /// past a transition's `.object` or a label's `.subject` (D721).
+    #[test]
+    fn an_actors_id_and_an_identity_past_a_rows_object_are_marked() {
+        let text = r#"
+module: crew
+categories: [live]
+types:
+  User:
+    description: A user.
+    tracking: record
+    attributes:
+      login: { type: identity, actor_kind: human }
+    states:
+      ACTIVE: { category: live }
+    transitions:
+      add: { kind: initial, to: ACTIVE, required_inputs: [login] }
+  Job:
+    description: A job.
+    tracking: record
+    attributes:
+      title: { type: string }
+      engineer: { reference: User, optional: true }
+    states:
+      OPEN: { category: live }
+    transitions:
+      open: { kind: initial, to: OPEN, required_inputs: [title], optional_inputs: [engineer] }
+    metrics:
+      by_title: { description: x, source: objects, item: o, dimensions: { what: o.title }, expression: count() }
+      by_id: { description: x, source: objects, item: o, dimensions: { who: o.engineer.id }, expression: count() }
+      by_login: { description: x, source: transitions, item: t, dimensions: { who: t.object.engineer.login }, expression: count() }
+      by_label: { description: x, source: labels, item: l, dimensions: { who: l.subject.engineer.login }, expression: count() }
+"#;
+        let lib = Library::load(&[("crew.yaml".into(), text.into())]).unwrap();
+        let marked = person_dimensions(&lib, "Job").unwrap();
+        for d in ["Job.by_id.who", "Job.by_login.who", "Job.by_label.who"] {
+            assert!(marked.contains(&d.to_string()), "{d}: {marked:?}");
+        }
+        assert!(!marked.contains(&"Job.by_title.what".to_string()));
+    }
+
     #[test]
     fn a_dimension_naming_an_actor_is_marked_and_no_other() {
         let lib = Library::load(&[("desk.yaml".into(), DESK.into())]).unwrap();

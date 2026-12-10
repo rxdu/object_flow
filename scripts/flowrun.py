@@ -4550,14 +4550,32 @@ def person_dimensions(store, tn):
                 kind = ("object", str(spec_m["reference"]).removesuffix("[]")) if "reference" in spec_m else ("other",)
             else:
                 kind = ev.kind(e, {f["item"]: row})
+            rows = row_type(store.kinds, owner, f["source"])
             if kind[0] == "object" and store.actor_attr(kind[1]) is not None:
                 out.append(f"{tn}.{n}.{d}")
-            elif (rows := row_type(store.kinds, owner, f["source"])) and \
-                    identity_path(store.kinds, rows, f["item"], e):
+            elif e[0] == "path" and e[2] == "id" and (held := ev.kind(e[1], {f["item"]: row}))[0] == "object" and \
+                    store.actor_attr(held[1]) is not None:
+                out.append(f"{tn}.{n}.{d}")         # an actor's own id, `.id` of an object of an actor type (D721)
+            elif rows and identity_path(store.kinds, rows, f["item"], e):
                 # an actor's identity, as `actor.id` records it (D565), on an object of the type or an observation
                 # of one of its kinds (the audit's personal data R8)
                 out.append(f"{tn}.{n}.{d}")
+            elif not rows and (past := rebase(e, f["item"], "subject" if f["source"] == "labels" else "object")) and \
+                    identity_path(store.kinds, owner, f["item"], past):
+                # one read past a span's, a transition's or an attempt's `.object`, or a label's `.subject` (D721)
+                out.append(f"{tn}.{n}.{d}")
     return sorted(out)
+
+
+def rebase(e, item, member):
+    """A path past its row's own object, `<item>.object` or a label's `<item>.subject`, read from the item instead;
+    None where it does not start there (D721)."""
+    if not isinstance(e, tuple) or e[:1] != ("path",):
+        return None
+    if e[1] == ("name", item):
+        return ("name", item) if e[2] == member else None
+    inner = rebase(e[1], item, member)
+    return None if inner is None else ("path", inner, e[2])
 
 
 def row_type(kinds, owner, source):
