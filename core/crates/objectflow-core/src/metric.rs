@@ -2531,6 +2531,46 @@ impl<'w> Reader<'w> {
         Ok(f.get("time_dimension").is_some() || f.get("split_by").is_some())
     }
 
+    /// Whether a metric's dimension names a person: one [`person_dimensions`]
+    /// marks, and for a combined metric one any of its inputs names, since
+    /// its dimensions are its inputs' (`library-api.md` §6, D713).
+    fn names_a_person(
+        &self,
+        owner: Option<&str>,
+        name: &str,
+        spec: &Json,
+        module: &str,
+        dimension: &str,
+    ) -> Result<bool, NotRun> {
+        let lib = self.world.lib;
+        if let Some(inputs) = spec.get("input_metrics").and_then(Json::as_object) {
+            for reference in inputs.values() {
+                let reference = reference.as_str().unwrap_or_default();
+                let input = find(lib, &parsed(reference)?, None, Some(module))?;
+                let qualified = match input.owner.as_deref() {
+                    Some(o) if !reference.starts_with(&format!("{o}.")) => {
+                        format!("{o}.{reference}")
+                    }
+                    _ => reference.to_string(),
+                };
+                if self.names_a_person(
+                    input.owner.as_deref(),
+                    &qualified,
+                    &input.spec,
+                    &input.module,
+                    dimension,
+                )? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        let Some(o) = owner else {
+            return Ok(false);
+        };
+        Ok(person_dimensions(lib, o)?.contains(&format!("{name}.{dimension}")))
+    }
+
     /// Whether a reader's filter reads a personal attribute of an object it
     /// reaches from the row (§6.9, ADR-0148).
     fn reads_personal(&self, owner: &str, spec: &Json, filter: &Expr) -> Result<bool, NotRun> {
@@ -2856,13 +2896,11 @@ pub fn page_as(
     {
         return refused("personal");
     }
-    if !reads_personal
-        && !bind.is_empty()
-        && let Some(o) = owner
-    {
-        let marked = person_dimensions(lib, o)?;
-        if bind.keys().any(|d| marked.contains(&format!("{name}.{d}"))) {
-            return refused("personal");
+    if !reads_personal {
+        for d in bind.keys() {
+            if reader.names_a_person(owner, name, &found.spec, &found.module, d)? {
+                return refused("personal");
+            }
         }
     }
     let bound: Bound = bind
@@ -4906,6 +4944,17 @@ metrics:
                 Some("no_window"),
                 Some("personal"),
             ]
+        );
+        // a combined metric's dimension names a person where an input's
+        // does, so binding it takes the opt-in too (D713)
+        let ana_bound = [("engineer", a.clone())];
+        assert_eq!(
+            page_of(&s, "passes_per_job", &ana_bound, None, None, None).refused,
+            Some("personal")
+        );
+        assert_eq!(
+            page_read(&s, "passes_per_job", &ana_bound, None, None, None, true).refused,
+            None
         );
         // every row a guard could ask for is the guard's value
         let w = s.snapshot().unwrap();

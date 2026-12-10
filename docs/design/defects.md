@@ -724,7 +724,7 @@ Findings from every review of this design. It began as the implementation-readin
 | [D710](#d710) | The core's YAML loader accepts a tab where the flow checker's refuses it | Resolved |
 | [D711](#d711) | The core's YAML loader refuses three forms the flow checker's reads | Resolved |
 | [D712](#d712) | The core's YAML loader drops a tag the flow checker's reads | Resolved |
-| [D713](#d713) | A combined metric's dimension naming a person is bound without the opt-in | Open |
+| [D713](#d713) | A combined metric's dimension naming a person is bound without the opt-in | Resolved |
 | [D714](#d714) | A refresh of an erased object writes its personal values back | Open |
 | [D715](#d715) | An erasure misses a proposal on another object that holds the erased person's values | Open |
 | [D716](#d716) | A backfill reads `declaration_version` as the version under publish | Open |
@@ -4597,7 +4597,7 @@ Brought to the author the day it was found, with a recommendation (`TODO.md`, un
 ### D713
 **A combined metric's dimension naming a person is bound without the opt-in.** A read binding a dimension that names a person is refused `personal` without `reads_personal` (ADR-0206 decision 2), and a combined metric's dimensions are its inputs', marked there (`library-api.md` §6). The core's check looked only at the read metric's own marks (`metric.rs`, `page_as`), and `person_dimensions` lists no combined metric, so binding `engineer` on `passes_per_job`, which combines `Job.passes`, read Ana's figure where binding it on `Job.passes` was refused. A probe on the core's metric tests showed both answers. Found 2026-12-10 answering D516 (ADR-0299).
 
-**Open.**
+**Resolved** 2026-12-10, at the author's direction the same day ("Answers + all defects"): a bound dimension of a combined metric names a person where any of its inputs' does, at any depth (`metric.rs`, `Reader::names_a_person`), so the read is refused `personal` without the opt-in, as binding the input is. The gate is the core's alone, as ADR-0220 decision 4 keeps it, so the reference runner changes nothing. A test binds `engineer` on `passes_per_job` with the opt-in and without (`a_reader_reads_a_row_per_group`), and fails with the combined metric's inputs left unread.
 
 ### D714
 **A refresh of an erased object writes its personal values back.** An erased object's personal values are not written again (`DESIGN.md` §8), and the import skips them in the object's row (`import.rs`, `import_batch`). Its event kept the batch's attributes as sent, so a refresh of an erased employee recorded `"name": "Dana"` in the import event's inputs, which a probe on the core's import test showed; and a refresh's intermediate values of a personal tracked member were written as sent (`intermediate_spans`), where the erasure had redacted its intervals. Found 2026-12-10 answering D516 (ADR-0299).
