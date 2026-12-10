@@ -570,6 +570,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Pattern:** Committing #68 (2026-11-04), I ran the core's tests, the Python checker's self-test, the Studio's publishing tests, `check-flow-format-doc` and `check-flow-docs`, and committed. The commit added ADR-0256, which refines ADR-0229 and ADR-0252, and neither header named it; `check-corpus`, which I had not run, refuses that. The full gate found it on the next change's run, after the commit.
 - **Correction:** Before committing a change that touches the design record, an ADR, `flow-format.md` or a guide, run every design check: the `checks` lane, `scripts/check-all --lane checks`, which runs them all in a few minutes. A hand-picked subset is chosen from what the change was meant to touch, and the checks exist for what it touched besides.
 - **Context:** This repository's `scripts/check-*.py`, `check-corpus` among them, which reads each ADR's Refines line against the refined ADR's header.
+- **Recurred** 2026-12-10, fixing D713: the fix's commit edited the register, and I committed it after the lint alone; the lane run after it found the status lines' counts stale. Every later fix ran the lane before its commit.
 
 ### A mutation that matched nothing passed as a surviving mutant
 - **Pattern:** A mutant applied with `sed` against a line `cargo fmt` had since rewrapped matched nothing, so the file was unchanged and its test passed, read at first as a mutant the test missed (2026-10-12, the fourth review's minors).
@@ -1078,6 +1079,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 ### A function inserted by anchoring on another's signature takes that function's doc comment and attributes
 - **Pattern:** On 2026-11-12, building #89, a script inserted `history_pair_errors` directly before the text `pub fn migration_pair_errors(`. The doc comment and `#[allow(clippy::too_many_arguments)]` above that signature then sat above the new function, and clippy refused the old one for its eight arguments. A doc comment moved so raises no warning at all.
 - **Correction:** Anchor an insertion on the preceding item's closing brace, or on the doc comment's first line, never on a signature. After a scripted insertion, read the lines above each function it touched.
+- **Recurred** 2026-12-10, adding D723's test before `fn a_loop_writes_no_erased_value_again`: the new test took that test's doc comment and `#[test]`, and was caught reading the diff before the commit.
 - **Context:** Scripted edits to Rust and Python sources in this repository.
 
 ### A step 5 test meant to pass the bound shrinks under it when it reads required values
@@ -1130,3 +1132,8 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Pattern:** Fixing D711 on 2026-12-10, a Python string written through an editing or shell tool as `"\r\n\x85\u2028\u2029"` reached `check-flows.py` with U+2028 and U+2029 as the characters, invisible, while `\x85` stayed an escape: the tool parameters read `\uXXXX` as JSON does. Python ran it alike, so no check failed; `grep -P '[\x{2028}\x{2029}]'` on the file found it.
 - **Correction:** Build such an escape in a script from `chr(92)`, never typing `\u` into a tool's parameter, and check the diff for non-ASCII after the edit: `git diff | grep -P '[^\x00-\x7F]'`. Rust's `\u{…}` is not read so, and is safe.
 - **Context:** Writing any file of the repository through Claude Code's editing or shell tools, `check-flows.py` above all, which names many characters by escape.
+
+### A privacy gate keyed by how a name is spelt, or a limit that backstopped one
+- **Pattern:** Fixing D713 to D730 on 2026-12-10, an automated review of each privacy fix found a path past it four times. The person gate built its key from the metric's name as the request wrote it, so `passes` or `Job . passes` matched no mark. Relaxing the hop count to ADR-0147's (D720) let a metric over transitions read a personal name, which the old count had refused only by accident, because the personal check ran for metrics over objects alone (D730). Its fix, and D721's marking, each first followed paths by their spelling, and missed `t.held(engineer).name`, a span's `.value` and a many-valued reference.
+- **Correction:** A gate on personal data resolves what an expression reaches, its type and its members, and keys on that, never on the text written. Before relaxing a structural limit, find every check of the same data the limit stood in front of, and run each over the paths the relaxation admits. After a fix to such a gate, plant every form a path can take: the row's object or subject, a call such as `held`, a span's value, a set.
+- **Context:** The checkers' and the core's personal-data gates: `page_as`'s bind gate, `person_dimensions`, the metric personal check (`check/names.rs`, `check-flows.py`), check 56.
