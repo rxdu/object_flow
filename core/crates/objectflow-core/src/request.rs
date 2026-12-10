@@ -4098,7 +4098,8 @@ pub(crate) fn personal_by_own(t: &Type, x: &Transition, name: &str) -> bool {
 
 /// A correction of a tracked member: its current interval relabelled with
 /// the corrected value and opening none of its own, a relabelled interval
-/// equal in value to the one before it merging with it, and every interval
+/// equal in value to the one before it merging with it unless that one is
+/// legacy, which stays as imported (ADR-0299), and every interval
 /// row whose value or `.held` it changes, read as a read derives it,
 /// carrying the correction (`declaration-syntax.md` §6.4, §6.9, ADR-0146,
 /// ADR-0147). Returns the corrected span's entered position and the entry of
@@ -4141,7 +4142,7 @@ fn correct_span(
     if spans.len() > 1
         && spans
             .get(spans.len() - 2)
-            .is_some_and(|p| p.value == *value)
+            .is_some_and(|p| p.value == *value && !p.legacy)
     {
         merged = spans
             .pop()

@@ -3969,6 +3969,90 @@ types:
         );
     }
 
+    /// A correction back to the value a legacy interval holds relabels the
+    /// current interval and leaves the legacy one as imported, never merged
+    /// into (`declaration-syntax.md` §6.4, ADR-0299 decision 5, D733): a
+    /// team ported with its earlier lead, cut over, and its lead corrected
+    /// to that earlier one.
+    #[test]
+    fn a_correction_back_to_a_legacy_value_leaves_the_legacy_interval() {
+        let day = 86_400;
+        let led = PORTED.replace(
+            "      code: { type: string, external: hr }\n    states:\n      ACTIVE:",
+            "      code: { type: string, external: hr }\n      lead: { reference: Employee, optional: true }\n    states:\n      ACTIVE:",
+        );
+        let lib = Library::load(&[("hr.yaml".into(), led.clone())]).unwrap();
+        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+        let port = s.now;
+        let mut team = employee("T-1", "ACTIVE", json!({"code": "T1", "lead": "E-1"}));
+        team.type_ = "Team".into();
+        team.entered
+            .insert("lead".into(), entered_at(port - 10 * day));
+        team.legacy_intervals = vec![earlier(
+            "lead",
+            json!("E-2"),
+            port - 80 * day,
+            Some(port - 10 * day),
+        )];
+        let people = vec![
+            employee("E-1", "EMPLOYED", json!({"employee_id": "1"})),
+            employee("E-2", "EMPLOYED", json!({"employee_id": "2"})),
+            team,
+        ];
+        let r = run(&mut s, people, &[], false);
+        assert!(r.refusal.is_none(), "{r:?}");
+        let owned = led.replace(
+            "  Team:\n    description: A team, kept by the legacy system.\n    mirror: true\n",
+            "  Team:\n    description: A team, this store's own.\n",
+        ) + "    transitions:\n      open: { kind: initial, to: ACTIVE, required_inputs: [code] }\n      close: { kind: external, from: [ACTIVE], to: GONE }\n      fix_lead: { kind: internal, from: [ACTIVE], corrects: [lead], required_inputs: [lead], inputs: { reason: { type: string } } }\n";
+        published(&mut s, &owned);
+        let team = s.snapshot().unwrap().external_all().unwrap()
+            [&("legacy".to_string(), "Team:T-1".to_string())]
+            .clone();
+        let bo = id_of(&s, "E-2");
+        let fix = Request {
+            transition: "fix_lead".into(),
+            actor: OPERATOR.into(),
+            object_id: Some(team.clone()),
+            type_: None,
+            inputs: json!({"lead": bo, "reason": "mis-keyed"})
+                .as_object()
+                .cloned()
+                .unwrap()
+                .into_iter()
+                .collect(),
+            occurred_at: None,
+            propose: false,
+            expires_at: None,
+            expected_version: None,
+            target_version: None,
+            principal: None,
+            idempotency_key: None,
+            context: None,
+        };
+        let v = request(&mut s, &fix).unwrap().unwrap();
+        assert!(matches!(v, Verdict::Satisfied { .. }), "{v:?}");
+        let w = s.snapshot().unwrap();
+        let o = w.whole(&team).unwrap().unwrap();
+        let spans = &o.held_parts().unwrap().spans["lead"];
+        assert_eq!(spans.len(), 2, "{spans:?}");
+        assert!(spans[0].legacy, "{spans:?}");
+        assert_eq!(
+            (spans[0].left_position, spans[0].left_at),
+            (Some(0), Some(port - 10 * day))
+        );
+        assert_eq!(
+            (
+                spans[1].value.clone(),
+                spans[1].legacy,
+                spans[1].left_position
+            ),
+            (Value::Object(bo), false, None)
+        );
+        drop(w);
+        crate::export::assert_intervals_as_walked(&s, "Team");
+    }
+
     /// A request's value never takes a legacy key the import holds
     /// (`TODO.md` H4): a memo whose identifier, of the source `legacy` the
     /// import keeps its keys under, equals an imported order's qualified
