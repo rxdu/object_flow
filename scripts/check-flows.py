@@ -5398,16 +5398,11 @@ def is_text(spec):
     return not str(spec.get("type", "")).endswith("[]") and (kind == "string" or (kind[:1].isupper() and kind not in BUILT_IN_TYPES))
 
 
-def creation_writes(t):
-    """What every creation of the type writes, the set the model's check 8 uses:
-    its required inputs, the attributes it assigns a provably present value,
-    and those a default or a counter gives a value."""
+def mint_writes(t):
+    """What every creation of the type writes before its identifier is minted, which is before its effect: its
+    required inputs, and the attributes a default or a counter gives a value (flow-format.md §4.12, D727)."""
     given = {a for a, s in (t.get("attributes") or {}).items() if "default" in s or s.get("type") == "counter"}
-    sets = []
-    for x in (t.get("transitions") or {}).values():
-        if x["kind"] == "initial":
-            req = set(x.get("required_inputs", []))
-            sets.append(given | req | {loc for e, loc in assigns(x) if present(e, req, required_input_names(x))})
+    sets = [given | set(x.get("required_inputs", [])) for x in (t.get("transitions") or {}).values() if x["kind"] == "initial"]
     return set.intersection(*sets) if sets else set()
 
 
@@ -5419,7 +5414,7 @@ def identifier_errors(doc, tn, t, library):
         return []
     attrs = t.get("attributes") or {}
     imported = {n for names in (doc.get("imports") or {}).values() for n in names}
-    written = creation_writes(t)
+    written = mint_writes(t)
     # what "any one of the type's creations does not write" asks of a type with none, a mirror, nothing (ADR-0169)
     creates = any(x.get("kind") == "initial" for x in (t.get("transitions") or {}).values())
     out = []
@@ -11049,6 +11044,71 @@ def personal_reach_plants(people):
     return ok
 
 
+MINT_SCOPE = """module: mintscope
+categories: [live, closed]
+
+sequences:
+  child_number:
+    description: Numbers each owner's children, a series per owner.
+
+types:
+  Owner:
+    description: An owner of children.
+    tracking: record
+    attributes:
+      name: { type: string, description: The owner's name. }
+    states:
+      ON: { category: live, description: Here. }
+      SHUT: { category: closed, final: true, description: Gone. }
+    transitions:
+      shut: { kind: external, from: [ON], to: SHUT, description: Shuts it. }
+      open:
+        kind: initial
+        to: ON
+        description: Opens an owner.
+        required_inputs: [name]
+
+  Child:
+    description: A child numbered within its owner.
+    tracking: record
+    attributes:
+      owner: { reference: Owner, description: The owner. }
+      number:
+        type: string
+        identifier: { sequence: child_number, scope: owner, format: "C-{n}" }
+        description: The child's number within its owner.
+    states:
+      ON: { category: live, description: Here. }
+      SHUT: { category: closed, final: true, description: Gone. }
+    transitions:
+      shut: { kind: external, from: [ON], to: SHUT, description: Shuts it. }
+      make:
+        kind: initial
+        to: ON
+        description: Makes a child of the owner given.
+        inputs:
+          o: { reference: Owner, description: The owner. }
+        effect:
+          - assign: { location: owner, expr: inputs.o }
+"""
+
+
+def mint_scope_plants():
+    """An identifier is minted before its creation's effect, so its scope is a required input of every initial
+    transition or has a default; one only an effect assigns is refused (check 44, flow-format.md §4.12, D727)."""
+    assigned = "        inputs:\n          o: { reference: Owner, description: The owner. }\n        effect:\n          - assign: { location: owner, expr: inputs.o }\n"
+    assert MINT_SCOPE.count(assigned) == 1
+    scoped = "Child.number is scoped by 'owner', which not every creation of Child writes"
+    found, _n = check([("mintscope.yaml", MINT_SCOPE)])
+    refused = any(scoped in f[4] for f in found)
+    found, _n = check([("mintscope.yaml", MINT_SCOPE.replace(assigned, "        required_inputs: [owner]\n"))])
+    given = not any(scoped in f[4] for f in found)
+    ok = refused and given
+    print(f"  a minted identifier's scope an effect assigns is refused, and one a required input gives is not: "
+          f"{'yes' if ok else 'NO ' + str((refused, given))}")
+    return ok
+
+
 def family_mapping_plants():
     """Against the version before, a rename or a backfill keyed by an abstract base reaches every type of its family
     (ADR-0147): a member's attribute the base's rename carries is not noticed as gone, nor one its backfill fills as
@@ -15864,6 +15924,7 @@ def main():
     ok &= hop_plants(people)
     ok &= unstubbed_plant(people)
     ok &= personal_reach_plants(people)
+    ok &= mint_scope_plants()
     ok &= family_mapping_plants()
     ok &= metric_more_plants(people)
     ok &= cluster3_plants(people)

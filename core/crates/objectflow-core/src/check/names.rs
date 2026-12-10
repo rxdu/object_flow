@@ -7197,8 +7197,10 @@ fn is_text(spec: &Value) -> bool {
                 && !BUILT_IN_TYPES.contains(&k.as_str())))
 }
 
-/// What every creation of the type writes (the model's check 8).
-fn creation_writes(t: &Value) -> BTreeSet<String> {
+/// What every creation of the type writes before its identifier is minted,
+/// which is before its effect: its required inputs, and the attributes a
+/// default or a counter gives a value (`flow-format.md` §4.12, D727).
+fn mint_writes(t: &Value) -> BTreeSet<String> {
     let given: BTreeSet<String> = obj(t, "attributes")
         .iter()
         .filter(|(_, s)| has(s, "default") || text(s, "type") == Some("counter"))
@@ -7209,14 +7211,8 @@ fn creation_writes(t: &Value) -> BTreeSet<String> {
         if kind(x) != "initial" {
             continue;
         }
-        let req: BTreeSet<String> = strings(x, "required_inputs").into_iter().collect();
         let mut s = given.clone();
-        s.extend(req.iter().cloned());
-        for (e, loc) in assigns(x) {
-            if present(&e, &req, &required_input_names(x)) {
-                s.insert(loc);
-            }
-        }
+        s.extend(strings(x, "required_inputs"));
         sets.push(s);
     }
     match sets.split_first() {
@@ -7236,7 +7232,7 @@ fn identifier_errors(doc: &Value, tn: &str, t: &Value, library: &Obj) -> Found {
     }
     let attrs = obj(t, "attributes");
     let imported = imported(doc);
-    let written = creation_writes(t);
+    let written = mint_writes(t);
     // what "any one of the type's creations does not write" asks of a type
     // with none, a mirror, nothing (ADR-0169)
     let creates = obj(t, "transitions").values().any(|x| kind(x) == "initial");
