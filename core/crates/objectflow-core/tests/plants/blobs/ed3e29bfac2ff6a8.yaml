@@ -1,0 +1,52 @@
+module: famadmit
+categories: [live, closed]
+
+enumerations:
+  Why: [MIS_KEYED]
+
+types:
+  Asset:
+    description: A thing of the family, with no objects of its own.
+    abstract: true
+    tracking: record
+    attributes:
+      name: { type: string, description: Its name. }
+      tickets:
+        reference: "Ticket[]"
+        opposite: asset
+        description: The tickets raised about it.
+    invariants:
+      one_live:
+        description: At most one of its tickets is live.
+        expression: count(t in tickets where t.state.category == live) <= 1
+
+  Laptop:
+    description: A laptop.
+    extends: Asset
+    states:
+      IN_USE: { category: live, description: In use. }
+      GONE: { category: closed, final: true, description: Gone. }
+    transitions:
+      receive: { kind: initial, to: IN_USE, required_inputs: [name], description: Receives one. }
+      dispose: { kind: external, from: [IN_USE], to: GONE, description: Disposes of it. }
+
+  Ticket:
+    description: A ticket about an asset.
+    tracking: record
+    attributes:
+      asset: { reference: Asset, opposite: tickets, description: The asset. }
+    states:
+      OPEN: { category: live, description: Open. }
+      RESOLVED: { category: closed, description: Resolved. }
+      DONE: { category: closed, final: true, description: Done. }
+    transitions:
+      raise: { kind: initial, to: OPEN, required_inputs: [asset], description: Raises one. }
+      close: { kind: external, from: [OPEN], to: RESOLVED, description: Resolves it. }
+      archive: { kind: external, from: [RESOLVED], to: DONE, description: Archives it. }
+      reopen:
+        kind: assertion
+        to: [OPEN]
+        description: Puts a ticket back to open, when the record is wrong.
+        inputs:
+          reason: { type: Why }
+        may_admit: [Asset.one_live]

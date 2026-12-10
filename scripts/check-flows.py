@@ -11109,6 +11109,85 @@ def mint_scope_plants():
     return ok
 
 
+FAMILY_ADMIT = """module: famadmit
+categories: [live, closed]
+
+enumerations:
+  Why: [MIS_KEYED]
+
+types:
+  Asset:
+    description: A thing of the family, with no objects of its own.
+    abstract: true
+    tracking: record
+    attributes:
+      name: { type: string, description: Its name. }
+      tickets:
+        reference: "Ticket[]"
+        opposite: asset
+        description: The tickets raised about it.
+    invariants:
+      one_live:
+        description: At most one of its tickets is live.
+        expression: count(t in tickets where t.state.category == live) <= 1
+
+  Laptop:
+    description: A laptop.
+    extends: Asset
+    states:
+      IN_USE: { category: live, description: In use. }
+      GONE: { category: closed, final: true, description: Gone. }
+    transitions:
+      receive: { kind: initial, to: IN_USE, required_inputs: [name], description: Receives one. }
+      dispose: { kind: external, from: [IN_USE], to: GONE, description: Disposes of it. }
+
+  Ticket:
+    description: A ticket about an asset.
+    tracking: record
+    attributes:
+      asset: { reference: Asset, opposite: tickets, description: The asset. }
+    states:
+      OPEN: { category: live, description: Open. }
+      RESOLVED: { category: closed, description: Resolved. }
+      DONE: { category: closed, final: true, description: Done. }
+    transitions:
+      raise: { kind: initial, to: OPEN, required_inputs: [asset], description: Raises one. }
+      close: { kind: external, from: [OPEN], to: RESOLVED, description: Resolves it. }
+      archive: { kind: external, from: [RESOLVED], to: DONE, description: Archives it. }
+      reopen:
+        kind: assertion
+        to: [OPEN]
+        description: Puts a ticket back to open, when the record is wrong.
+        inputs:
+          reason: { type: Why }
+        may_admit: [Asset.one_live]
+"""
+
+FAMILY_ADMIT_EXAMPLES = """examples_for: famadmit
+
+examples:
+  a_reopened_ticket_admits_its_assets_rule:
+    description: A ticket put back to open beside another open one admits the laptop's rule.
+    steps:
+      - request: { type: Laptop, transition: receive, as: lap, inputs: { name: T14 } }
+      - request: { type: Ticket, transition: raise, as: first, inputs: { asset: lap } }
+      - request: { object: first, transition: close }
+      - request: { type: Ticket, transition: raise, as: second, inputs: { asset: lap } }
+    request: { object: first, transition: reopen, inputs: { to: OPEN, reason: Why.MIS_KEYED, admits: [Asset.one_live] } }
+    expect: { verdict: applied, state: OPEN }
+"""
+
+
+def family_admission_plant():
+    """An assertion admitting `<Base>.<invariant>` admits it on every type extending the base, as a migration's `admit`
+    does, so a ticket put back to open beside another admits its laptop's inherited rule (flow-format.md §4.13, D726)."""
+    found, notes = check([("famadmit.yaml", FAMILY_ADMIT), ("famadmit.examples.yaml", FAMILY_ADMIT_EXAMPLES)])
+    ok = not found and not any(n[3] == "notrun" for n in notes)
+    print(f"  an assertion admitting a base's invariant admits it on the base's family: "
+          f"{'yes' if ok else 'NO ' + str([f[4][:120] for f in found])}")
+    return ok
+
+
 def family_mapping_plants():
     """Against the version before, a rename or a backfill keyed by an abstract base reaches every type of its family
     (ADR-0147): a member's attribute the base's rename carries is not noticed as gone, nor one its backfill fills as
@@ -15925,6 +16004,7 @@ def main():
     ok &= unstubbed_plant(people)
     ok &= personal_reach_plants(people)
     ok &= mint_scope_plants()
+    ok &= family_admission_plant()
     ok &= family_mapping_plants()
     ok &= metric_more_plants(people)
     ok &= cluster3_plants(people)

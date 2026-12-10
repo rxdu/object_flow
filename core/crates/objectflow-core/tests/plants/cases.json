@@ -45522,6 +45522,57 @@
   "could_violate": {}
  },
  {
+  "label": "family_admission_plant",
+  "files": [
+   [
+    "famadmit.yaml",
+    "ed3e29bfac2ff6a8"
+   ],
+   [
+    "famadmit.examples.yaml",
+    "ea5dc1caf7180444"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "famadmit.examples.yaml",
+    3,
+    "notice",
+    "coverage",
+    "no example requests 3 transitions of famadmit as the request under test, which only a setup, a step or an expected cascade takes: Laptop.receive, Ticket.close, Ticket.raise"
+   ],
+   [
+    "famadmit.examples.yaml",
+    3,
+    "notice",
+    "coverage",
+    "no example takes 2 transitions of famadmit, by its request, a step, a setup or a cascade it expects: Laptop.dispose, Ticket.archive"
+   ]
+  ],
+  "analysed": {
+   "Laptop": [
+    0,
+    0
+   ],
+   "Ticket": [
+    0,
+    0
+   ]
+  },
+  "forms": {
+   "Asset.one_live": "traversal"
+  },
+  "could_violate": {
+   "Asset.one_live": [
+    "Ticket.archive",
+    "Ticket.close",
+    "Ticket.raise",
+    "Ticket.reopen"
+   ]
+  }
+ },
+ {
   "label": "run",
   "files": [
    [

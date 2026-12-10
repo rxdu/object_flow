@@ -1355,10 +1355,15 @@ fn decide_or_stop(
             if standing.contains(&n) {
                 continue;
             }
-            // an assertion admits what it names; an erasure what it leaves
-            // violated, on that object (§4.13)
+            // an assertion admits what it names, `<Type>.<invariant>` on that
+            // type's family as a migration's `admit` does (flow-format.md
+            // §4.13, D726); an erasure what it leaves violated, on that
+            // object (§4.13)
             let named = (ctx.asserted.as_deref() == Some(id.as_str()) && ctx.admits.contains(&n))
-                || ctx.admits.contains(&format!("{}.{n}", obj.type_))
+                || ctx.admits.iter().any(|a| {
+                    a.rsplit_once('.')
+                        .is_some_and(|(t, inv)| inv == n && ctx.work.lib.is_a(&obj.type_, t))
+                })
                 || erasure_broke(&ctx, obj, &n);
             if named { &mut admit } else { &mut refusing }.push(n);
         }

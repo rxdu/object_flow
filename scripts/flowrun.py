@@ -2809,7 +2809,10 @@ class Runner:
                 for n in failing:
                     if n in obj.admissions:
                         continue
-                    if (obj.id == ctx.asserted and n in ctx.admits) or f"{obj.type}.{n}" in ctx.admits:
+                    # `<Type>.<invariant>` admits on that type's family, as a migration's `admit` does (D726)
+                    if (obj.id == ctx.asserted and n in ctx.admits) or any(
+                            "." in a and a.rpartition(".")[2] == n and work.is_a(obj.type, a.rpartition(".")[0])
+                            for a in ctx.admits):
                         obj.admissions.add(n)           # an assertion's admission (§4.13)
                     elif self.erasure_broke(ctx, obj, n):
                         obj.admissions.add(n)           # an erasure admits what it leaves violated, on that object (§4.13)

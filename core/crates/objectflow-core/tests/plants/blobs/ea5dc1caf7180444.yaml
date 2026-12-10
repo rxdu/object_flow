@@ -1,0 +1,12 @@
+examples_for: famadmit
+
+examples:
+  a_reopened_ticket_admits_its_assets_rule:
+    description: A ticket put back to open beside another open one admits the laptop's rule.
+    steps:
+      - request: { type: Laptop, transition: receive, as: lap, inputs: { name: T14 } }
+      - request: { type: Ticket, transition: raise, as: first, inputs: { asset: lap } }
+      - request: { object: first, transition: close }
+      - request: { type: Ticket, transition: raise, as: second, inputs: { asset: lap } }
+    request: { object: first, transition: reopen, inputs: { to: OPEN, reason: Why.MIS_KEYED, admits: [Asset.one_live] } }
+    expect: { verdict: applied, state: OPEN }
