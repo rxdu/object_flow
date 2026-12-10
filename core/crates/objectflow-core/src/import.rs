@@ -1561,8 +1561,29 @@ fn decide(
             // what it wrote, which a fold of the log reproduces the row by
             // (ADR-0209 decision 1)
             payload: {
+                // an erased object's personal values are not written again,
+                // in its event as in its row (D714)
+                let erased = match &p.held {
+                    Some(h) => h.held_parts()?.erased,
+                    None => false,
+                };
+                let inputs: BTreeMap<&String, Json> = o
+                    .attributes
+                    .iter()
+                    .map(|(k, v)| {
+                        let personal = t.attribute(k).is_some_and(|a| a.personal);
+                        (
+                            k,
+                            if erased && personal {
+                                Json::Null
+                            } else {
+                                v.clone()
+                            },
+                        )
+                    })
+                    .collect();
                 let mut payload = crate::world::with_wrote(
-                    json!({ "inputs": o.attributes }),
+                    json!({ "inputs": inputs }),
                     crate::world::wrote_between(&before, &obj.attrs),
                 );
                 // the row a history's object is created from, by its digest
@@ -1860,9 +1881,15 @@ fn intermediate_spans(
         }
         given.sort_by_key(|l| l.entered_at);
         let spans = held_parts.spans.get(d).map_or(&[][..], Vec::as_slice);
+        // an erased object's personal member is written redacted, as the
+        // erasure left its intervals, and compared so (D714)
+        let redact = held_parts.erased && t.attribute(d).is_some_and(|a| a.personal);
         let mut fresh = Vec::new();
         for l in given {
-            let value = earlier_value(lib, t, d, &l.value, resolve, "an intermediate value")?;
+            let mut value = earlier_value(lib, t, d, &l.value, resolve, "an intermediate value")?;
+            if redact {
+                value = Value::Absent;
+            }
             // one a first import gave as a legacy interval is held too, so
             // a batch sent again unchanged writes nothing (D585)
             let holds = spans
@@ -2962,6 +2989,97 @@ types:
             (o.attr("name"), o.attr("department")),
             (Value::Absent, Value::Text("Ops".into()))
         );
+        // nor in the refresh's event (D714)
+        let events: Vec<_> = w.log().unwrap().filter(|e| e.object_id == id).collect();
+        assert!(
+            events
+                .iter()
+                .all(|e| !e.payload.to_string().contains("Dana"))
+        );
+        assert_eq!(events.last().unwrap().payload["inputs"]["name"], Json::Null);
+    }
+
+    /// A refresh of an erased object writes a personal member's
+    /// intermediate values redacted, as the erasure left its intervals, and
+    /// the same batch sent again writes nothing (D714).
+    #[test]
+    fn a_refresh_writes_an_erased_objects_personal_intervals_redacted() {
+        const SHIFTS: &str = r#"
+module: shifts
+categories: [active]
+enumerations:
+  Shift: [DAY, NIGHT]
+types:
+  Worker:
+    mirror: true
+    attributes:
+      worker_id: { type: string, external: hr }
+      shift: { type: Shift, optional: true, personal: true }
+    states:
+      ON: { category: active }
+    transitions:
+      forget: { kind: erasure, inputs: { reason: { type: string } } }
+"#;
+        let day = 86_400;
+        let lib = Library::load(&[("shifts.yaml".into(), SHIFTS.into())]).unwrap();
+        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+        let port = s.now;
+        let worker = |shift: &str| ImportedObject {
+            type_: "Worker".into(),
+            legacy_key: "W-1".into(),
+            state: "ON".into(),
+            attributes: [
+                ("worker_id".to_string(), json!("1")),
+                ("shift".to_string(), json!(shift)),
+            ]
+            .into(),
+            ..ImportedObject::default()
+        };
+        run(&mut s, vec![worker("DAY")], &[], false);
+        let id = s.snapshot().unwrap().external_all().unwrap()
+            [&("legacy".to_string(), "Worker:W-1".to_string())]
+            .clone();
+        let forget = Request {
+            transition: "forget".into(),
+            actor: OPERATOR.into(),
+            object_id: Some(id.clone()),
+            type_: None,
+            inputs: [("reason".to_string(), json!("asked"))].into(),
+            occurred_at: None,
+            propose: false,
+            expires_at: None,
+            expected_version: None,
+            target_version: None,
+            principal: None,
+            idempotency_key: None,
+            context: None,
+        };
+        assert!(matches!(
+            request(&mut s, &forget).unwrap().unwrap(),
+            Verdict::Satisfied { .. }
+        ));
+        s.now = port + 10 * day;
+        let mut refresh = worker("DAY");
+        refresh.legacy_intervals = vec![earlier("shift", json!("NIGHT"), port + 2 * day, None)];
+        run(&mut s, vec![refresh.clone()], &[], false);
+        let w = s.snapshot().unwrap();
+        let o = w.whole(&id).unwrap().unwrap();
+        // no value of the erased member is written again, in an event or an
+        // interval, the intermediate one included
+        assert!(
+            w.log().unwrap().filter(|e| e.object_id == id).all(|e| !e
+                .payload
+                .to_string()
+                .contains("DAY")
+                && !e.payload.to_string().contains("NIGHT"))
+        );
+        let spans = &w.parts(o).unwrap().spans["shift"];
+        assert!(spans.iter().any(|sp| sp.entered_at == port + 2 * day));
+        assert!(spans.iter().all(|sp| sp.value == Value::Absent));
+        // the same batch again finds its intermediate value held, redacted
+        let written = w.log().unwrap().count();
+        run(&mut s, vec![refresh], &[], false);
+        assert_eq!(s.snapshot().unwrap().log().unwrap().count(), written);
     }
 
     fn entered_at(at: i64) -> EnteredAt {

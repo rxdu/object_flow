@@ -13,6 +13,7 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ### Fixed
 
+- A refresh of an erased object no longer writes the personal values the erasure removed back into the store: the batch's in the import event's inputs, and a personal tracked member's intermediate values in its intervals (D714).
 - The core's YAML loader reads three forms as the flow checker does, with saphyr-parser 0.4.1 (#118). A finding on a block scalar's value names its key's line, where it named the scalar's first line of text. A block scalar with neither `+` nor `-` after its `|` or `>`, whose text ends in a line of indentation alone, holds one line break at its end, where it held two. A plain value in an inline list may end in `-`, as `[x -]`, which was refused.
 - The flow checker refuses what the core's loader refused and it read, at the core's line and in its words: a comment no space separates from what comes before it, as `"x"#c`; an anchor or an alias; and a quoted value whose next line reaches its key's column, as `a: "b` above a line beginning at column 0 (D711).
 
