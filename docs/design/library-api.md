@@ -90,7 +90,9 @@ class Request:
     idempotency_key: str | None = None
     context: str | None = None            # why, and by which route: the caller's reason (ADR-0105)
     occurred_at: datetime | None = None   # a backdatable transition's, or an observation's
-                                          # record's; checked by `occurred_within` (ADR-0099)
+                                          # record's; checked by `occurred_within` (ADR-0099);
+                                          # held to the second, one with a fraction of a
+                                          # second a fault, never rounded (ADR-0299)
     propose: bool = False                 # file it as a Proposal instead of executing it;
                                           # Satisfied names the proposal (ADR-0147)
     expires_at: datetime | None = None    # a proposal's expiry, with `propose` only
@@ -218,7 +220,9 @@ class NotProposable:
 
 @dataclass(frozen=True)
 class OverLimit:
-    loop: str
+    loop: str                             # `the loop over <collection>`, `each <list>`,
+                                          # `the cascade on <end>` or `the follow on
+                                          # <Type>.<reference>` (ADR-0299)
     bound: int
     remedy: Remedy = Remedy.UNREACHABLE_FROM_HERE   # the request must be split
 
@@ -272,7 +276,10 @@ class InvariantViolated:
 
 @dataclass(frozen=True)
 class CallRefused:
-    step: str                             # the effect step whose call or creation was refused
+    step: str                             # the effect step whose call or creation was refused:
+                                          # `call <target>.<transition>`, the target as the step
+                                          # writes it, `create <Type>.<transition>`, or `group
+                                          # erasure` (ADR-0299)
     object_id: str | None                 # the object it targeted, a loop's element among them;
                                           # None for a creation that was refused
     verdict: "Verdict"                    # that call's or creation's refusal
@@ -442,8 +449,11 @@ class EventPage:
     events: Sequence[Event]
     settled: str                          # the settled cursor: acknowledge this, and
                                           # never anything past it (ADR-0089)
-    refused: str | None = None            # "revoked" or "unknown", with no events: a
-                                          # refusal is a value (ADR-0147)
+    refused: str | None = None            # "revoked", "unknown" or "invalid_cursor", with no
+                                          # events and the log's settled cursor as the read
+                                          # found it: a refusal is a value (ADR-0147, ADR-0299)
+    more: bool = False                    # the page ended at its limit or its 8 MiB, so the
+                                          # next may hold more now (ADR-0179, ADR-0196)
 
 
 @dataclass(frozen=True)
@@ -472,7 +482,9 @@ class MetricPage:
     """A metric over every row its source and filter select (ADR-0114)."""
 
     rows: Sequence[MetricRow]
-    cursor: str | None
+    cursor: str | None                    # always None: a page holds every group, so its
+                                          # flags and history_complete cover the read
+                                          # (ADR-0299)
     flags: Sequence[RaisedFlag]           # each declared flag raised, or unknown, on a declared
                                           # group, whatever the read keeps (ADR-0146)
     history_complete: bool                # no row has gaps: the record covers every span it
@@ -628,8 +640,9 @@ class ImportedObject:
     created_at: datetime | None = None    # the legacy creation, where known; else undated
     created_by_kind: ActorKind | None = None   # else UNKNOWN, whether or not a time is given
     silent_spans: Sequence[tuple[datetime, datetime]] = ()
-                                          # where the legacy record is silent: no legacy
-                                          # interval may cross one (ADR-0106)
+                                          # where the legacy record is silent, from its start
+                                          # up to its end: no legacy interval may overlap one
+                                          # (publish-and-import.md §4, ADR-0106, ADR-0299)
     occurred_at: datetime | None = None   # an observation's occurred time, where known
 
 
@@ -801,16 +814,18 @@ class Store(Protocol):
              cursor: str | None = None) -> EventPage: ...
 
     # back as well as forward: moving it back makes the next pull without a cursor read
-    # from there again (ADR-0146); "revoked" or "unknown" where it is refused (ADR-0147)
+    # from there again (ADR-0146); "revoked", "unknown" or "invalid_cursor" where it is
+    # refused (ADR-0147, ADR-0299)
     def acknowledge(self, actor: Actor, subscription: str,
                     cursor: str) -> str | None: ...
 
     def metric(self, actor: Actor, name: str,
                bind: Mapping[str, Any] | None = None,
-               keep: Sequence[str] | None = None,     # dimensions to group by; all if None
+               keep: Sequence[str] | None = None,     # dimensions to group by; the declared
+                                                      # ones if None (ADR-0299)
                over: timedelta | None = None,
                filter: str | None = None,
-               cursor: str | None = None) -> MetricPage: ...
+               cursor: str | None = None) -> MetricPage: ...   # a cursor given is refused
 
     def export(self, actor: Actor, source: str,
                cursor: str | None = None) -> ExportPage: ...
@@ -836,25 +851,25 @@ Twenty operations: the seventeen of §10, the write path of §6, and the operati
 
 - `get` of a proposal carries, among its attributes, `last_verdict`: the verdict, clause and remedy of the latest approval its request refused, and when, read from that approval's attempt row and absent until one is refused; it is computed on read and never stored, since the refusal records no event on the proposal (ADR-0044, ADR-0157).
 - `metric` returns a `MetricPage`, and `diagnostics` a short fixed list, each computed over every row its source and filter select (ADR-0114); the list's kinds, in ADR-0160's order, each rows in descending measure and then by subject.
-- `import_batch` writes a port through the built-in assertion, and only into a type declared `mirror` and the observations and labels on a mirror's objects; it never rewrites a personal value an erasure removed, redacts the legacy entries and intervals it attaches to an erased object as the erasure would have, and marks every event it writes `imported` (ADR-0100, ADR-0101). It applies its disposition file by class, the only way it admits, and a batch it cannot place is refused whole, written as nothing, its report's `refusal` naming the first object and why; it names no object it wrote, so a caller finds one by `lookup` with the source `legacy` and the legacy key qualified by its family's root type (ADR-0154). Its event opens each current interval at the time `entered` gives, so a stay is not split at the port; a refresh does the same for what changed since the last import; and no legacy interval may cross a silent span (ADR-0106). A legacy interval pages in the export by the cursor of the import event that wrote its object. `maintain` refuses a prune inside the store's attempt or idempotency retention, changes no governed state or history, and is never needed for correctness (ADR-0100, ADR-0101, ADR-0103). The idempotency retention must cover the longest period over which any caller repeats a key, a scheduler's periodic sweep and an at-least-once reader's re-delivery included, since a repeat after the prune is a new request.
+- `import_batch` writes a port through the built-in assertion, and only into a type declared `mirror` and the observations and labels on a mirror's objects; it never rewrites a personal value an erasure removed, redacts the legacy entries and intervals it attaches to an erased object as the erasure would have, and marks every event it writes `imported` (ADR-0100, ADR-0101). It applies its disposition file by class, the only way it admits, and a batch it cannot place is refused whole, written as nothing, its report's `refusal` naming the first object and why; it names no object it wrote, so a caller finds one by `lookup` with the source `legacy` and the legacy key qualified by its family's root type (ADR-0154). Its event opens each current interval at the time `entered` gives, so a stay is not split at the port; a refresh does the same for what changed since the last import; and no legacy interval may overlap a silent span, as `publish-and-import.md` §4 bounds one (ADR-0106). A legacy interval pages in the export by the cursor of the import event that wrote its object. `maintain` refuses a prune inside the store's attempt or idempotency retention, changes no governed state or history, and is never needed for correctness (ADR-0100, ADR-0101, ADR-0103). The idempotency retention must cover the longest period over which any caller repeats a key, a scheduler's periodic sweep and an at-least-once reader's re-delivery included, since a repeat after the prune is a new request.
 - A draft's `evidence` is a list of `EvidenceRef`s (§5), each the arguments of the read it names: `{metric, bind?, keep?, over?, filter?}`, or `{diagnostics, over}` with the window as `over`; `submit` and `refresh` keep each read's page as it answered, rows, flags, `complete` and as-of time, or its refusal (ADR-0097, ADR-0159).
 - `available`'s page names, on each object's item, the guards it did not evaluate for that object (ADR-0048, ADR-0159).
 - `export` pages an attempt source by its writing transaction's settled cursor, and an interval source by the cursor of the event that last opened or closed each row, so a closing re-emits the row and a reader keeps the latest per object, dimension and entry (ADR-0100); a correction that marks a row re-emits it too, by its own position (ADR-0159); and `<Type>.attempt_counts` pages by UTC day, a day's counts exported once the day is over and never changing after, the cursor the last day exported (ADR-0160).
 - `export` takes a source — `log`, `<Type>.intervals`, `<Type>.transitions`, `<Type>.attempts`, `<Type>.attempt_counts`, `<Type>.labels`, or an observation kind — and returns JSON lines of the corresponding shape above, with every personal value omitted, so the permanent refusal counts and the labels can leave the store after a prune (ADR-0094, ADR-0106).
-- `pull` and `acknowledge` take a subscription's id; who may use one is the upper layer's (ADR-0114). The core posts nothing: a relay that posts to an endpoint is an upper-layer application pulling as its own actor (ADR-0105).
+- `pull` and `acknowledge` take a subscription's id; who may use one is the upper layer's (ADR-0114). The core posts nothing: a relay that posts to an endpoint is an upper-layer application pulling as its own actor (ADR-0105). The cursor `"0"` is the log's start: a `pull` given it reads every event its filter selects, and acknowledging it replays the log (ADR-0299). Each refuses `invalid_cursor` a cursor below it, past the settled cursor, or in a gap a restore skipped (ADR-0203 decision 3, ADR-0207 decision 5). A cursor that does not parse is a fault, as §2 treats a call the type system should have caught, answered `400` on the wire (ADR-0299).
 - `get` and `query` evaluate a derived attribute that reads other objects over every object it reads (ADR-0114). `query` accepts a time-dependent derived attribute the publish report lists as queryable, and filters on the stored operand it compares against `now` (ADR-0048).
 - `history`, `pull` and `export` return the `reads` and `consulted` of an event or an attempt whole, and a refusal's `Unsatisfied.consulted` gives its requester the value it was decided on (ADR-0114).
-- A `Subscription` is requested like any type: `subscribe` takes `target_type`, and optionally `target_family`, `transitions`, `changes_state_only`, `lagging_after` and `dead_after`, the names `DESIGN.md` §7 gives its filter and thresholds; its acknowledged cursor starts at its own creation's position, so it starts with nothing old; `get` of one carries `lag`, `lagging` and `dead`, derived; and `pull` returns every event its filter selects on one page (settled building the core's subscriptions, 2026-10-06).
+- A `Subscription` is requested like any type: `subscribe` takes `target_type`, and optionally `target_family`, `transitions`, `changes_state_only`, `lagging_after` and `dead_after`, the names `DESIGN.md` §7 gives its filter and thresholds; its acknowledged cursor starts at its own creation's position, so it starts with nothing old, not even its own `subscribe` event; and `get` of one carries `lag`, `lagging` and `dead`, derived (settled building the core's subscriptions, 2026-10-06). A page of `pull` holds at most `limit` events, 1 to 1000, 100 where none is asked, and ends at 8 MiB as at its limit (ADR-0179, ADR-0196). A page that ended so says `more`, and its settled cursor is its last event's; any other page's is the log's, past the events the filter skipped (ADR-0299).
 - `query`'s `fields` may name `entered_at(<tracked member>)`, the entry time of the object's current interval of that member, as its `order` may; a page carries the fields asked for and no order-key value or gaps of its own (ADR-0161).
 - `query` refuses as a value, in its page's `refused`, a type the store does not know, a filter that does not parse, an order key it does not take (ADR-0127, ADR-0194, ADR-0289), and a field the type does not have, as `metric` and `pull` refuse (settled building the core's query, 2026-10-06).
-- A `Page` of objects ascends by object id unless `query` names an `order`, a key or a list of keys, each an attribute holding one value, `created_at`, `entered_at(<tracked member>)` or `state`, by its place in its type's declared states and on a family only where its types declare the same states in the same order, ascending unless marked `desc`, with the id breaking ties and an absent value last (ADR-0194 decision 7, ADR-0289; *corrected 2026-11-21: this said each key was an indexed attribute, which ADR-0194 decision 7 amended*); a `MetricPage` ascends by the dimensions kept, in the order `keep` names them, or by the declared dimensions in their declared order when `keep` is none, a time bucket in time order and an absent value last, the implicit `version` and `actor_kind` after the declared, states, enumeration members and kinds of actor in declaration order, a state or member the installed version no longer declares, which history from before a publish holds, after those it does, by name (D536), strings by code point and objects by id (ADR-0127, ADR-0147).
-- `metric` aggregates every row its source selects, after narrowing them by `filter`, which is how an upper layer scopes a read to what its user may see (PRD C2, M2, T5, ADR-0114). A `filter` on a combined metric is refused, since it has no rows to narrow; the reader reads each input with its own filter and combines them (ADR-0146). A read keeping no dimension returns one row, over no rows the value its expression has there, as a guard's read gives one value; and a bare `name` names the metric of the one module declaring it, `<Type>.<metric>` a type's own or standard one (settled building the core's read, 2026-10-05).
+- A `Page` of objects ascends by object id unless `query` names an `order`, a key or a list of keys, each an attribute holding one value, `created_at`, `entered_at(<tracked member>)` or `state`, by its place in its type's declared states and on a family only where its types declare the same states in the same order, ascending unless marked `desc`, with the id breaking ties and an absent value last (ADR-0194 decision 7, ADR-0289; *corrected 2026-11-21: this said each key was an indexed attribute, which ADR-0194 decision 7 amended*); a `MetricPage` ascends by the dimensions kept, in the order `keep` names them, or by the declared dimensions in their declared order when `keep` is none, a time bucket in time order and an absent value last, states and enumeration members in declaration order, `actor_kind`'s kinds as human, agent, service, unknown, a state or member the installed version no longer declares, which history from before a publish holds, after those it does, by name (D536), strings by code point, transition names, clauses, verdicts and remedies among them, numbers, amounts, durations, timestamps and dates by value, `false` before `true`, and objects by id (ADR-0127, ADR-0147, ADR-0299). States of two types, or members of two enumerations, at one place are ordered by the type's or the enumeration's name, and a string among enumeration members, as an erasure's `.reason`, comes before them. A `MetricPage`'s flags come group by group, the declared groups so ordered by the declared dimensions, each group's flags as declared, and a row's `gaps` ascend by code point (ADR-0299).
+- `metric` aggregates every row its source selects, after narrowing them by `filter`, which is how an upper layer scopes a read to what its user may see (PRD C2, M2, T5, ADR-0114). A `filter` on a combined metric is refused, since it has no rows to narrow; the reader reads each input with its own filter and combines them (ADR-0146). A read keeping no dimension returns one row, over no rows the value its expression has there, as a guard's read gives one value; and a bare `name` names the metric of the one module declaring it, `<Type>.<metric>` a type's own or standard one (settled building the core's read, 2026-10-05). A `keep` left out keeps the declared dimensions, never the implicit `version` and `actor_kind`, which a read keeps by naming them (ADR-0299). A `keep` or `bind` naming a dimension the metric does not have is refused `unknown_dimension`, a combined metric having only the dimensions it names (`declaration-syntax.md` §6.9). An `over` is whole seconds, and one with a fraction of a second is a fault, never rounded. A page holds every group, so its `cursor` is none, a cursor given is refused, and its flags and `history_complete` cover the whole read (ADR-0299).
 - `declaration(type, version)` returns, with the rule set, the version's `source_ref` and `source_digest`, where its source came from and the digest the repository's side checks it by, neither for version 0 (ADR-0135); a `DeclarationChange`'s own are read by `get`. On the wire they sit beside the type's declaration and its enumerations with `version`, the version read, the installed one where none is named, both null for version 0, and a version the store never held is refused as missing (settled building it, 2026-10-08).
-- `declaration(type)` marks every metric dimension whose value names an actor, so an upper layer can put reads that keep one, bind it or filter on the value it reads behind its own door, since each gives a person's figure (PRD T7, ADR-0114, D451). The marks are `person_dimensions`, as a publish report's are: each `<Type>.<metric>.<dimension>`, the metric named as `metric` names it, one the type declares or a standard one, an assignment metric with its reference, in ascending order. A dimension names an actor where its value is an object of a type that marks an `actor` identity, a tracked reference's value in an interval of it included, or an actor's id, `actor_id`; a combined metric's dimensions are its inputs', marked there (settled building it, 2026-10-08).
+- `declaration(type)` marks every metric dimension whose value names an actor, so an upper layer can put reads that keep one, bind it or filter on the value it reads behind its own door, since each gives a person's figure (PRD T7, ADR-0114, D451). The marks are `person_dimensions`, as a publish report's are: each `<Type>.<metric>.<dimension>`, the metric named as `metric` names it, one the type declares or a standard one, an assignment metric with its reference, in ascending order. Which dimension names an actor is `declaration-syntax.md` §6.9's; a combined metric's dimensions are its inputs', marked there, and binding one is binding a person, refused `personal` without the opt-in (`DESIGN.md` §5.12, ADR-0299).
 - `declaration(type)` gives each input a `create`'s `rest: inputs` derives among its transition's `inputs`, as the target declares it, with `derived_from` naming the target, as `Custody.record`, so a form or a tool may show them as one group; the `create` stays as written (ADR-0271 decision 2, settled building it, 2026-11-12). A set the target need not be given has `default: "{}"`, and an input a target derived from another is marked with that target, the step's own (ADR-0275).
 - `declaration(type)` gives each list a `create`'s `each` takes among its transition's `inputs`, by `entries`, each field the inputs of the target the step does not name described as an input is, `limit`, `default`, the text `"[]"` as a derived set's is `"{}"`, and `derived_from` naming the target, as `Line.add`, and no `type` or `reference`; its `enumerations` list those its entries' fields read (ADR-0290 decision 5).
 - Creating a store is not an operation of this protocol. It installs version 0 and the store's operator, named by the identity the creation is given, and the first `publish` or `import_batch` names that operator as its actor (ADR-0126).
-- `publish` takes the id of a `DeclarationChange` (ADR-0085, ADR-0097): with `dry_run` it produces the impact report `submit` and `refresh` attach, and without it it requests the change's `publish` transition, which is the approval and installs the version. `expected_version` is the version of the change the approver read, required unless `dry_run`, and a change that has moved since, by a `refresh`, is refused as `stale`. The result carries the verdict — `Satisfied`, `Stale`, or `Unsatisfied` naming `current`, `fatal`, `impact_unchanged` or `decision_unresolved` (ADR-0147) — beside the report (ADR-0097, ADR-0101). Who may approve, and that the approver is not the drafter, are the upper layer's; the change records both (ADR-0114).
+- `publish` takes the id of a `DeclarationChange` (ADR-0085, ADR-0097): with `dry_run` it produces the impact report `submit` and `refresh` attach, and without it it requests the change's `publish` transition, which is the approval and installs the version. `expected_version` is the version of the change the approver read, required unless `dry_run`, and a change that has moved since, by a `refresh`, is refused as `stale`. A `publish` with neither is a fault, as §2 treats a call the type system should have caught, answered `400` on the wire. A `request` of the change's `publish` or `supersede` transition is refused `not_requestable`, naming `publish`, so this operation stays the one route to an approval (ADR-0196 decision 7, ADR-0299). The result carries the verdict — `Satisfied`, `Stale`, or `Unsatisfied` naming `current`, `fatal`, `impact_unchanged` or `decision_unresolved` (ADR-0147) — beside the report (ADR-0097, ADR-0101). Who may approve, and that the approver is not the drafter, are the upper layer's; the change records both (ADR-0114).
 
 Three of them are worth reading twice.
 

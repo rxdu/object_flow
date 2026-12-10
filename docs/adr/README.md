@@ -299,4 +299,5 @@
 | [0296](0296-an-offer-is-decided-with-the-inputs-its-client-gives.md) | An offer is decided with the inputs its client gives | Decided by the author; built |
 | [0297](0297-gates-p-and-i-move-to-the-machine-that-replaced-theirs.md) | Gates P and I move to the machine that replaced theirs, measured first by the release before | Decided under the author's direction — later refined by ADR-0298 |
 | [0298](0298-the-gates-bounds-are-held-on-their-machine-and-each-release-read-beside-the-one-before.md) | The gates' bounds are held on their machine, and each release is read beside the one before | Decided under the author's direction |
+| [0299](0299-what-the-third-cold-reading-left-open-answered.md) | What the third cold reading left open, answered | Decisions 1–4 decided under the author's direction; decision 5 proposed to the author |
 | [0183](0183-production-readiness-the-authors-four-decisions-and-the-services-hardening.md) | Production readiness: the author's four decisions, and the service's hardening | Decisions 1–4 decided by the author; 5–10 built under them; SIGTERM's dependency put to the author |

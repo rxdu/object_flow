@@ -6,7 +6,7 @@ Findings from every review of this design. It began as the implementation-readin
 
 **Two kinds of closure.** *Resolved by* means the design now does the thing. *Refused by* means the design decided not to, and the case is recorded in `edge-cases.md` instead. D15 and D17 are refusals.
 
-**How to read this.** `D37`–`D41` were found on 2026-09-08 by re-expressing the case studies against the repaired grammar, which is the test the repair called for. `D01`–`D10` break the model or a running system and must be resolved before a runtime is built. `D11`–`D26` are things the design cannot express or has no algorithm for. `D27`–`D36` are contradictions and scope errors. `C01`–`C05` are cosmetic. A closure is `Resolved`, `Refused by decision` with the case recorded in `edge-cases.md`, or `Recorded as open question N` for a finding the author later ruled on. One is open — D516, the third cold reading's open questions, deferred to the Rust core by ADR-0148; D711 and D712, the core's YAML loader refusing three forms the flow checker reads and dropping a tag it reads, found 2026-12-10 fixing D710, were resolved the same day, as D710 was; of the procurement review of 2026-10-10 (`procurement-cold-draft.md`), still open: none, its second round's (`procurement-second-review.md`) none; D529, two modules checked together declaring the same type, found 2026-10-07, was resolved the same day by ADR-0163; its fixes and the conversion to one normative home per rule, D514 and D515, are resolved. D505 to D513, the areas of the cold reading of 2026-10-04 (`cold-reading-2-review.md`), were each decided by ADR-0147 and resolved the same day as their documents and tools came to say so. D495 to D504, the areas of the cold reading of 2026-09-30 (`cold-reading-review.md`), were each decided by ADR-0146 and resolved on 2026-10-01. D395 to D442, found on 2026-09-27 reviewing whether a builder can recover the robot inventory and the Jira flows from the specification and the YAML (`flow-recoverability-review.md`), were resolved the same day by ADR-0122 and in place, D410 to D416 after a second review, D417 to D420 after a third, D421 and D422 after a fourth, D423 to D427 after a fifth, D428 to D433 after a sixth, D434 and D435 after a seventh, D436 to D438 after an eighth, D439 and D440 after a ninth and D441 and D442 after a tenth; D443 and D444, found writing the metric scenarios the same day, were resolved by ADR-0123, D445 to D448 in place, D449 by ADR-0124, D450 by ADR-0125, D451 in place, D452 by ADR-0126, D453 and D454 in place, D455, D456 and D461 by ADR-0133, and D457 to D460 in place; D383, found extending the walkthrough's inventory item on 2026-09-25, was resolved in place the same day at the author's direction; an operations review of the worked example on 2026-09-24 found D289, corrected in place; an audit of the first consumer's production code the same day found D275 to D281, of which D280 and D281 were corrected in place, reviewing the design against the PRD with the unit's journey found D282 and D283, and verifying ADR-0103's first draft found D284 to D288; ADR-0103 resolved D275 to D279, D282 and D284 to D288, and D283 was corrected in place; the design review and design evaluation of 2026-09-23 found D202 to D215, and ADR-0082, ADR-0083, ADR-0085 and ADR-0087 to ADR-0093 resolved them the same day; mapping the design against the PRD found D216 and D217, and ADR-0095 resolved them; an independent review of that mapping found D218 to D229, a second pass over the repairs found D230 to D234, and a third found D235, all resolved by ADR-0096; five reviewers, one per slice of the PRD, the decision record and the documents' agreement, then found D236 to D260, which ADR-0097 to ADR-0100 and in-place corrections resolved; their verification found D261 to D268, and further passes D269 to D274, which ADR-0101 resolved, while the design was iterated until every PRD requirement was covered; the three before them, D190, D193 and D194, were ruled on 2026-09-09 at the author's direction as ADR-0078 to ADR-0080. The index above is generated from the entries, so it cannot fall behind them again.
+**How to read this.** `D37`–`D41` were found on 2026-09-08 by re-expressing the case studies against the repaired grammar, which is the test the repair called for. `D01`–`D10` break the model or a running system and must be resolved before a runtime is built. `D11`–`D26` are things the design cannot express or has no algorithm for. `D27`–`D36` are contradictions and scope errors. `C01`–`C05` are cosmetic. A closure is `Resolved`, `Refused by decision` with the case recorded in `edge-cases.md`, or `Recorded as open question N` for a finding the author later ruled on. Eighteen are open — D516, the third cold reading's open questions, answered by ADR-0299 but for the fourteen its decision 5 puts to the author, and D713 to D729, found answering them, where the core, the reference runner or a checker does not do what an accepted text says; D711 and D712, the core's YAML loader refusing three forms the flow checker reads and dropping a tag it reads, found 2026-12-10 fixing D710, were resolved the same day, as D710 was; of the procurement review of 2026-10-10 (`procurement-cold-draft.md`), still open: none, its second round's (`procurement-second-review.md`) none; D529, two modules checked together declaring the same type, found 2026-10-07, was resolved the same day by ADR-0163; its fixes and the conversion to one normative home per rule, D514 and D515, are resolved. D505 to D513, the areas of the cold reading of 2026-10-04 (`cold-reading-2-review.md`), were each decided by ADR-0147 and resolved the same day as their documents and tools came to say so. D495 to D504, the areas of the cold reading of 2026-09-30 (`cold-reading-review.md`), were each decided by ADR-0146 and resolved on 2026-10-01. D395 to D442, found on 2026-09-27 reviewing whether a builder can recover the robot inventory and the Jira flows from the specification and the YAML (`flow-recoverability-review.md`), were resolved the same day by ADR-0122 and in place, D410 to D416 after a second review, D417 to D420 after a third, D421 and D422 after a fourth, D423 to D427 after a fifth, D428 to D433 after a sixth, D434 and D435 after a seventh, D436 to D438 after an eighth, D439 and D440 after a ninth and D441 and D442 after a tenth; D443 and D444, found writing the metric scenarios the same day, were resolved by ADR-0123, D445 to D448 in place, D449 by ADR-0124, D450 by ADR-0125, D451 in place, D452 by ADR-0126, D453 and D454 in place, D455, D456 and D461 by ADR-0133, and D457 to D460 in place; D383, found extending the walkthrough's inventory item on 2026-09-25, was resolved in place the same day at the author's direction; an operations review of the worked example on 2026-09-24 found D289, corrected in place; an audit of the first consumer's production code the same day found D275 to D281, of which D280 and D281 were corrected in place, reviewing the design against the PRD with the unit's journey found D282 and D283, and verifying ADR-0103's first draft found D284 to D288; ADR-0103 resolved D275 to D279, D282 and D284 to D288, and D283 was corrected in place; the design review and design evaluation of 2026-09-23 found D202 to D215, and ADR-0082, ADR-0083, ADR-0085 and ADR-0087 to ADR-0093 resolved them the same day; mapping the design against the PRD found D216 and D217, and ADR-0095 resolved them; an independent review of that mapping found D218 to D229, a second pass over the repairs found D230 to D234, and a third found D235, all resolved by ADR-0096; five reviewers, one per slice of the PRD, the decision record and the documents' agreement, then found D236 to D260, which ADR-0097 to ADR-0100 and in-place corrections resolved; their verification found D261 to D268, and further passes D269 to D274, which ADR-0101 resolved, while the design was iterated until every PRD requirement was covered; the three before them, D190, D193 and D194, were ruled on 2026-09-09 at the author's direction as ADR-0078 to ADR-0080. The index above is generated from the entries, so it cannot fall behind them again.
 
 **Provenance.** ADR-0019 to ADR-0037 and the five case studies were produced in the autonomous design iterations of 2026-09-07/08. Defect density is highest there, and the case-study notation problem (`D11`–`D18`) originates entirely in that work.
 
@@ -527,7 +527,7 @@ Findings from every review of this design. It began as the implementation-readin
 | [D513](#d513) | Metrics left the closed stretch's reach, `time_in`, `.held` on a port's span, percentile selection, integer division, flags' groups and rows, broadcast binding, `gaps`, row order, hops and abstract bases unsettled | Resolved by ADR-0147 |
 | [D514](#d514) | The text written for ADR-0147 contradicted other passages and regressed in about thirty places, among them which objects a publish's invariants are evaluated over | Resolved by ADR-0148 |
 | [D515](#d515) | One rule was stated in full in up to five documents, so each decision had to land in all of them and the copies drifted | Resolved by ADR-0148 |
-| [D516](#d516) | The third cold reading's other findings are edges a builder reaches, recorded as open questions | Open — deferred to the core by ADR-0148 |
+| [D516](#d516) | The third cold reading's other findings are edges a builder reaches, recorded as open questions | Open — answered by ADR-0299 but for its decision 5, put to the author |
 | [D517](#d517) | The flow checker read a left-out input as deciding a request a state refuses first | Resolved |
 | [D518](#d518) | The flow checker accepted an external transition from a state to itself | Resolved |
 | [D519](#d519) | The reference runner held a base's uniqueness along one line of its family | Resolved |
@@ -724,6 +724,23 @@ Findings from every review of this design. It began as the implementation-readin
 | [D710](#d710) | The core's YAML loader accepts a tab where the flow checker's refuses it | Resolved |
 | [D711](#d711) | The core's YAML loader refuses three forms the flow checker's reads | Resolved |
 | [D712](#d712) | The core's YAML loader drops a tag the flow checker's reads | Resolved |
+| [D713](#d713) | A combined metric's dimension naming a person is bound without the opt-in | Open |
+| [D714](#d714) | A refresh of an erased object writes its personal values back | Open |
+| [D715](#d715) | An erasure misses a proposal on another object that holds the erased person's values | Open |
+| [D716](#d716) | A backfill reads `declaration_version` as the version under publish | Open |
+| [D717](#d717) | An expired proposal is read as pending, and its approval offered | Open |
+| [D718](#d718) | The printed `Proposal` declaration lacks `propose`, and prints `invalidate` requestable | Open |
+| [D719](#d719) | Four standard metrics have no `version` dimension | Open |
+| [D720](#d720) | Both checkers count a dimension's final member as a hop | Open |
+| [D721](#d721) | An actor's id, and an identity read from a dataset row's object or a label's subject, are left unmarked | Open |
+| [D722](#d722) | An example calling a function with no stub is not run in the core, where it fails | Open |
+| [D723](#d723) | A clearable input given null on an erased object's personal attribute is refused | Open |
+| [D724](#d724) | The reference runner marks an erasure's event an override where no admission was recorded | Open |
+| [D725](#d725) | Check 60 compares erasures only along each `supersede` step | Open |
+| [D726](#d726) | A `may_admit` of a base's invariant passes the checker and admits nothing | Open |
+| [D727](#d727) | Check 44 accepts a scope an effect assigns, which the mint cannot read | Open |
+| [D728](#d728) | The reference runner names no `loop` for a loop's or a cascade's over-limit | Open |
+| [D729](#d729) | A metric page orders states of two types, or members of two enumerations, by when it read them | Open |
 ---
 
 ## Severity 1: breaks the model or a running system
@@ -3586,7 +3603,9 @@ Three readers with no context read what earlier rounds had not ([`cold-reading-r
 
 **Open — deferred to the core by ADR-0148 decision 3.** Each is answered when the Rust core's first slice reaches it, the answer written into the rule's home citing that record.
 
-*Answered 2026-10-05 by ADR-0154, the core's import:* C14's third case, C22 to C24, C28, C29 and C31 to C37, each written into `publish-and-import.md` §4 and §6, `library-api.md` §5 or `storage-schema.md` §6. The rest stay open.
+*Answered 2026-10-05 by ADR-0154, the core's import:* C14's third case, C22 to C24, C28, C29 and C31 to C37, each written into `publish-and-import.md` §4 and §6, `library-api.md` §5 or `storage-schema.md` §6.
+
+*Answered 2026-12-10 by ADR-0299*, at the author's direction the same day ("fix D516 for the next release"): the other 92, each read against the homes, the decision records and the core's code, and written into its home, every answer checked against the code first. Twenty were answered already, 61 the core settled with no home saying so, one a later decision removed, and ten are decided there. Fourteen are put to the author as ADR-0299 decision 5, and D516 stays open until they are decided. Answering them found D713 to D729, where the core, the reference runner or a checker does not do what an accepted text says.
 
 ### D517
 **The flow checker read a left-out input as deciding a request a state refuses first.** Its step 4 refused any example whose request leaves out an input the transition requires unless the example expects `invalid_input`. `DESIGN.md` §6 orders `actor_known`, `not_requestable` and `unavailable` before `invalid_input`, and the reference runner refuses such a request as `unavailable`, so the checker refused an example that holds. Found 2026-10-04 by the Flow Studio's slice 3: a session saving `finish` on a job just opened, which the runner refused as `unavailable`, was refused by the checker as `names`.
@@ -4574,3 +4593,88 @@ Brought to the author the day it was found, with a recommendation (`TODO.md`, un
 **The core's YAML loader drops a tag the flow checker's reads.** PyYAML's `SafeLoader`, under the flow checker's strict loader (`check-flows.py:109`), constructs a scalar by its tag and refuses a tag it has no constructor for; the core's loader reads no tag (`yaml.rs`, `load`, a scalar event's tag unread). So `a: !!str 1` is the text `1` to the flow checker and the integer 1 to the core, `a: !!int "1"` the reverse, and `a: !foo b` is refused by the flow checker, "could not determine a constructor for the tag '!foo'", and loaded by the core as `b`. No YAML file of the repository writes a tag, and `flow-format.md` §2 does not mention one. Found 2026-12-10 fixing D710, reproduced on both loaders, saphyr-parser 0.4.1 and PyYAML 6.0.4, and the unknown tag through the flow checker's whole run.
 
 **Resolved** 2026-12-10, at the author's direction the same day ("yes, fix D711 and D712 too"): both checkers refuse a tag on a scalar or a collection, `!` included, at its line, "a tag is refused: a value is read as it is written" (`yaml.rs`, `load`; `check-flows.py`, `shallow`). A module holding one is refused where 0.34.0 loaded it; `flow-format.md` §2 rule 9 says so, and the changelog lists it. Held by the flow checker's planted tags, on a scalar and on a mapping, which the core's oracle compares, and by `yaml.rs`'s `a_tag_is_refused`; a scalar's tag read and a collection's, each planted in both checkers, were caught, the oracle failing with a scalar's read.
+
+### D713
+**A combined metric's dimension naming a person is bound without the opt-in.** A read binding a dimension that names a person is refused `personal` without `reads_personal` (ADR-0206 decision 2), and a combined metric's dimensions are its inputs', marked there (`library-api.md` §6). The core's check looked only at the read metric's own marks (`metric.rs`, `page_as`), and `person_dimensions` lists no combined metric, so binding `engineer` on `passes_per_job`, which combines `Job.passes`, read Ana's figure where binding it on `Job.passes` was refused. A probe on the core's metric tests showed both answers. Found 2026-12-10 answering D516 (ADR-0299).
+
+**Open.**
+
+### D714
+**A refresh of an erased object writes its personal values back.** An erased object's personal values are not written again (`DESIGN.md` §8), and the import skips them in the object's row (`import.rs`, `import_batch`). Its event kept the batch's attributes as sent, so a refresh of an erased employee recorded `"name": "Dana"` in the import event's inputs, which a probe on the core's import test showed; and a refresh's intermediate values of a personal tracked member were written as sent (`intermediate_spans`), where the erasure had redacted its intervals. Found 2026-12-10 answering D516 (ADR-0299).
+
+**Open.**
+
+### D715
+**An erasure misses a proposal on another object that holds the erased person's values.** A proposal on another object loses the inputs flowing into the erased object's personal attributes, and is invalidated if pending (`DESIGN.md` §8, ADR-0078, ADR-0087). The core reads proposals by their target alone (`request.rs`, `invalidate_proposals`), as the reference runner does, so a pending proposal on a customer whose call writes an input into the erased contact's email keeps it. Read from the code; no test held the case. Found 2026-12-10 answering D516 (ADR-0299).
+
+**Open.**
+
+### D716
+**A backfill reads `declaration_version` as the version under publish.** A backfill reads the object's `declaration_version` as it held it before the publish, the version of its latest event (`flow-format.md` §4.16, ADR-0147). The core evaluates a backfill in the publish's simulation (`publish.rs`, `simulating`), a world with no store and no log, whose `version_of` falls back to the library's version, the new one (`world.rs`). The reference runner reads the object's latest event. Read from the code; no example's backfill reads the member. Found 2026-12-10 answering D516 (ADR-0299).
+
+**Open.**
+
+### D717
+**An expired proposal is read as pending, and its approval offered.** A proposal past its expiry is reported `expired` by the read surface (ADR-0044 decision 5, `DESIGN.md` §9). The core's `get` returns its stored `PENDING` (`reads.rs`, `get`), and `availability` offers `approve` on it as available (`reads.rs`, the proposal's offers), which the approval then refuses as `unavailable` in the state `expired`. Read from the code. Found 2026-12-10 answering D516 (ADR-0299).
+
+**Open.**
+
+### D718
+**The printed `Proposal` declaration lacks `propose`, and prints `invalidate` requestable.** The built-in `Proposal` is printed in the rule set like any type (`DESIGN.md` §9): its creation transition is `propose`, and `invalidate` is taken only by a publish or an erasure. The core's declaration (`model.rs`, the built-in's source) has no `propose` and prints `invalidate` as a plain external transition, though a request of it is refused. Read from the code. Found 2026-12-10 answering D516 (ADR-0299).
+
+**Open.**
+
+### D719
+**Four standard metrics have no `version` dimension.** `declaration-syntax.md` §6.11's table gives `transition_counts`, `refusals`, `flags_raised` and `refusal_rate` a `version` dimension (ADR-0124). The core's formulas leave it out (`metric.rs`, `standard`), as the reference runner's do, so a default read drops it and `refusal_rate`, a combined metric, cannot be read by version at all. Read from the code. Found 2026-12-10 answering D516 (ADR-0299).
+
+**Open.**
+
+### D720
+**Both checkers count a dimension's final member as a hop.** A hop is a reference followed, the final attribute read being none, and a dataset row's `.object` or an observation's or label's `.subject` being none either (`declaration-syntax.md` §6.9, ADR-0147). Check 56 counts every member after the binder, less a dataset row's leading `.object` (`check/data.rs`; `check-syntax-doc.py`), so `i.object.units.model.maker`, two hops, is refused as three, and `r.subject.engineer.login`, one, as three. Read from the code. Found 2026-12-10 answering D516 (ADR-0299).
+
+**Open.**
+
+### D721
+**An actor's id, and an identity read from a dataset row's object or a label's subject, are left unmarked.** A dimension names an actor where its value is an object of an actor type or that object's `.id`, or an `identity` attribute reached from the row's object, a dataset row's `.object` or an observation's or label's `.subject` (`declaration-syntax.md` §6.9, PRD T7). The core marks an identity only where the row is an object or an observation (`metric.rs`, `person_dimensions`), and never `.id`, as the reference runner does. Read from the code. Found 2026-12-10 answering D516 (ADR-0299).
+
+**Open.**
+
+### D722
+**An example calling a function with no stub is not run in the core, where it fails.** A call with no stubbed answer fails the example (`flow-format.md` §11.3, ADR-0136). The core reports it not run (`check/run.rs`, a `NotRun::Unanswered` mapped to `Stop::NotRun`), where the reference runner fails it. Read from the code. Found 2026-12-10 answering D516 (ADR-0299).
+
+**Open.**
+
+### D723
+**A clearable input given null on an erased object's personal attribute is refused.** `not_erased` passes a write of absence, a clear (`DESIGN.md` §8), and an input a transition lists clearable clears its attribute when given null (ADR-0262). The core counts every input present, a clearing null included, as a write (`request.rs`, `not_erased`), so such a clear is refused. Read from the code. Found 2026-12-10 answering D516 (ADR-0299).
+
+**Open.**
+
+### D724
+**The reference runner marks an erasure's event an override where no admission was recorded.** An erasure's event is an override where it records an admission (`DESIGN.md` §8), and erasing again records none for an invariant whose admission stands. The core marks the event from the admissions it recorded (`eval.rs`); the reference runner from the erased object's failing invariants (`flowrun.py`), so a second erasure, and an admission on another object, read otherwise. Read from the code. Found 2026-12-10 answering D516 (ADR-0299).
+
+**Open.**
+
+### D725
+**Check 60 compares erasures only along each `supersede` step.** Any two types of one group that each declare an erasure declare the same inputs, however a chain or a family joins them (check 60, `flow-format.md` §4.19). Both checkers compare a type's erasure with its direct successor's, passing over a pair where either declares none (`check/names.rs`; `check-flows.py`), so a chain through a type with no erasure, or an abstract successor, compares nothing. Read from the code. Found 2026-12-10 answering D516 (ADR-0299).
+
+**Open.**
+
+### D726
+**A `may_admit` of a base's invariant passes the checker and admits nothing.** An admission of `<Type>.<invariant>` covers that type's family, as a migration's `admit` does (`flow-format.md` §4.13). A request's admission matches the failing object's own type alone (`request.rs`; `flowrun.py`), so an assertion declaring `may_admit: [Asset.one_live]` passes the checker and is refused `invariant_violated` on a `Laptop`, which a probe on the flow checker and the reference runner showed. Found 2026-12-10 answering D516 (ADR-0299).
+
+**Open.**
+
+### D727
+**Check 44 accepts a scope an effect assigns, which the mint cannot read.** An identifier is minted before its creation's effect, so its scope is a required input of every initial transition or has a default (`flow-format.md` §4.12). Check 44 counts an effect's assignment too (`check/names.rs`), so a module whose effect assigns the scope passes, and its example is not run, "minting … with its scope absent", which a probe on the flow checker and the reference runner showed. Found 2026-12-10 answering D516 (ADR-0299).
+
+**Open.**
+
+### D728
+**The reference runner names no `loop` for a loop's or a cascade's over-limit.** `OverLimit.loop` names `the loop over <collection>` or `the cascade on <end>` (`library-api.md` §4); the reference runner sets only its detail for those two (`flowrun.py`). Read from the code. Found 2026-12-10 answering D516 (ADR-0299).
+
+**Open.**
+
+### D729
+**A metric page orders states of two types, or members of two enumerations, by when it read them.** Such values at one place order by their type's or enumeration's name (`library-api.md` §6). The core's sort ties them and keeps the order their groups were first read (`metric.rs`, `Reader::order`). Read from the code. Found 2026-12-10 answering D516 (ADR-0299).
+
+**Open.**

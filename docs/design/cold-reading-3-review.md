@@ -1831,4 +1831,4 @@ Decided by the author, 2026-10-04 ("go ahead with 1 and 2, and do 3 too"), and r
 
 **Open questions** (ADR-0148 decision 3), every other finding: A3 to A12, A14, A16 to A18, A20, A21, A23, A25 and A27; B3 to B7, B9, B10, B12 to B25, B27 to B36, B41 and B42; C4 to C17, C21 to C38, C41, C42, C45 and C46; D1 to D3, D7, D8, D10 to D19 and D22. Each is answered when a builder reaches it, the Rust core's first slice and its comparison with the Python reference being the instrument, and the answer is written into the rule's home with this record cited.
 
-*Answered since:* C14's third case, C22 to C24, C28, C29 and C31 to C37, by ADR-0154, the Rust core's import, 2026-10-05; C14's other two cases, a migration's, wait for publishing.
+*Answered since:* C14's third case, C22 to C24, C28, C29 and C31 to C37, by ADR-0154, the Rust core's import, 2026-10-05; the other 92, C14's other two cases among them, by ADR-0299, 2026-12-10, but for the fourteen its decision 5 puts to the author.
