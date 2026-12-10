@@ -2533,29 +2533,25 @@ impl<'w> Reader<'w> {
 
     /// Whether a metric's dimension names a person: one [`person_dimensions`]
     /// marks, and for a combined metric one any of its inputs names, since
-    /// its dimensions are its inputs' (`library-api.md` §6, D713).
+    /// its dimensions are its inputs' (`library-api.md` §6, D713). The metric
+    /// is named as it resolved, never as the reference was spelt, so no way
+    /// of writing it reads past the marks.
     fn names_a_person(
         &self,
         owner: Option<&str>,
-        name: &str,
+        reference: &Expr,
         spec: &Json,
         module: &str,
         dimension: &str,
     ) -> Result<bool, NotRun> {
         let lib = self.world.lib;
         if let Some(inputs) = spec.get("input_metrics").and_then(Json::as_object) {
-            for reference in inputs.values() {
-                let reference = reference.as_str().unwrap_or_default();
-                let input = find(lib, &parsed(reference)?, None, Some(module))?;
-                let qualified = match input.owner.as_deref() {
-                    Some(o) if !reference.starts_with(&format!("{o}.")) => {
-                        format!("{o}.{reference}")
-                    }
-                    _ => reference.to_string(),
-                };
+            for input_ref in inputs.values() {
+                let input_ref = parsed(input_ref.as_str().unwrap_or_default())?;
+                let input = find(lib, &input_ref, None, Some(module))?;
                 if self.names_a_person(
                     input.owner.as_deref(),
-                    &qualified,
+                    &input_ref,
                     &input.spec,
                     &input.module,
                     dimension,
@@ -2567,6 +2563,12 @@ impl<'w> Reader<'w> {
         }
         let Some(o) = owner else {
             return Ok(false);
+        };
+        // `<Type>.<name>` or `<Type>.<name>.<r>` as person_dimensions keys
+        // it, a bare name taking the type it resolved under
+        let name = match reference {
+            Expr::Name(n) => format!("{o}.{n}"),
+            other => dotted(other),
         };
         Ok(person_dimensions(lib, o)?.contains(&format!("{name}.{dimension}")))
     }
@@ -2898,7 +2900,7 @@ pub fn page_as(
     }
     if !reads_personal {
         for d in bind.keys() {
-            if reader.names_a_person(owner, name, &found.spec, &found.module, d)? {
+            if reader.names_a_person(owner, &reference, &found.spec, &found.module, d)? {
                 return refused("personal");
             }
         }
@@ -4952,6 +4954,15 @@ metrics:
             page_of(&s, "passes_per_job", &ana_bound, None, None, None).refused,
             Some("personal")
         );
+        // however the metric is written, a bare name or spaced, its marks
+        // are its own
+        for spelt in ["passes", "Job . passes", "passes_per_job "] {
+            assert_eq!(
+                page_of(&s, spelt, &ana_bound, None, None, None).refused,
+                Some("personal"),
+                "{spelt}"
+            );
+        }
         assert_eq!(
             page_read(&s, "passes_per_job", &ana_bound, None, None, None, true).refused,
             None
