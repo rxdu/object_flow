@@ -2214,6 +2214,12 @@ def family_errors(doc, library):
                     out.append((here + ("attributes", a), "names", f"{tn}.{a} is a mirror's reference to {ref.rstrip('[]')}, which this "
                                 "store owns: a type is cut over only after every type that references it (ADR-0075), so a mirror "
                                 "references only mirrors"))
+            # the import names no successor, so a mirror's object in a superseding state would be superseded by nothing
+            # (flow-format.md §4.15, ADR-0299)
+            for sn, st in (t.get("states") or {}).items():
+                if (st or {}).get("superseding"):
+                    out.append((here + ("states", sn), "names", f"{tn} is a mirror and declares {sn} superseding, whose objects "
+                                "the import, naming no successor, would leave superseded by nothing (ADR-0299)"))
         for a, spec in (t.get("attributes") or {}).items():
             if spec.get("external") and "reference" in spec:
                 out.append((here + ("attributes", a, "external"), "names", f"{tn}.{a} is a reference; an external identifier is a value the other system gives"))
@@ -8164,6 +8170,9 @@ def self_test(people, service, inventory, delivery, approvals, customers, servic
          plant(servicedesk, 'identifier: { sequence: asset_key, format: "IT-{n}" }', 'identifier: { sequence: asset_key, scope: service, format: "IT-{n}" }')),
         ("a mirror that declares no external identifier", "names", "servicedesk.yaml",
          plant(servicedesk, "      employee_id: { type: string, external: hr, indexed: true }\n", "      employee_id: { type: string, indexed: true }\n")),
+        ("a mirror that declares a superseding state", "names", "servicedesk.yaml",
+         plant(servicedesk, "      LEFT:     { category: closed, final: true }\n",
+               "      LEFT:     { category: closed, final: true }\n      MERGED:   { category: closed, final: true, superseding: true }\n")),
         ("an external identifier on a reference", "names", "servicedesk.yaml",
          plant(servicedesk, "      assigned_to: { reference: Employee, optional: true }\n", "      assigned_to: { reference: Employee, optional: true, external: hr }\n")),
         ("a mirror with a transition of its own", "check 53", "servicedesk.yaml",

@@ -631,6 +631,20 @@ pub fn family_errors(doc: &Value, library: &Obj) -> Found {
                     ));
                 }
             }
+            // The import names no successor, so a mirror's object in a
+            // superseding state would be superseded by nothing
+            // (`flow-format.md` §4.15, ADR-0299).
+            for (sn, st) in obj(t, "states") {
+                if flag(st, "superseding") {
+                    out.push(finding(
+                        ext(&here, segs!["states", sn]),
+                        "names",
+                        format!(
+                            "{tn} is a mirror and declares {sn} superseding, whose objects the import, naming no successor, would leave superseded by nothing (ADR-0299)"
+                        ),
+                    ));
+                }
+            }
         }
         for (a, spec) in obj(t, "attributes") {
             if flag(spec, "external") && has(spec, "reference") {

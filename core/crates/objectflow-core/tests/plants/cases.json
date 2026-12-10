@@ -6998,6 +6998,81 @@
   }
  },
  {
+  "label": "self_test: a mirror that declares a superseding state",
+  "files": [
+   [
+    "people.yaml",
+    "b11fb2a62f4cf338"
+   ],
+   [
+    "servicedesk.yaml",
+    "288508f0ef039a1b"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "servicedesk.yaml",
+    5,
+    "notice",
+    "agent_open",
+    "an agent may take on the wire the transitions here that name no taken_by: Alert (9), Change (12), ChangeWindow (2), Employee (1), Incident (14), Laptop (5), Organization (2), PartStock (7), PostIncidentReview (3), Problem (6), RegisteredService (2), Request (16), Server (5), since the version declares an agent kind of actor (Agent.key_id); an agent's generated tools offer them only for proposing, where they may be proposed (ADR-0189)"
+   ],
+   [
+    "servicedesk.yaml",
+    754,
+    "fatal",
+    "names",
+    "Employee is a mirror and declares MERGED superseding, whose objects the import, naming no successor, would leave superseded by nothing (ADR-0299)"
+   ]
+  ],
+  "analysed": {},
+  "forms": {
+   "Agent.issue_taken_by": "local",
+   "Agent.revoke_taken_by": "local",
+   "PartStock.reserved_bounded": "local",
+   "Service.register_taken_by": "local",
+   "Service.retire_taken_by": "local",
+   "User.add_taken_by": "local",
+   "User.leave_taken_by": "local",
+   "User.rename_taken_by": "local"
+  },
+  "could_violate": {
+   "Agent.issue_taken_by": [
+    "Agent.issue"
+   ],
+   "Agent.revoke_taken_by": [
+    "Agent.issue",
+    "Agent.revoke"
+   ],
+   "PartStock.reserved_bounded": [
+    "PartStock.open",
+    "PartStock.receive",
+    "PartStock.release",
+    "PartStock.reserve",
+    "PartStock.use"
+   ],
+   "Service.register_taken_by": [
+    "Service.register"
+   ],
+   "Service.retire_taken_by": [
+    "Service.register",
+    "Service.retire"
+   ],
+   "User.add_taken_by": [
+    "User.add"
+   ],
+   "User.leave_taken_by": [
+    "User.add",
+    "User.leave"
+   ],
+   "User.rename_taken_by": [
+    "User.add",
+    "User.rename"
+   ]
+  }
+ },
+ {
   "label": "self_test: an external identifier on a reference",
   "files": [
    [

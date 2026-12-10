@@ -6,6 +6,7 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ### Changed, and may refuse what 0.34.0 accepted
 
+- A mirror may not declare a superseding state, since the import names no successor and would leave its objects superseded by nothing (D736).
 - An example's expected `values` may not name `id`, which is opaque: an example names an object by its alias (D734).
 - A metric dimension reading an actor's `.id`, or an actor's identity past a transition's, a span's or an attempt's `.object`, a label's `.subject`, a span's `.value`, what a member held or a many-valued reference, is marked as naming an actor, so binding it is refused `personal` without `reads_personal` (D721).
 - Every two types a supersession joins into one group that each declare an erasure must take the same inputs, however a chain or a family joins them, where both checkers compared only a type with its direct successor (D725).
