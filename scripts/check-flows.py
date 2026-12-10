@@ -2227,7 +2227,8 @@ def history_errors(tn, t, chain, kinds):
     return out
 
 
-BACKFILL_READS = {"state", "this"}   # a backfill reads the object's own members and literals (§6.6)
+# a backfill reads the object's own members, those every object has among them, and literals (flow-format.md §4.16, D716)
+BACKFILL_READS = {"state", "this", "id", "open", "created_at", "created_by_kind", "recorded_from", "declaration_version"}
 
 
 def follows_move(moved, was, now):
@@ -10919,6 +10920,27 @@ def migration_more_plants(people):
     return ok
 
 
+def backfill_member_plants(people):
+    """A backfill reads the members every object has, `declaration_version` among them, besides the object's own
+    attributes and literals, and still not `now` (flow-format.md §4.16, D716)."""
+    v1, v2 = (EXAMPLES / "service.yaml").read_text(), (EXAMPLES / "service-v2.yaml").read_text()
+    site = "    ServiceJob: { site: '\"HQ\"' }\n"
+    assert v2.count(site) == 1
+
+    def run(expr):
+        found, _n = check([("people.yaml", people), ("service-v2.yaml", v2.replace(site, f"    ServiceJob: {{ site: {expr} }}\n"))],
+                          {"service-v2.yaml": v1})
+        return [f[4] for f in found]
+    reads = "a backfill reads the object's own members"
+    every = run("'if open and declaration_version > 1 and created_at <= recorded_from and created_by_kind is not null "
+                "then id else \"HQ\"'")
+    member = not any(reads in f for f in every)
+    clock = any(reads in f for f in run("now"))
+    ok = member and clock
+    print(f"  a backfill reads the members every object has, and not the clock: {'yes' if ok else 'NO ' + str((every, clock))}")
+    return ok
+
+
 def family_mapping_plants():
     """Against the version before, a rename or a backfill keyed by an abstract base reaches every type of its family
     (ADR-0147): a member's attribute the base's rename carries is not noticed as gone, nor one its backfill fills as
@@ -15730,6 +15752,7 @@ def main():
     ok &= erasure_plants(people)
     ok &= binder_more_plants(people)
     ok &= migration_more_plants(people)
+    ok &= backfill_member_plants(people)
     ok &= family_mapping_plants()
     ok &= metric_more_plants(people)
     ok &= cluster3_plants(people)

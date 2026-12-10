@@ -536,6 +536,41 @@ fn simulate_checked(
 /// deadline bounding the simulation, so a new rule's cost over the objects
 /// stops there (PUBLISH-SCALE), and its stop, so an urgent cut of the log
 /// stops the simulation as it stops the read (ADR-0195 decision 1).
+/// Gives a simulation each object's version as the store held it, once,
+/// where a backfill's or a clear's expression reads `declaration_version`,
+/// which reads the object's own before the publish (`flow-format.md` §4.16,
+/// D716): the simulation has no log to read it from.
+fn held_versions(
+    sim: &mut World<'_>,
+    e: &crate::expr::Expr,
+    new: &Library,
+    world: &World<'_>,
+) -> Result<(), NotRun> {
+    if !sim.versions.is_empty() || !reads_declaration_version(e) {
+        return Ok(());
+    }
+    let mut held = BTreeMap::new();
+    for t in new.types.keys() {
+        for o in sim.of_type(t)? {
+            if !held.contains_key(&o.id) {
+                held.insert(o.id.clone(), world.version_of(&o.id)?);
+            }
+        }
+    }
+    sim.versions = held;
+    Ok(())
+}
+
+/// Whether an expression reads `declaration_version`, of its object or one
+/// it reaches.
+fn reads_declaration_version(e: &crate::expr::Expr) -> bool {
+    use crate::expr::Expr;
+    matches!(e, Expr::Name(n) | Expr::Path(_, n) if n == "declaration_version")
+        || crate::check::children(e)
+            .into_iter()
+            .any(reads_declaration_version)
+}
+
 fn simulating<'l>(new: &'l Library, world: &World<'_>) -> World<'l> {
     let mut sim = World::new(new, world.now);
     sim.deadline = world.deadline;
@@ -1452,6 +1487,7 @@ fn impact(
             );
             continue;
         }
+        held_versions(&mut sim, e, &new, world)?;
         let ids: Vec<String> = sim.of_type(tn)?.iter().map(|o| o.id.clone()).collect();
         for id in ids {
             let Some(o) = sim.get(&id)? else { continue };
@@ -1548,6 +1584,7 @@ fn impact(
             );
             continue;
         }
+        held_versions(&mut sim, e, &new, world)?;
         let ids: Vec<String> = sim.of_type(tn)?.iter().map(|o| o.id.clone()).collect();
         for id in ids {
             let Some(o) = sim.get(&id)? else { continue };
@@ -8718,6 +8755,45 @@ types:
         assert_eq!(count(&s), json!(11), "a kept backfill ran again");
         things_published(&mut s, &things_v2("A thing, changed.", &fill("count + 2")));
         assert_eq!(count(&s), json!(13));
+    }
+
+    /// A backfill reads an object's `declaration_version` as the store held
+    /// it, the version of its latest event, never the version the publish
+    /// installs (`flow-format.md` §4.16, D716).
+    #[test]
+    fn a_backfill_reads_the_version_an_object_held() {
+        let (mut s, thing) = things();
+        let installed = s.snapshot().unwrap().lib.version;
+        assert_eq!(installed, 1);
+        // a clear's condition reads what a backfill reads, the same version:
+        // read as the version under publish, it would clear `person`
+        let report = things_published(
+            &mut s,
+            &things_v2(
+                "A thing.",
+                "  renamed_attributes:\n    Thing: { holder: person }\n  removed_states:\n    Thing: { OLD: OPEN }\n  removed_members:\n    Level: { NONE: READ }\n  backfill:\n    Thing: { count: 'declaration_version' }\n  clear:\n    Thing: { person: 'declaration_version == 2' }\n",
+            ),
+        );
+        assert!(report.accepted, "{:#?}", report.findings);
+        let w = s.snapshot().unwrap();
+        assert_eq!(w.lib.version, installed + 1);
+        let t = w.whole(&thing).unwrap().unwrap();
+        assert_eq!(t.attr("count"), Value::Int(installed));
+        assert_eq!(t.attr("person"), Value::Text("ana".into()));
+        // a clear alone reading it reads it so too
+        let (mut s, thing) = things();
+        things_published(
+            &mut s,
+            &things_v2(
+                "A thing.",
+                "  renamed_attributes:\n    Thing: { holder: person }\n  removed_states:\n    Thing: { OLD: OPEN }\n  removed_members:\n    Level: { NONE: READ }\n  clear:\n    Thing: { person: 'declaration_version == 2' }\n",
+            ),
+        );
+        let w = s.snapshot().unwrap();
+        assert_eq!(
+            w.whole(&thing).unwrap().unwrap().attr("person"),
+            Value::Text("ana".into())
+        );
     }
 
     /// The things a backfill rewrites, at a version of each kind of

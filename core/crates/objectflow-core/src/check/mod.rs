@@ -19,6 +19,7 @@ mod logic;
 mod migration;
 mod model;
 mod names;
+pub(crate) use names::children;
 // an expression's direct subexpressions, which the metric read walks too
 pub(crate) use names::children as children_of;
 // what a move's or a backfill's expression reads, which the publish reads

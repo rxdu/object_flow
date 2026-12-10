@@ -679,6 +679,10 @@ pub struct World<'l> {
     /// The events the operation appended, in position order, after the log
     /// the store holds, which [`World::log`] reads with them.
     pub appended: Vec<Event>,
+    /// Each object's version as the store held it, for a world simulating
+    /// an operation with no log of its own, a publish's, which
+    /// [`World::version_of`] reads before the library's version (D716).
+    pub versions: BTreeMap<String, i64>,
     /// The log the store holds, read on first use and kept for the
     /// operation, so one that never reads it never loads it (ADR-0162 step
     /// 1); an error where it could not be read.
@@ -782,6 +786,7 @@ impl<'l> World<'l> {
             now,
             stored_external: std::cell::OnceCell::new(),
             appended: Vec::new(),
+            versions: BTreeMap::new(),
             stored: std::cell::OnceCell::new(),
             conn: None,
             stored_admitting: std::cell::OnceCell::new(),
@@ -2443,6 +2448,9 @@ impl<'l> World<'l> {
         // decision 12)
         if let Some(e) = self.appended.iter().rfind(|e| e.object_id == id) {
             return Ok(e.declaration_version);
+        }
+        if let Some(v) = self.versions.get(id) {
+            return Ok(*v);
         }
         let stored = match self.conn.filter(|_| self.stored.get().is_none()) {
             Some(conn) => crate::store::read_last_version(conn, id).map_err(|e| {

@@ -18,8 +18,18 @@ use super::raw::imported;
 use super::steps::sources;
 use super::view::{View, bases, types};
 
-/// A backfill reads the object's own members and literals (§6.6).
-pub(crate) const BACKFILL_READS: &[&str] = &["state", "this"];
+/// A backfill reads the object's own members, those every object has among
+/// them, and literals (`flow-format.md` §4.16, D716).
+pub(crate) const BACKFILL_READS: &[&str] = &[
+    "state",
+    "this",
+    "id",
+    "open",
+    "created_at",
+    "created_by_kind",
+    "recorded_from",
+    "declaration_version",
+];
 
 /// Whether an attribute's change of type is a reference following a moved
 /// type, which keeps its values (`check-flows.py`'s `follows_move`,
