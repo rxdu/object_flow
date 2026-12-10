@@ -2816,8 +2816,9 @@ class Runner:
                         obj.admissions.add(n)           # an assertion's admission (§4.13)
                     elif self.erasure_broke(ctx, obj, n):
                         obj.admissions.add(n)           # an erasure admits what it leaves violated, on that object (§4.13)
-                        # recorded at the request's first event, which is so an override, as the core reads it (D724)
-                        work.events[len(store.events)]["overrides"] = True
+                        # recorded at the request's first event by position, which is so an override, as the core reads
+                        # it (D724); a transition's event is appended after those it causes, so the first is not the earliest
+                        min(work.events[len(store.events):], key=lambda ev: ev["position"])["overrides"] = True
                     else:
                         failures.append((obj, n, self.invariant_remedy(work, x, obj, n, requested, xn)))
                         conflicting |= self.invariant_objects(work, obj, n)
