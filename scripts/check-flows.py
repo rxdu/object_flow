@@ -1753,8 +1753,9 @@ def personal_errors(doc, library):
                                 f"the backfill of {tn}.{a} reads {carried}, and {a} is not personal; a backfill is a "
                                 "write; a personal value reaches only a personal attribute (the model's check 10)"))
 
-    # a metric over objects reads no personal value through a reference or a derived attribute either, which check 56,
-    # reading its item's own members alone, does not see (sixteenth production review N6, ADR-0203 decision 2)
+    # a metric reads no personal value through a reference or a derived attribute either, which check 56, reading its
+    # item's own members alone, does not see (sixteenth production review N6, ADR-0203 decision 2), over whatever
+    # source: an observation's, a label's, a span's, a transition's or an attempt's row reaches its object too (D730)
     def chains(tree, item):
         """Each path read from the item, as its members, every path of the tree, outermost first."""
         found = []
@@ -1778,9 +1779,9 @@ def personal_errors(doc, library):
     identities_personal = any(isinstance(spec, dict) and spec.get("actor_kind") and spec.get("personal")
                               for k in kinds.values() for spec in ((k or {}).get("attributes") or {}).values())
 
-    def reaches(tn, members):
-        """What personal value a path from an object of the type reaches past its first member, or None; a member of
-        type identity at any hop, where identities are personal."""
+    def reaches(tn, members, first=1):
+        """What personal value a path from an object of the type reaches from its `first` member on, or None; a member
+        of type identity at any hop, where identities are personal."""
         u = tn
         for i, mbr in enumerate(members):
             k = kinds.get(u) or {}
@@ -1789,7 +1790,7 @@ def personal_errors(doc, library):
                 if identities_personal and str(spec.get("type", "")).removesuffix("[]") == "identity":
                     return f"the identity {u}.{mbr}, personal as an actor's is"
                 if spec.get("personal"):
-                    return f"the personal {u}.{mbr}" if i > 0 else None
+                    return f"the personal {u}.{mbr}" if i >= first else None
                 if spec.get("reference"):
                     u = str(spec["reference"]).rstrip("[]")
                     continue
@@ -1801,10 +1802,31 @@ def personal_errors(doc, library):
             return None
         return None
 
+    def start(tn, t, source, members):
+        """Where a path from a metric's row starts: the type, the members from there, and the first of them a personal
+        value counts at; the row's own first member is check 56's, and a path past its object counts from the first."""
+        observed = (t.get("observations") or {}).get(source)
+        if source == "objects":
+            return tn, members, 1
+        if isinstance(observed, dict) and observed.get("kind"):
+            return observed["kind"], members, 1
+        if not members:
+            return None
+        if source == "labels":
+            return (tn, members[1:], 0) if members[0] == "subject" else None
+        tracked = re.fullmatch(r"intervals\((\w+)\)", source)
+        if tracked and members[0] == "value":
+            ref = ((t.get("attributes") or {}).get(tracked.group(1)) or {}).get("reference")
+            return (str(ref).rstrip("[]"), members[1:], 0) if ref else None
+        if source in ("transitions", "attempts", "attempt_counts", "intervals") or tracked:
+            return (tn, members[1:], 0) if members[0] == "object" else None
+        return None
+
     for tn, t in types(doc):
         for mn, m in (t.get("metrics") or {}).items():
-            if not isinstance(m, dict) or m.get("source", "objects") != "objects" or not m.get("item"):
+            if not isinstance(m, dict) or not m.get("item"):
                 continue
+            source = str(m.get("source", "objects"))
             parts = [(("expression",), m.get("expression")), (("filter",), m.get("filter"))]
             parts += [(("dimensions", d), e) for d, e in (m.get("dimensions") or {}).items()]
             for key, text in parts:
@@ -1816,7 +1838,8 @@ def personal_errors(doc, library):
                     continue                    # step 2 refuses what does not parse
                 said = set()
                 for members in chains(tree, m["item"]):
-                    reached = reaches(tn, members)
+                    begun = start(tn, t, source, members)
+                    reached = reaches(*begun) if begun else None
                     if reached:
                         said.add(f"metric {mn} reads {m['item']}.{'.'.join(members)}, which reaches {reached}; a "
                                  "metric reads no personal value, through a reference or a derived attribute either "
@@ -10976,6 +10999,31 @@ def unstubbed_plant(people):
     return ok
 
 
+def personal_reach_plants(people):
+    """A metric over observations, or over transitions, reads no personal value through its row's object either: with
+    a user's name personal, `r.subject.engineer.name` and `t.object.engineer.name` are refused, and `r.subject.engineer`
+    is not (ADR-0203 decision 2, D730)."""
+    service = (EXAMPLES / "service.yaml").read_text()
+    name = "      name:  { type: string }\n"
+    dim = "          engineer: r.subject.engineer\n"
+    block = "    metrics:\n      time_working:\n"
+    assert people.count(name) == 1 and service.count(dim) == 1 and service.count(block) == 1
+    secret = people.replace(name, "      name:  { type: string, optional: true, personal: true }\n")
+
+    def reached(text):
+        found, _n = check([("people.yaml", secret), ("service.yaml", text)])
+        return [f[4] for f in found if "a metric reads no personal value" in f[4]]
+    plain = reached(service)
+    through = reached(service.replace(dim, "          engineer: r.subject.engineer.name\n"))
+    taken = reached(service.replace(block, "    metrics:\n      by_name: { description: Transitions by who holds the job., "
+                                           "source: transitions, item: t, dimensions: { who: t.object.engineer.name }, "
+                                           "expression: count() }\n      time_working:\n"))
+    ok = not plain and any("the personal User.name" in f for f in through) and any("the personal User.name" in f for f in taken)
+    print(f"  a metric over observations or transitions reads no personal value through its row's object: "
+          f"{'yes' if ok else 'NO ' + str((plain, through, taken))}")
+    return ok
+
+
 def family_mapping_plants():
     """Against the version before, a rename or a backfill keyed by an abstract base reaches every type of its family
     (ADR-0147): a member's attribute the base's rename carries is not noticed as gone, nor one its backfill fills as
@@ -15790,6 +15838,7 @@ def main():
     ok &= backfill_member_plants(people)
     ok &= hop_plants(people)
     ok &= unstubbed_plant(people)
+    ok &= personal_reach_plants(people)
     ok &= family_mapping_plants()
     ok &= metric_more_plants(people)
     ok &= cluster3_plants(people)

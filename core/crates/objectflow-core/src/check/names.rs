@@ -2416,10 +2416,11 @@ fn personal_errors(doc: &Value, library: &Obj) -> Found {
             }
         }
     }
-    // a metric over objects reads no personal value through a reference or
-    // a derived attribute either, which check 56, reading its item's own
-    // members alone, does not see (sixteenth production review N6, ADR-0203
-    // decision 2)
+    // a metric reads no personal value through a reference or a derived
+    // attribute either, which check 56, reading its item's own members
+    // alone, does not see (sixteenth production review N6, ADR-0203 decision
+    // 2), over whatever source: an observation's, a label's, a span's, a
+    // transition's or an attempt's row reaches its object too (D730)
     fn chains(e: &Expr, item: &str, out: &mut Vec<Vec<String>>) {
         if let Expr::Path(..) = e {
             let mut members = Vec::new();
@@ -2443,7 +2444,7 @@ fn personal_errors(doc: &Value, library: &Obj) -> Found {
             .values()
             .any(|spec| spec.get("actor_kind").is_some() && flag(spec, "personal"))
     });
-    let reaches = |tn: &str, members: &[String]| -> Option<String> {
+    let reaches = |tn: &str, members: &[String], first: usize| -> Option<String> {
         let mut u = tn.to_string();
         for (i, m) in members.iter().enumerate() {
             let k = check.kinds.get(&u).cloned().unwrap_or(Value::Null);
@@ -2454,7 +2455,7 @@ fn personal_errors(doc: &Value, library: &Obj) -> Found {
                     return Some(format!("the identity {u}.{m}, personal as an actor's is"));
                 }
                 if flag(spec, "personal") {
-                    return (i > 0).then(|| format!("the personal {u}.{m}"));
+                    return (i >= first).then(|| format!("the personal {u}.{m}"));
                 }
                 if let Some(r) = spec
                     .get("reference")
@@ -2475,13 +2476,51 @@ fn personal_errors(doc: &Value, library: &Obj) -> Found {
         }
         None
     };
+    // where a path from a metric's row starts: the type, the members from
+    // there, and the first of them a personal value counts at; the row's own
+    // first member is check 56's, and a path past its object counts from the
+    // first
+    let start = |tn: &str, t: &Value, source: &str, members: &[String]| {
+        if source == "objects" {
+            return Some((tn.to_string(), members.to_vec(), 1));
+        }
+        if let Some(kind) = obj(t, "observations")
+            .get(source)
+            .and_then(|o| o.get("kind"))
+            .map(py_str)
+        {
+            return Some((kind, members.to_vec(), 1));
+        }
+        let (lead, rest) = members.split_first()?;
+        if source == "labels" {
+            return (lead == "subject").then(|| (tn.to_string(), rest.to_vec(), 0));
+        }
+        let tracked = source
+            .strip_prefix("intervals(")
+            .and_then(|m| m.strip_suffix(')'));
+        if let Some(m) = tracked
+            && lead == "value"
+        {
+            let target = obj(t, "attributes")
+                .get(m)
+                .and_then(|a| a.get("reference"))
+                .map(|r| py_str(r).trim_end_matches(['[', ']']).to_string())?;
+            return Some((target, rest.to_vec(), 0));
+        }
+        let spans_events_attempts = matches!(
+            source,
+            "transitions" | "attempts" | "attempt_counts" | "intervals"
+        );
+        ((spans_events_attempts || tracked.is_some()) && lead == "object")
+            .then(|| (tn.to_string(), rest.to_vec(), 0))
+    };
     for (tn, t) in types(doc) {
         for (mn, m) in obj(t, "metrics") {
             let item = m.get("item").map(py_str).unwrap_or_default();
             let source = m
                 .get("source")
                 .map_or_else(|| "objects".to_string(), py_str);
-            if !m.is_object() || source != "objects" || item.is_empty() {
+            if !m.is_object() || item.is_empty() {
                 continue;
             }
             let mut parts: Vec<(Vec<String>, Option<&Value>)> = vec![
@@ -2508,7 +2547,8 @@ fn personal_errors(doc: &Value, library: &Obj) -> Found {
                 let said: BTreeSet<String> = found
                     .iter()
                     .filter_map(|members| {
-                        reaches(&tn, members).map(|reached| {
+                        let (u, path, first) = start(&tn, t, &source, members)?;
+                        reaches(&u, &path, first).map(|reached| {
                             format!(
                                 "metric {mn} reads {item}.{}, which reaches {reached}; a metric reads no personal value, through a reference or a derived attribute either (ADR-0203)",
                                 members.join(".")
