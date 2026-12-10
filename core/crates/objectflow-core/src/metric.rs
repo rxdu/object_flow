@@ -2655,9 +2655,12 @@ impl<'w> Reader<'w> {
         use std::cmp::Ordering;
         const KINDS: [&str; 4] = ["human", "agent", "service", "unknown"];
         let lib = self.world.lib;
-        let rank = |d: &str, v: &Value| -> (u8, Option<i128>, Option<Rat>, String) {
+        // the last key orders states of two types, or members of two
+        // enumerations, at one place by the type's or the enumeration's name
+        // (`library-api.md` §6, D729)
+        let rank = |d: &str, v: &Value| -> (u8, Option<i128>, Option<Rat>, String, String) {
             match v {
-                Value::Absent => (1, None, None, String::new()),
+                Value::Absent => (1, None, None, String::new(), String::new()),
                 // in the installed version's order, and one it no longer
                 // declares, from before a publish, after those it does, by
                 // name (D536)
@@ -2667,7 +2670,7 @@ impl<'w> Reader<'w> {
                         .map(|t| t.states.as_slice())
                         .unwrap_or_default();
                     let at = states.iter().position(|(s, _)| s == name);
-                    declared_rank(at, states.len(), name)
+                    declared_rank(at, states.len(), name, type_)
                 }
                 Value::Member {
                     enumeration,
@@ -2679,7 +2682,7 @@ impl<'w> Reader<'w> {
                         .map(Vec::as_slice)
                         .unwrap_or_default();
                     let at = members.iter().position(|m| m == member);
-                    declared_rank(at, members.len(), member)
+                    declared_rank(at, members.len(), member, enumeration)
                 }
                 Value::Text(t) if d == "actor_kind" && KINDS.contains(&t.as_str()) => (
                     0,
@@ -2689,14 +2692,22 @@ impl<'w> Reader<'w> {
                         .and_then(|i| i128::try_from(i).ok()),
                     None,
                     String::new(),
+                    String::new(),
                 ),
-                Value::Object(id) => (0, places.get(id).map(|n| i128::from(*n)), None, id.clone()),
-                Value::Text(t) => (0, None, None, t.clone()),
-                Value::Bool(b) => (0, Some(i128::from(*b)), None, String::new()),
+                Value::Object(id) => (
+                    0,
+                    places.get(id).map(|n| i128::from(*n)),
+                    None,
+                    id.clone(),
+                    String::new(),
+                ),
+                Value::Text(t) => (0, None, None, t.clone(), String::new()),
+                Value::Bool(b) => (0, Some(i128::from(*b)), None, String::new(), String::new()),
                 other => (
                     0,
                     None,
                     Num::of(other).ok().and_then(Num::rat),
+                    String::new(),
                     String::new(),
                 ),
             }
@@ -3160,10 +3171,23 @@ fn declared_rank(
     at: Option<usize>,
     declared: usize,
     name: &str,
-) -> (u8, Option<i128>, Option<Rat>, String) {
+    owner: &str,
+) -> (u8, Option<i128>, Option<Rat>, String, String) {
     match at {
-        Some(i) => (0, i128::try_from(i).ok(), None, String::new()),
-        None => (0, i128::try_from(declared).ok(), None, name.to_string()),
+        Some(i) => (
+            0,
+            i128::try_from(i).ok(),
+            None,
+            String::new(),
+            owner.to_string(),
+        ),
+        None => (
+            0,
+            i128::try_from(declared).ok(),
+            None,
+            name.to_string(),
+            owner.to_string(),
+        ),
     }
 }
 
@@ -5082,6 +5106,34 @@ metrics:
         let held = page_of(&s, "Job.time_held", &[], Some(&[]), None, None);
         assert_eq!(crate::world::records_read(), before, "a record read");
         assert_eq!(held.rows[0].value, Value::Duration(2 * 3600));
+    }
+
+    /// States of two types at one place in their declarations order by the
+    /// type's name, whichever was read first (`library-api.md` §6, D729).
+    #[test]
+    fn two_types_states_at_one_place_order_by_the_types_name() {
+        let lib = Library::load(&[("jobs.yaml".into(), JOBS.into())]).unwrap();
+        let world = World::new(&lib, 0);
+        let r = Reader {
+            world: &world,
+            answers: None,
+            typing: Default::default(),
+        };
+        let state = |t: &str, s: &str| Value::State {
+            type_: t.into(),
+            name: s.into(),
+        };
+        let keep = ["state".to_string()];
+        let (job, user) = ([state("Job", "OPEN")], [state("User", "ACTIVE")]);
+        let places = BTreeMap::new();
+        assert_eq!(
+            r.order(&places, &keep, &job, &user),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(
+            r.order(&places, &keep, &user, &job),
+            std::cmp::Ordering::Greater
+        );
     }
 
     #[test]

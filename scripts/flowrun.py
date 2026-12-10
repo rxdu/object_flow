@@ -2090,7 +2090,8 @@ class Evaluator:
                 # those it does, by name (D536)
                 order = list(((s.kinds.get(v[1]) or {}).get("states") or {})) if v[0] == "state" \
                     else list(s.enums.get(v[1]) or [])
-                out.append((0, order.index(v[2]), "") if v[2] in order else (0, len(order), v[2]))
+                # two types' states, or two enumerations' members, at one place by the type's or enumeration's name (D729)
+                out.append((0, order.index(v[2]), "", v[1]) if v[2] in order else (0, len(order), v[2], v[1]))
             elif d == "actor_kind" and v in ACTOR_KINDS + ("unknown",):
                 out.append((0, (ACTOR_KINDS + ("unknown",)).index(v)))
             elif isinstance(v, str) and v in s.objects:
