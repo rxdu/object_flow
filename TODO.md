@@ -173,7 +173,7 @@ The port of the first consumer's production data is a designed path (ADR-0015, D
 
 ## Defect repair
 
-The register at [`docs/design/defects.md`](docs/design/defects.md) holds 709 entries and five cosmetics, 708 closed and 1 open, and records for each what was decided and by which ADR. Two entries are refusals rather than resolutions: dynamic attribute writes and grouped aggregation, both declined by decision and recorded in the edge-case catalogue.
+The register at [`docs/design/defects.md`](docs/design/defects.md) holds 710 entries and five cosmetics, 708 closed and 2 open, and records for each what was decided and by which ADR. Two entries are refusals rather than resolutions: dynamic attribute writes and grouped aggregation, both declined by decision and recorded in the edge-case catalogue.
 
 ## The procurement review
 
