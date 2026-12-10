@@ -2524,10 +2524,11 @@ fn proposal_type() -> Type {
                 "INVALIDATED": { "category": "closed", "final": true }
             },
             "transitions": {
+                "propose": { "kind": "initial", "to": "PENDING", "description": "Filing: a request marked propose creates the proposal, and its event names this transition (DESIGN.md §9)." },
                 "approve": { "kind": "external", "from": ["PENDING"], "to": "EXECUTED" },
                 "reject": { "kind": "external", "from": ["PENDING"], "to": "REJECTED" },
                 "withdraw": { "kind": "external", "from": ["PENDING"], "to": "WITHDRAWN" },
-                "invalidate": { "kind": "external", "from": ["PENDING"], "to": "INVALIDATED" }
+                "invalidate": { "kind": "external", "from": ["PENDING"], "to": "INVALIDATED", "description": "Taken only by a publish or an erasure; a request of it is refused not_requestable (DESIGN.md §9)." }
             }
         }),
     }
@@ -2605,7 +2606,7 @@ fn declaration_change_type() -> Type {
             "publish": { "kind": "external", "from": ["SUBMITTED"], "to": "PUBLISHED" },
             "reject": { "kind": "external", "from": ["SUBMITTED"], "to": "REJECTED" },
             "withdraw": { "kind": "external", "from": ["DRAFTED", "SUBMITTED"], "to": "WITHDRAWN" },
-            "supersede": { "kind": "external", "from": ["DRAFTED", "SUBMITTED"], "to": "SUPERSEDED" }
+            "supersede": { "kind": "external", "from": ["DRAFTED", "SUBMITTED"], "to": "SUPERSEDED", "description": "Taken only by a publish or an engine upgrade; a request of it is refused not_requestable, naming publish (DESIGN.md §9)." }
         }
     });
     t
@@ -3398,6 +3399,25 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The built-in proposal prints the transition its creation's event
+    /// names, and each transition only the engine takes says so (D718).
+    #[test]
+    fn a_built_ins_printed_transitions_are_those_its_events_name() {
+        let lib = Library::load(&[]).unwrap();
+        let printed = |tn: &str, x: &str| lib.type_(tn).unwrap().source["transitions"][x].clone();
+        assert_eq!(printed(PROPOSAL, "propose")["kind"], "initial");
+        for (tn, x) in [(PROPOSAL, "invalidate"), (DECLARATION_CHANGE, "supersede")] {
+            let said = printed(tn, x)["description"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                said.starts_with("Taken only by a publish"),
+                "{tn}.{x}: {said}"
+            );
+        }
+    }
 
     const JOBS: &str = r#"
 module: jobs
