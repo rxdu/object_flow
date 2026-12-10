@@ -20,6 +20,7 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ### Fixed
 
+- A backdated correction whose listed attribute an input writes relabels its interval, as one whose effect writes it does, where `occurred_within` refused it for preceding the interval it relabels (D732).
 - A correction back to the value a legacy interval holds relabels the current interval and leaves the legacy one as imported, where it merged into it, reopening the imported interval (D733).
 - The reference runner counts an erasure as an override where it records an admission, on whatever object, and not where an admission already stands, as the core does (D724).
 - An assertion admitting `<Base>.<invariant>` admits the invariant on every type extending the base, as a migration's `admit` does; it admitted nothing, though the checker passed the `may_admit` that named it (D726).

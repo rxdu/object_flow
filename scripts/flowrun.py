@@ -3302,13 +3302,15 @@ class Runner:
         # transition's own. occurred_within: the requested transition's bound, its backdating_limit or its kind's
         # max_recording_delay, takes an occurred time no further back than the bound and not after the recorded time,
         # and one with no bound, or a correction, which takes the corrected's, takes none; and every transition the
-        # request takes keeps the time from preceding the current interval of what it changes on its own object (§4.4)
+        # request takes keeps the time from preceding the current interval of what it changes on its own object (§4.4),
+        # an attribute a correction lists, whose interval it relabels and opens none, not among it (ADR-0299)
         if depth == 0 and ctx.occurred is not None:
             limit, told = x.get("backdating_limit"), ctx.filed_at if ctx.filed_at is not None else work.now
             if "corrects" in inputs or limit is None or not told - seconds(limit) <= ctx.occurred <= told:
                 raise Refused("unsatisfied", "occurred_within", GENERATED_REMEDY["occurred_within"])
         if oid is not None:
-            changing = {m for m in set(self.tracked(tn)) & set(inputs) if work.objects[oid].attrs.get(m, ABSENT) != inputs[m]}
+            changing = {m for m in (set(self.tracked(tn)) & set(inputs)) - set(x.get("corrects") or ())
+                        if work.objects[oid].attrs.get(m, ABSENT) != inputs[m]}
             if x["kind"] == "external" or (x["kind"] == "assertion" and inputs.get("to") != work.objects[oid].state):
                 changing.add("state")
             self.check_interval(ctx, work.objects[oid], changing)
@@ -5827,6 +5829,25 @@ def self_test():
     check("a corrected interval equal to the one before it merges with it",
           (len(spans), spans[0]["value"], spans[0]["left_at"], "corrected_by" in spans[0]), (1, ("enum", "Crew", "NORTH"), ABSENT, True))
     check("the correction's own row credits the corrected value", s.events[-1]["held"]["crew"], ("enum", "Crew", "NORTH"))
+    # a correction's listed attribute is no value it changes for occurred_within, so a correction dated before the
+    # crew's current interval relabels it, where a move so dated is refused (ADR-0299, D732)
+    backdated = copy.deepcopy(jobs)
+    for xn in ("move_crew", "fix_crew"):
+        backdated["Job"]["transitions"][xn]["backdating_limit"] = "1 day"
+    r, s = Runner(backdated, {"Crew": ["NORTH", "SOUTH"]}), Store(backdated, {"Crew": ["NORTH", "SOUTH"]})
+    j = r.attempt(s, "Job", "open", None, OPERATOR, {"crew": "Crew.NORTH"}, {}, {})[1]
+    s.now += 3600
+    r.attempt(s, "Job", "move_crew", j, OPERATOR, {"crew": "Crew.SOUTH"}, {}, {})
+    s.now += 3600
+    try:
+        r.attempt(s, "Job", "move_crew", j, OPERATOR, {"crew": "Crew.NORTH"}, {}, {}, occurred=s.now - 5400)
+        moved = "applied"
+    except Refused as e:
+        moved = e.clause
+    fixed = r.attempt(s, "Job", "fix_crew", j, OPERATOR, {"crew": "Crew.NORTH", "reason": "never moved"}, {}, {},
+                      occurred=s.now - 5400)[0]
+    check("a backdated correction relabels where a move so dated is refused (D732)", (moved, fixed),
+          ("occurred_within", "applied"))
     # a row begun after the corrected interval's start, though dated before it, credits the corrected value, since `.held`
     # is read at the position of the transition that began a row (declaration-syntax.md §6.9)
     dated = copy.deepcopy(jobs)

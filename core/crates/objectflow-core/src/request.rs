@@ -2123,12 +2123,14 @@ fn take_unwound(
         }
     }
     // and no transition the request takes precedes the current interval of
-    // what it changes on its object
+    // what it changes on its object, an attribute a correction lists, whose
+    // interval it relabels and opens none, not among it (ADR-0299)
     if let Some(o) = ctx.work.get_if(oid.as_deref())? {
         let spans = &ctx.work.parts(o)?.spans;
         let mut changing: Vec<String> = lib
             .tracked(t)
             .into_iter()
+            .filter(|m| !x.corrects.contains(m))
             .filter(|m| inputs.get(m).is_some_and(|v| *v != o.attr(m)))
             .collect();
         let asserted_elsewhere = x.kind == Kind::Assertion
@@ -17549,6 +17551,122 @@ types:
         );
         drop(w);
         crate::store::assert_log_folds(&s, &late);
+    }
+
+    /// A correction's listed attribute is no value it changes for
+    /// `occurred_within`, since it relabels the attribute's interval and
+    /// opens none, whether an input or its effect writes it
+    /// (`declaration-syntax.md` §4.2, ADR-0299 decision 5, D732): a crew
+    /// moved since the time a correction is dated is corrected by an input
+    /// and by an effect alike, where a move so dated is refused.
+    #[test]
+    fn a_backdated_correction_relabels_whether_an_input_or_its_effect_writes() {
+        const FIXES: &str = r#"
+module: crews
+categories: [live, closed]
+enumerations: { Crew: [NORTH, SOUTH, EAST] }
+types:
+  Job:
+    attributes:
+      crew: { type: Crew }
+    states:
+      OPEN: { category: live }
+      DONE: { category: closed, final: true }
+    transitions:
+      open: { kind: initial, to: OPEN, required_inputs: [crew] }
+      move_crew: { kind: internal, from: [OPEN], required_inputs: [crew], backdating_limit: 1 day }
+      fix_crew: { kind: internal, from: [OPEN], corrects: [crew], required_inputs: [crew], inputs: { reason: { type: string } }, backdating_limit: 1 day }
+      fix_east: { kind: internal, from: [OPEN], corrects: [crew], inputs: { reason: { type: string } }, effect: [{ assign: { location: crew, expr: Crew.EAST } }], backdating_limit: 1 day }
+"#;
+        let lib = Library::load(&[("crews.yaml".into(), FIXES.into())]).unwrap();
+        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+        let satisfied = |v: &Verdict| assert!(matches!(v, Verdict::Satisfied { .. }), "{v:?}");
+        let mut jobs = Vec::new();
+        for _ in 0..2 {
+            jobs.push(created(&req(
+                &mut s,
+                "open",
+                OPERATOR,
+                ("Job", true),
+                json!({"crew": "NORTH"}),
+            )));
+        }
+        s.now += 3600;
+        for j in &jobs {
+            satisfied(&req(
+                &mut s,
+                "move_crew",
+                OPERATOR,
+                (j, false),
+                json!({"crew": "SOUTH"}),
+            ));
+        }
+        s.now += 3600;
+        // after the jobs were opened, before their crews moved
+        let when = s.now - 5400;
+        let at = |s: &mut Store, xn: &str, j: &str, inputs: Json| {
+            let r = Request {
+                transition: xn.into(),
+                actor: OPERATOR.into(),
+                object_id: Some(j.into()),
+                type_: None,
+                inputs: inputs
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect(),
+                occurred_at: Some(when),
+                propose: false,
+                expires_at: None,
+                expected_version: None,
+                target_version: None,
+                principal: None,
+                idempotency_key: None,
+                context: None,
+            };
+            request(s, &r).unwrap().unwrap()
+        };
+        assert_eq!(
+            at(&mut s, "move_crew", &jobs[0], json!({"crew": "EAST"})),
+            Verdict::Unsatisfied {
+                clause: "occurred_within".into(),
+                remedy: Some(Remedy::SelfServiceable),
+            }
+        );
+        satisfied(&at(
+            &mut s,
+            "fix_crew",
+            &jobs[0],
+            json!({"crew": "EAST", "reason": "mis-keyed"}),
+        ));
+        satisfied(&at(
+            &mut s,
+            "fix_east",
+            &jobs[1],
+            json!({"reason": "mis-keyed"}),
+        ));
+        let w = s.snapshot().unwrap();
+        for j in &jobs {
+            let o = w.whole(j).unwrap().unwrap();
+            let spans = &o.held_parts().unwrap().spans["crew"];
+            assert_eq!(
+                (
+                    spans.len(),
+                    spans[1].value.clone(),
+                    spans[1].corrected_by.is_some()
+                ),
+                (
+                    2,
+                    Value::Member {
+                        enumeration: "Crew".into(),
+                        member: "EAST".into()
+                    },
+                    true
+                ),
+                "{spans:?}"
+            );
+        }
     }
 
     /// The reference runner's correction cases (`flowrun.py`, `self_test`,
