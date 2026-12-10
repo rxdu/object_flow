@@ -523,6 +523,8 @@ pub fn checks(docs: &[Value], all: &[Decl], world: &BTreeMap<&str, &Decl>, out: 
             Option<String>,
             bool,
         ) = (None, None, false);
+        // an observation's row, or a label's, reaches its object by `.subject`
+        let mut subject_row = false;
         if let Some((fr, fp)) = &m.from {
             let Some(c) = FROM.captures(fr) else {
                 add(
@@ -624,6 +626,8 @@ pub fn checks(docs: &[Value], all: &[Decl], world: &BTreeMap<&str, &Decl>, out: 
                     );
                 }
             }
+            subject_row = suffix.as_deref() == Some("labels")
+                || (suffix.is_none() && matches!(src_decl, Some(SourceDecl::Kind(_))));
             if suffix.is_some() {
                 src_decl = None;
                 dataset = true;
@@ -635,8 +639,17 @@ pub fn checks(docs: &[Value], all: &[Decl], world: &BTreeMap<&str, &Decl>, out: 
                 let expr = dim.split_once('=').map_or(dim, |(_, e)| e);
                 for c in paths.captures_iter(expr) {
                     let path = &c[1];
-                    let hops = path.matches('.').count()
-                        - usize::from(dataset && path.starts_with(".object"));
+                    // a hop is a reference followed: the final member read is
+                    // none, and neither is a dataset row's leading `.object`
+                    // or an observation's or a label's `.subject`, the row's
+                    // object (§6.9, D720)
+                    let parts: Vec<&str> = path.split('.').skip(1).collect();
+                    let lead = parts.first().copied().unwrap_or_default();
+                    let hops = parts.len().saturating_sub(
+                        1 + usize::from(
+                            (dataset && lead == "object") || (subject_row && lead == "subject"),
+                        ),
+                    );
                     if hops > 2 {
                         add(
                             out,

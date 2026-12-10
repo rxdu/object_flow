@@ -9414,7 +9414,7 @@ def syntax_plants():
          p(MINI, STATES, OBSERVED + "          text: { type: string }\n        invariants:\n"
            "          few: { description: Few notes., expression: count(JobNote) < 3 }\n" + STATES)),
         ("a metric's dimension three hops away", "check 56",
-         p(METRIC, "          month: month(t.occurred_at)\n", "          month: month(t.occurred_at)\n          far: t.object.a.b.c\n")),
+         p(METRIC, "          month: month(t.occurred_at)\n", "          month: month(t.occurred_at)\n          far: t.object.a.b.c.d\n")),
         ("over last on a metric with no window", "check 56",
          p(p(METRIC, "        time_dimension: t.occurred_at\n", ""), COND, "expression: \"metric(finished, over last 30 days) > 0\"")),
         ("a guard binding what is no dimension of a metric", "check 56", p(METRIC, COND, "expression: \"metric(finished, colour := 1) > 0\"")),
@@ -10938,6 +10938,25 @@ def backfill_member_plants(people):
     clock = any(reads in f for f in run("now"))
     ok = member and clock
     print(f"  a backfill reads the members every object has, and not the clock: {'yes' if ok else 'NO ' + str((every, clock))}")
+    return ok
+
+
+def hop_plants(people):
+    """A dimension's hops are the references it follows: an observation's `.subject` and the final member read are
+    none, so `r.subject.engineer.name` is one hop, and a path following three references is refused (check 56,
+    declaration-syntax.md §6.9, D720)."""
+    v = (EXAMPLES / "service.yaml").read_text()
+    dim = "          engineer: r.subject.engineer\n"
+    assert v.count(dim) == 1
+
+    def hops(path):
+        found, _n = check([("people.yaml", people), ("service.yaml", v.replace(dim, f"          engineer: {path}\n"))])
+        return [f[4] for f in found if " hops" in f[4]]
+    one = hops("r.subject.engineer.name")
+    three = hops("r.subject.engineer.name.a.b")
+    ok = not one and any("is 3 hops" in f for f in three)
+    print(f"  a dimension's hops are the references it follows, an observation's subject and its last member none: "
+          f"{'yes' if ok else 'NO ' + str((one, three))}")
     return ok
 
 
@@ -15753,6 +15772,7 @@ def main():
     ok &= binder_more_plants(people)
     ok &= migration_more_plants(people)
     ok &= backfill_member_plants(people)
+    ok &= hop_plants(people)
     ok &= family_mapping_plants()
     ok &= metric_more_plants(people)
     ok &= cluster3_plants(people)

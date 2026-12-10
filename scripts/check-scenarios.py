@@ -1620,7 +1620,7 @@ PLANTS = [
     ("a refusal on a clause that holds", "{ verdict: unsatisfied, clause: not_internal, remedy: unreachable_from_here }",
      "{ verdict: unsatisfied, clause: filled, remedy: dependent }"),
     ("an agent the store does not hold", "actor: A-SCOUT", "actor: A-NOBODY"),
-    ("a published dimension three hops long", "configuration: i.object.units.model", "configuration: i.object.units.model.units"),
+    ("a published dimension three hops long", "configuration: i.object.units.model", "configuration: i.object.units.model.units.model"),
     ("a published metric reading a member its rows lack", "      state: i.state\n", "      state: i.stat\n"),
     ("a completion before its checks have results",
      "actor: A-SCOUT, object: D09, transition: complete_sale, refused: { verdict: unsatisfied, clause: all_checked, remedy: unreachable_from_here } }",

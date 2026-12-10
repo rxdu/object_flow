@@ -714,7 +714,7 @@ def data_checks(decls, by_name, text):
             add(56, f"metric {d.name} has neither 'from' nor 'combine'", d.start)
         if "value" not in d.clauses:
             add(56, f"metric {d.name} has no 'value'", d.start)
-        src_decl, binder, dataset = None, None, False
+        src_decl, binder, dataset, subject_row = None, None, False, False
         for fr, fln in d.clauses.get("from", []):
             m = re.match(r"(\w+)\s+in\s+(\w+)(?:\.(\w+)(?:\((\w+)\))?)?", fr)
             if not m:
@@ -735,6 +735,8 @@ def data_checks(decls, by_name, text):
                     add(56, f"metric {d.name} splits {base_}{'.' + suffix if suffix else ''}, and only a type's spans are split", fln)
                 if "window on" in d.clauses:
                     add(56, f"metric {d.name} splits its spans and declares 'window on'; a window clips its pieces", fln)
+            # an observation's row, or a label's, reaches its object by `.subject`
+            subject_row = suffix == "labels" or (suffix is None and src_decl is not None and src_decl.kind == "observation")
             if suffix is not None:
                 src_decl = None                  # a dataset's rows are not the type's members
                 dataset = True
@@ -742,8 +744,11 @@ def data_checks(decls, by_name, text):
             for dim in dims.split(","):
                 expr = dim.split("=", 1)[1] if "=" in dim else dim
                 for path in re.findall(rf"\b{binder}((?:\.\w+)+)", expr) if binder else []:
-                    # a dataset row's `.object` is the row's object, not a hop (§6.9)
-                    hops = path.count(".") - (1 if dataset and path.startswith(".object") else 0)
+                    # a hop is a reference followed: the final member read is none, and neither is a dataset row's
+                    # leading `.object` or an observation's or a label's `.subject`, the row's object (§6.9, D720)
+                    parts = path.split(".")[1:]
+                    lead = parts[0] if parts else ""
+                    hops = max(len(parts) - 1 - (1 if (dataset and lead == "object") or (subject_row and lead == "subject") else 0), 0)
                     if hops > 2:
                         add(56, f"metric {d.name}: dimension '{dim.strip()}' is {hops} hops", bln)
                     first = path.split(".")[1]
@@ -1109,7 +1114,7 @@ MUTATIONS = [
   (55, "label read by a guard", "require none_failed: none(r in inspections",
        "require none_failed: none(r in labels"),
   (56, "three-hop dimension", "by        engineer = r.subject.engineer\n",
-       "by        engineer = r.subject.engineer.login.x\n"),
+       "by        engineer = r.subject.engineer.login.x.y\n"),
   (56, "unknown metric source", "from      i in ServiceJob.intervals where",
        "from      i in ServiceJob.events where"),
   (56, "metric in a derivation", "  attr     photo file?\n",

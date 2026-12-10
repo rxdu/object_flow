@@ -25,6 +25,6 @@ types:
         filter: t.to_state == Job.DONE
         dimensions:
           month: month(t.occurred_at)
-          far: t.object.a.b.c
+          far: t.object.a.b.c.d
         time_dimension: t.occurred_at
         expression: count()
