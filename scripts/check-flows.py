@@ -3277,6 +3277,7 @@ def reserved_name_errors(doc):
 def name_errors(doc, library=None, ordered=True):
     library = dict(library or {})
     library.update(dict(types(doc)))
+    groups = erasure_groups(library)
     out = (order_errors(doc) if ordered else []) + reserved_name_errors(doc) + relationship_errors(doc, library) + combined_errors(doc) \
         + follows_errors(doc, library) + cascade_cycle_errors(doc, library) + clock_errors(doc, library) \
         + personal_errors(doc, library) \
@@ -3416,7 +3417,7 @@ def name_errors(doc, library=None, ordered=True):
         out += conditional_step_errors(tn, t)
         out += (read_errors(tn, t, set(doc.get("categories") or []) | BUILT_IN_CATEGORIES | evaluator_names(doc))
                 + indexed_errors(tn, t, library) + scan_errors(tn, t, library) + observation_read_errors(tn, t) + binder_errors(tn, t) + identifier_errors(doc, tn, t, library) + evaluator_errors(doc, tn, t)
-                + supersession_errors(doc, tn, t, library))
+                + supersession_errors(doc, tn, t, library, groups))
         out += override_errors(doc, tn, t, library)
         for mn, m in (t.get("metrics") or {}).items():
             out += metric_errors(tn, t, mn, m)
@@ -5823,7 +5824,68 @@ def override_errors(doc, tn, t, library):
     return out
 
 
-def supersession_errors(doc, tn, t, library):
+def erasure_needs(tt):
+    """The inputs a group's erasure passes by name to a type's erasure: each one's name, type and optionality
+    (ADR-0147); None where it declares no erasure."""
+    ex = [x for x in ((tt or {}).get("transitions") or {}).values() if x["kind"] == "erasure"]
+    return None if not ex else {i: (str((sp or {}).get("type", (sp or {}).get("reference"))), bool((sp or {}).get("optional")))
+                                for i, sp in (ex[0].get("inputs") or {}).items()}
+
+
+def supersede_successors(u, t):
+    """The types a type's `supersede` steps name as successors, itself aside."""
+    named = set()
+    for x in ((t or {}).get("transitions") or {}).values():
+        for st, kind, _p, _d in walk(x.get("effect")):
+            if kind != "supersede":
+                continue
+            who = " ".join(str(st["supersede"]).split())
+            m = re.fullmatch(r"inputs\.([a-z][a-z0-9_]*)", who)
+            ref = str(((x.get("inputs") or {}).get(m.group(1)) or {}).get("reference", "")) if m else ""
+            made = [c["create"]["type"] for c, ck, _p2, _dd in walk(x.get("effect")) if ck == "create" and c["create"].get("result") == who]
+            other = ref.rstrip("[]") or (made[0] if made else "")
+            if other and other != u:
+                named.add(other)
+    return named
+
+
+def erasure_groups(library):
+    """The groups supersessions join, found once for a check (D725): each type's group, as its root; each group's first
+    erasing type by name, its representative; and each pair one `supersede` step joins directly, which that step's own
+    comparison covers."""
+    family = {}
+    for w in library:
+        u, seen = w, set()
+        while u and u not in seen:
+            seen.add(u)
+            family.setdefault(u, []).append(w)
+            u = (library.get(u) or {}).get("extends")
+    parent = {}
+
+    def find(u):
+        at = u
+        while parent.get(at, at) != at:
+            at = parent[at]
+        parent[u] = at
+        return at
+    direct = set()
+    for u, t in library.items():
+        for other in supersede_successors(u, t):
+            direct |= {(u, other), (other, u)}
+            for v in family.get(other) or [other]:
+                a, b = find(u), find(v)
+                if a != b:
+                    parent[a] = b
+    root, first = {}, {}
+    for u in sorted(library):
+        r = find(u)
+        if erasure_needs(library.get(u)) is not None:
+            first.setdefault(r, u)
+        root[u] = r
+    return {"root": root, "first": first, "direct": direct}
+
+
+def supersession_errors(doc, tn, t, library, groups):
     """A transition into a superseding state names its successor with one
     supersede step, at the top level of its effect, and only such a transition
     does; the successor is a required input or a name an earlier top-level
@@ -5869,11 +5931,6 @@ def supersession_errors(doc, tn, t, library):
                                                                "name a create at the top level of the effect binds (check 49)"))
     # the group a supersession joins is erased together, each member's erasure receiving the request's inputs, so the
     # types it joins require the same inputs of their erasures (ADR-0146)
-    def erasure_needs(tt):
-        # the inputs a group's erasure passes by name: each one's name, type and optionality (ADR-0147)
-        ex = [x for x in ((tt or {}).get("transitions") or {}).values() if x["kind"] == "erasure"]
-        return None if not ex else {i: (str((sp or {}).get("type", (sp or {}).get("reference"))), bool((sp or {}).get("optional")))
-                                    for i, sp in (ex[0].get("inputs") or {}).items()}
     for xn, x in (t.get("transitions") or {}).items():
         for st, kind, path, _d in walk(x.get("effect")):
             if kind != "supersede":
@@ -5890,53 +5947,17 @@ def supersession_errors(doc, tn, t, library):
                             f"where {tn}'s takes {', '.join(sorted(mine)) or 'no input'}; a group's erasures receive one "
                             "request's inputs, so they require the same, by name, type and optionality"))
     # and any two types of one group, however a chain or a family joins them, that each declare an erasure (check 60,
-    # D725): a chain through a type with none, or an abstract successor's subtypes, which no one step compares
-    def successors(u):
-        named = set()
-        for x in ((library.get(u) or {}).get("transitions") or {}).values():
-            for st, kind, _p, _d in walk(x.get("effect")):
-                if kind != "supersede":
-                    continue
-                who = " ".join(str(st["supersede"]).split())
-                m = re.fullmatch(r"inputs\.([a-z][a-z0-9_]*)", who)
-                ref = str(((x.get("inputs") or {}).get(m.group(1)) or {}).get("reference", "")) if m else ""
-                made = [c["create"]["type"] for c, ck, _p2, _dd in walk(x.get("effect")) if ck == "create" and c["create"].get("result") == who]
-                other = ref.rstrip("[]") or (made[0] if made else "")
-                if other and other != u:
-                    named.add(other)
-        return named
-
-    def extends(u, base):
-        seen = set()
-        while u and u not in seen:
-            if u == base:
-                return True
-            seen.add(u)
-            u = (library.get(u) or {}).get("extends")
-        return False
+    # D725): each is compared with its group's representative, the first by name, unless a step already compares the two
     mine = erasure_needs(t)
-    if mine is not None:
-        joins = {u: set() for u in library}
-        for u in library:
-            for other in successors(u):
-                for v in [w for w in library if extends(w, other)] or [other]:
-                    joins.setdefault(u, set()).add(v)
-                    joins.setdefault(v, set()).add(u)
-        group, todo = {tn}, [tn]
-        while todo:
-            for v in joins.get(todo.pop(), ()):
-                if v not in group:
-                    group.add(v)
-                    todo.append(v)
-        direct = successors(tn) | {u for u in library if tn in successors(u)}
-        for u in sorted(group):
-            theirs = erasure_needs(library.get(u))
-            if u > tn and u not in direct and theirs is not None and theirs != mine:
-                out.append((("types", tn), "names",
-                            f"{tn} and {u}, which supersessions join into one group, take different erasure inputs: {u}'s "
-                            f"takes {', '.join(sorted(theirs)) or 'no input'} where {tn}'s takes "
-                            f"{', '.join(sorted(mine)) or 'no input'}; a group's erasures receive one request's inputs, so "
-                            "they require the same, by name, type and optionality"))
+    r = groups["first"].get(groups["root"].get(tn))
+    if mine is not None and r and r != tn and (r, tn) not in groups["direct"]:
+        theirs = erasure_needs(library.get(r))
+        if theirs is not None and theirs != mine:
+            out.append((("types", tn), "names",
+                        f"{r} and {tn}, which supersessions join into one group, take different erasure inputs: {tn}'s "
+                        f"takes {', '.join(sorted(mine)) or 'no input'} where {r}'s takes "
+                        f"{', '.join(sorted(theirs)) or 'no input'}; a group's erasures receive one request's inputs, so "
+                        "they require the same, by name, type and optionality"))
     takes_part = any(v.get("superseding") for v in states.values())
     for other in library.values():
         for x in (other.get("transitions") or {}).values():

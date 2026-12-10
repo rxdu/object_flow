@@ -254,6 +254,7 @@ pub fn name_errors(doc: &Value, library: &Obj) -> Found {
     // in the types (ninth production review N-8)
     let values = Values::of(doc);
     let superseded = superseded_types(&library);
+    let groups = erasure_groups(&library);
     for (tn, t) in types(doc) {
         let states = obj(t, "states");
         let attrs = obj(t, "attributes");
@@ -581,7 +582,14 @@ pub fn name_errors(doc: &Value, library: &Obj) -> Found {
         out.extend(binder_errors(&tn, t));
         out.extend(identifier_errors(doc, &tn, t, &library));
         out.extend(evaluator_errors(doc, &tn, t));
-        out.extend(supersession_errors(doc, &tn, t, &library, &superseded));
+        out.extend(supersession_errors(
+            doc,
+            &tn,
+            t,
+            &library,
+            &superseded,
+            &groups,
+        ));
         out.extend(override_errors(doc, &tn, t, &library));
         for (mn, m) in obj(t, "metrics") {
             out.extend(metric_errors(&tn, t, mn, m));
@@ -8099,12 +8107,133 @@ fn superseded_types(library: &Obj) -> BTreeSet<String> {
 /// A superseding transition names one successor, at the top level, and only
 /// it does; a group's erasures agree; a type with personal data has an
 /// erasure (`declaration-syntax.md` §6.1, §6.4; checks 26, 49 and 60).
+/// The inputs a group's erasure passes by name to a type's erasure: each
+/// one's name, type and optionality (ADR-0147); none where it declares no
+/// erasure.
+fn erasure_needs(tt: Option<&Value>) -> Option<BTreeMap<String, (String, bool)>> {
+    let tt = tt?;
+    let ex = obj(tt, "transitions")
+        .values()
+        .find(|x| kind(x) == "erasure")?;
+    Some(
+        obj(ex, "inputs")
+            .iter()
+            .map(|(i, sp)| (i.clone(), (kind_text_ref_or_type(sp), flag(sp, "optional"))))
+            .collect(),
+    )
+}
+
+/// The types a type's `supersede` steps name as successors, itself aside.
+fn supersede_successors(u: &str, t: &Value) -> BTreeSet<String> {
+    let mut named = BTreeSet::new();
+    for x in obj(t, "transitions").values() {
+        let walked = walk(x.get("effect"));
+        for s in &walked {
+            if s.kind != "supersede" {
+                continue;
+            }
+            let who = squash(&py_str(s.body()));
+            let reference = CALL_INPUT
+                .captures(&who)
+                .and_then(|m| obj(x, "inputs").get(&m[1]).cloned())
+                .map(|sp| sp.get("reference").map(py_str).unwrap_or_default())
+                .unwrap_or_default();
+            let made = walked
+                .iter()
+                .find(|c| {
+                    c.kind == "create"
+                        && c.body().get("result").map(py_str).as_deref() == Some(who.as_str())
+                })
+                .map(|c| body_text(c.body(), "type"));
+            let r = reference.trim_end_matches(['[', ']']).to_string();
+            let other = if r.is_empty() {
+                made.unwrap_or_default()
+            } else {
+                r
+            };
+            if !other.is_empty() && other != u {
+                named.insert(other);
+            }
+        }
+    }
+    named
+}
+
+/// The groups supersessions join, found once for a check (D725): each
+/// type's group, as its root; each group's first erasing type by name, its
+/// representative; and each pair one `supersede` step joins directly, which
+/// that step's own comparison covers.
+struct ErasureGroups {
+    root: BTreeMap<String, String>,
+    first: BTreeMap<String, String>,
+    direct: BTreeSet<(String, String)>,
+}
+
+fn erasure_groups(library: &Obj) -> ErasureGroups {
+    // each base's family, itself and every type extending it, the chain
+    // walked once per type
+    let mut family: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for w in library.keys() {
+        let mut seen = BTreeSet::new();
+        let mut u = w.clone();
+        while !u.is_empty() && seen.insert(u.clone()) {
+            family.entry(u.clone()).or_default().push(w.clone());
+            u = library
+                .get(&u)
+                .and_then(|t| t.get("extends"))
+                .map(py_str)
+                .unwrap_or_default();
+        }
+    }
+    fn find(parent: &mut BTreeMap<String, String>, u: &str) -> String {
+        let mut at = u.to_string();
+        while let Some(p) = parent.get(&at).filter(|p| **p != at).cloned() {
+            at = p;
+        }
+        parent.insert(u.to_string(), at.clone());
+        at
+    }
+    let mut parent: BTreeMap<String, String> = BTreeMap::new();
+    let mut direct = BTreeSet::new();
+    for (u, t) in library {
+        for other in supersede_successors(u, t) {
+            direct.insert((u.clone(), other.clone()));
+            direct.insert((other.clone(), u.clone()));
+            let joined = family
+                .get(&other)
+                .cloned()
+                .unwrap_or_else(|| vec![other.clone()]);
+            for v in joined {
+                let (a, b) = (find(&mut parent, u), find(&mut parent, &v));
+                if a != b {
+                    parent.insert(a, b);
+                }
+            }
+        }
+    }
+    let mut root = BTreeMap::new();
+    let mut first: BTreeMap<String, String> = BTreeMap::new();
+    for u in library.keys() {
+        let r = find(&mut parent, u);
+        if erasure_needs(library.get(u)).is_some() {
+            first.entry(r.clone()).or_insert_with(|| u.clone());
+        }
+        root.insert(u.clone(), r);
+    }
+    ErasureGroups {
+        root,
+        first,
+        direct,
+    }
+}
+
 fn supersession_errors(
     doc: &Value,
     tn: &str,
     t: &Value,
     library: &Obj,
     superseded: &BTreeSet<String>,
+    groups: &ErasureGroups,
 ) -> Found {
     let states = obj(t, "states");
     let mut out = Found::new();
@@ -8194,18 +8323,6 @@ fn supersession_errors(
             }
         }
     }
-    let erasure_needs = |tt: Option<&Value>| -> Option<BTreeMap<String, (String, bool)>> {
-        let tt = tt?;
-        let ex = obj(tt, "transitions")
-            .values()
-            .find(|x| kind(x) == "erasure")?;
-        Some(
-            obj(ex, "inputs")
-                .iter()
-                .map(|(i, sp)| (i.clone(), (kind_text_ref_or_type(sp), flag(sp, "optional"))))
-                .collect(),
-        )
-    };
     for (xn, x) in obj(t, "transitions") {
         let walked = walk(x.get("effect"));
         for s in &walked {
@@ -8260,99 +8377,16 @@ fn supersession_errors(
         }
     }
     // and any two types of one group, however a chain or a family joins
-    // them, that each declare an erasure (check 60, D725): a chain through a
-    // type with none, or an abstract successor's subtypes, which no one step
-    // compares
-    let successors = |u: &str| -> BTreeSet<String> {
-        let mut named = BTreeSet::new();
-        for x in library
-            .get(u)
-            .map(|t| obj(t, "transitions"))
-            .into_iter()
-            .flat_map(|m| m.values())
-        {
-            let walked = walk(x.get("effect"));
-            for s in &walked {
-                if s.kind != "supersede" {
-                    continue;
-                }
-                let who = squash(&py_str(s.body()));
-                let reference = CALL_INPUT
-                    .captures(&who)
-                    .and_then(|m| obj(x, "inputs").get(&m[1]).cloned())
-                    .map(|sp| sp.get("reference").map(py_str).unwrap_or_default())
-                    .unwrap_or_default();
-                let made = walked
-                    .iter()
-                    .find(|c| {
-                        c.kind == "create"
-                            && c.body().get("result").map(py_str).as_deref() == Some(who.as_str())
-                    })
-                    .map(|c| body_text(c.body(), "type"));
-                let r = reference.trim_end_matches(['[', ']']).to_string();
-                let other = if r.is_empty() {
-                    made.unwrap_or_default()
-                } else {
-                    r
-                };
-                if !other.is_empty() && other != u {
-                    named.insert(other);
-                }
-            }
-        }
-        named
-    };
-    let extends = |from: &str, base: &str| -> bool {
-        let mut seen = BTreeSet::new();
-        let mut u = from.to_string();
-        while !u.is_empty() && seen.insert(u.clone()) {
-            if u == base {
-                return true;
-            }
-            u = library
-                .get(&u)
-                .and_then(|t| t.get("extends"))
-                .map(py_str)
-                .unwrap_or_default();
-        }
-        false
-    };
-    if let Some(mine) = erasure_needs(Some(t)) {
-        let mut joins: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for u in library.keys() {
-            for other in successors(u) {
-                let family: Vec<String> = library
-                    .keys()
-                    .filter(|w| extends(w, &other))
-                    .cloned()
-                    .collect();
-                let targets = if family.is_empty() {
-                    vec![other]
-                } else {
-                    family
-                };
-                for v in targets {
-                    joins.entry(u.clone()).or_default().insert(v.clone());
-                    joins.entry(v).or_default().insert(u.clone());
-                }
-            }
-        }
-        let mut group: BTreeSet<String> = BTreeSet::from([tn.to_string()]);
-        let mut todo = vec![tn.to_string()];
-        while let Some(u) = todo.pop() {
-            for v in joins.get(&u).into_iter().flatten() {
-                if group.insert(v.clone()) {
-                    todo.push(v.clone());
-                }
-            }
-        }
-        let mut direct = successors(tn);
-        direct.extend(
-            library
-                .keys()
-                .filter(|u| successors(u).contains(tn))
-                .cloned(),
-        );
+    // them, that each declare an erasure (check 60, D725): each is compared
+    // with its group's representative, the first by name, unless a step
+    // already compares the two
+    if let Some(mine) = erasure_needs(Some(t))
+        && let Some(r) = groups.root.get(tn).and_then(|root| groups.first.get(root))
+        && r != tn
+        && !groups.direct.contains(&(r.clone(), tn.to_string()))
+        && let Some(theirs) = erasure_needs(library.get(r))
+        && theirs != mine
+    {
         let names = |m: &BTreeMap<String, (String, bool)>| {
             if m.is_empty() {
                 "no input".to_string()
@@ -8360,23 +8394,15 @@ fn supersession_errors(
                 m.keys().cloned().collect::<Vec<_>>().join(", ")
             }
         };
-        for u in &group {
-            if u.as_str() > tn
-                && !direct.contains(u)
-                && let Some(theirs) = erasure_needs(library.get(u))
-                && theirs != mine
-            {
-                out.push(finding(
-                    segs!["types", tn],
-                    "names",
-                    format!(
-                        "{tn} and {u}, which supersessions join into one group, take different erasure inputs: {u}'s takes {} where {tn}'s takes {}; a group's erasures receive one request's inputs, so they require the same, by name, type and optionality",
-                        names(&theirs),
-                        names(&mine)
-                    ),
-                ));
-            }
-        }
+        out.push(finding(
+            segs!["types", tn],
+            "names",
+            format!(
+                "{r} and {tn}, which supersessions join into one group, take different erasure inputs: {tn}'s takes {} where {r}'s takes {}; a group's erasures receive one request's inputs, so they require the same, by name, type and optionality",
+                names(&mine),
+                names(&theirs)
+            ),
+        ));
     }
     let takes_part = states.values().any(|v| flag(v, "superseding")) || superseded.contains(tn);
     let erasures: Vec<String> = obj(t, "transitions")

@@ -45584,17 +45584,17 @@
   "findings": [
    [
     "chain.yaml",
-    5,
-    "fatal",
-    "names",
-    "A and C, which supersessions join into one group, take different erasure inputs: C's takes reason, ticket where A's takes reason; a group's erasures receive one request's inputs, so they require the same, by name, type and optionality"
-   ],
-   [
-    "chain.yaml",
     9,
     "notice",
     "unwritten",
     "A.name is optional and nothing writes it: no transition takes it as an input or sets it, and no migration backfills it, so it is always absent"
+   ],
+   [
+    "chain.yaml",
+    48,
+    "fatal",
+    "names",
+    "A and C, which supersessions join into one group, take different erasure inputs: C's takes reason, ticket where A's takes reason; a group's erasures receive one request's inputs, so they require the same, by name, type and optionality"
    ],
    [
     "chain.yaml",
