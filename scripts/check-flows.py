@@ -110,7 +110,9 @@ class StrictLoader(yaml.SafeLoader):
     """YAML 1.1 reads yes/no/on/off as booleans, 2026-03-01 as a date, and keeps
     the last of two equal keys; here only true and false are booleans, a date or
     a timestamp stays the text it is written as, as YAML 1.2's core schema and the
-    core's loader read it (ADR-0143), and a repeated key is an error (D494)."""
+    core's loader read it (ADR-0143), and a repeated key is an error (D494). Its
+    scanner refuses two forms YAML refuses and PyYAML reads, as the core's loader
+    refuses them (D711)."""
 
     def construct_mapping(self, node, deep=False):
         seen = set()
@@ -121,6 +123,39 @@ class StrictLoader(yaml.SafeLoader):
                     None, None, f"the key '{k}' appears twice in one mapping", key.start_mark)
             seen.add(k)
         return super().construct_mapping(node, deep=deep)
+
+    def scan_to_next_token(self):
+        self.separated()
+        super().scan_to_next_token()
+
+    def separated(self):
+        """A comment's `#` begins a line or follows a blank, as YAML requires and the core's loader refuses otherwise,
+        where PyYAML begins a comment at any `#` it looks for a token at, as in `"x"#c`; but that it may follow a
+        mapping's `:`, as saphyr-parser lets it (D711)."""
+        if self.peek() == "#" and self.pointer and self.buffer[self.pointer - 1] not in " \t\r\n\x85\u2028\u2029:":
+            raise yaml.scanner.ScannerError(None, None, "comments must be separated from other tokens by whitespace", self.get_mark())
+
+    def scan_flow_scalar_breaks(self, double, start_mark):
+        """PyYAML's, but that each line a quoted scalar continues onto is indented with spaces past the key or `-` of
+        the block collection holding it, as YAML 1.2 requires and the core's loader refuses otherwise, where PyYAML
+        checks no indentation there (D711)."""
+        chunks = []
+        while True:
+            prefix = self.prefix(3)
+            if (prefix == "---" or prefix == "...") and self.peek(3) in "\0 \t\r\n\x85\u2028\u2029":
+                raise yaml.scanner.ScannerError("while scanning a quoted scalar", start_mark,
+                                                "found unexpected document separator", self.get_mark())
+            while self.peek() in " \t":
+                if self.peek() == "\t" and self.column <= self.indent:
+                    raise yaml.scanner.ScannerError(None, None, "tab cannot be used as indentation", self.get_mark())
+                self.forward()
+            if self.peek() in "\r\n\x85\u2028\u2029":
+                chunks.append(self.scan_line_break())
+            else:
+                # the stream's end is left to the caller, which refuses it in its own words
+                if self.peek() != "\0" and self.column <= self.indent:
+                    raise yaml.scanner.ScannerError(None, None, "invalid indentation in quoted scalar", start_mark)
+                return chunks
 
 
 StrictLoader.yaml_implicit_resolvers = {
@@ -140,6 +175,11 @@ def load(text):
     return yaml.load(text, Loader=StrictLoader)
 
 
+# a flow description writes each thing once, and a value is read as it is written, the core's loader's words (D711, D712)
+ALIAS = "an alias is refused: a flow description writes each thing once"
+TAG = "a tag is refused: a value is read as it is written"
+
+
 # how deep a description's collections may nest, which no module comes near: a deeper one exhausted the composer's
 # recursion here and the core's stack, aborting its service (YAML-DEPTH)
 NESTING = 64
@@ -153,8 +193,9 @@ SURROGATE_ESCAPE = re.compile(r"\\u[dD][89a-fA-F][0-9a-fA-F]{2}|\\U0000[dD][89a-
 
 def shallow(text):
     """A description nesting its collections deeper than NESTING refused, read from the parser's events, which recurse on
-    nothing, before anything composes it, as the core's loader refuses it; and a scalar an escape made hold a surrogate,
-    which is no character, refused at the escape, as the core's loader refuses it (the values audit's C2)."""
+    nothing, before anything composes it, as the core's loader refuses it; a scalar an escape made hold a surrogate,
+    which is no character, refused at the escape, as the core's loader refuses it (the values audit's C2); and an alias,
+    an anchor and a tag refused, as the core's loader refuses them (D711, D712)."""
     depth = 0
     for event in yaml.parse(text, Loader=StrictLoader):
         if isinstance(event, yaml.ScalarEvent) and SURROGATE.search(event.value):
@@ -164,6 +205,13 @@ def shallow(text):
             line = text.count("\n", 0, at)
             raise yaml.MarkedYAMLError(problem="while parsing a quoted scalar, found invalid Unicode character escape code",
                                        problem_mark=yaml.Mark("<text>", at, line, 0, None, None))
+        if isinstance(event, yaml.AliasEvent):
+            raise yaml.MarkedYAMLError(problem=ALIAS, problem_mark=event.start_mark)
+        if isinstance(event, yaml.NodeEvent) and event.anchor is not None:
+            raise yaml.MarkedYAMLError(problem="an anchor is refused", problem_mark=event.start_mark)
+        # a tag would make a scalar what its form does not say, `!!str 1` text and `!!int "1"` a number (D712)
+        if isinstance(event, (yaml.ScalarEvent, yaml.CollectionStartEvent)) and event.tag is not None:
+            raise yaml.MarkedYAMLError(problem=TAG, problem_mark=event.start_mark)
         if isinstance(event, (yaml.SequenceStartEvent, yaml.MappingStartEvent)):
             depth += 1
             if depth > NESTING:
@@ -8481,6 +8529,28 @@ def self_test(people, service, inventory, delivery, approvals, customers, servic
     hit = seen == [[(line, message)] if line else [] for _n, _t, line, message in tabbed]
     ok &= hit
     print(f"  planted tabs: {'refused at their line where PyYAML refuses them, and read in a quoted or block scalar and a comment' if hit else 'MISSED ' + str(seen)}")
+    # a quoted scalar continuing onto a line no deeper than the key or `-` of the block collection holding it, or onto
+    # one a tab indents there, a comment no blank separates from the token before it, an anchor and an alias, which
+    # PyYAML read (D711), and a tag, which would make a value what its form does not say (D712), are refused at their
+    # line in the core's loader's words; and a continuation line deeper than the key, and a comment after a flow
+    # mapping's `:`, are read
+    under = "invalid indentation in quoted scalar"
+    forms = [("under", shown.replace("description: A record.", 'description: "A\n    record."'), 5, under),
+             ("indented", shown.replace("description: A record.", 'description: "A\n\trecord."'), 6, "tab cannot be used as indentation"),
+             ("entry", shown.replace("categories: [live]", 'categories:\n  - "li\n  ve"'), 3, under),
+             ("entered", shown.replace("categories: [live]", 'categories:\n  - "li\n  \tve"'), 4, "tab cannot be used as indentation"),
+             ("deeper", shown.replace("description: A record.", 'description: "A\n     record."'), None, None),
+             ("glued", shown.replace("tracking: record", 'tracking: "record"# kept'), 6, "comments must be separated from other tokens by whitespace"),
+             ("colon", shown.replace("t: { kind: initial", 't: { "kind":# kept\n        initial'), None, None),
+             ("anchor", shown.replace("tracking: record", "tracking: &r record"), 6, "an anchor is refused"),
+             ("alias", shown.replace("tracking: record", "tracking: *r"), 6, ALIAS),
+             ("tag", shown.replace("tracking: record", "tracking: !!str record"), 6, TAG),
+             ("tagged", shown.replace("    states: {", "    states: !!map {"), 7, TAG)]
+    assert all(text != shown for _n, text, _l, _m in forms)
+    seen = [[(x[1], x[4]) for x in check([(f"{name}.yaml", text)])[0] if x[3] == "yaml"] for name, text, _l, _m in forms]
+    hit = seen == [[(line, message)] if line else [] for _n, _t, line, message in forms]
+    ok &= hit
+    print(f"  planted YAML forms PyYAML reads and YAML or the core refuses: {'refused at their line in the words the core refuses them in, a deeper continuation read' if hit else 'MISSED ' + str(seen)}")
     agent = shown.replace("types:\n", "types:\n  Bot:\n    description: An agent.\n    tracking: record\n    taken_by: [human]\n"
                           "    attributes:\n      key: { type: identity, actor_kind: agent }\n"
                           "    states: { ON: { category: live, description: On. }, OFF: { category: live, final: true, description: Off. } }\n"

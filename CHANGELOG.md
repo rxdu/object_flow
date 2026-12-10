@@ -7,10 +7,13 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 ### Changed, and may refuse what 0.34.0 accepted
 
 - A tab is refused outside a quoted scalar, a block scalar's content and a comment, as the flow checker refuses it, at its line and in its words: after a key's colon, between an inline collection's entries, in or ending a plain value, before a comment, alone on a line, and on a block scalar's header. A module holding one loaded in the core where the flow checker refused it, and saphyr-parser 0.4.1 loads more such tabs than 0.3.4 did (D710).
+- A tag is refused, as `!!str 1`, `!!map` or `!note`, at its line: a value is read as it is written. The core read a tagged value as if it had none, where the flow checker read it by its tag, so `!!str 1` was the number 1 to one and the text `1` to the other (D712).
+- A quoted value written over several lines is refused unless each line it continues onto is indented with spaces past the key or `-` of the block collection holding it, as YAML 1.2 requires. The core loaded one whose lines reached its sequence entry's `-`, as `- "b` above a line beginning at the `-`'s column, or, inside an inline list or mapping, its key's column (D711).
 
 ### Fixed
 
 - The core's YAML loader reads three forms as the flow checker does, with saphyr-parser 0.4.1 (#118). A finding on a block scalar's value names its key's line, where it named the scalar's first line of text. A block scalar with neither `+` nor `-` after its `|` or `>`, whose text ends in a line of indentation alone, holds one line break at its end, where it held two. A plain value in an inline list may end in `-`, as `[x -]`, which was refused.
+- The flow checker refuses what the core's loader refused and it read, at the core's line and in its words: a comment no space separates from what comes before it, as `"x"#c`; an anchor or an alias; and a quoted value whose next line reaches its key's column, as `a: "b` above a line beginning at column 0 (D711).
 
 ## 0.34.0, 2026-12-08
 

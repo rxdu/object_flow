@@ -14656,6 +14656,242 @@
   "could_violate": {}
  },
  {
+  "label": "self_test: under",
+  "files": [
+   [
+    "under.yaml",
+    "75f814e4b2726800"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "under.yaml",
+    5,
+    "fatal",
+    "yaml",
+    "invalid indentation in quoted scalar"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: indented",
+  "files": [
+   [
+    "indented.yaml",
+    "a572be50e5c0becc"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "indented.yaml",
+    6,
+    "fatal",
+    "yaml",
+    "tab cannot be used as indentation"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: entry",
+  "files": [
+   [
+    "entry.yaml",
+    "131e0c1de3db47f0"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "entry.yaml",
+    3,
+    "fatal",
+    "yaml",
+    "invalid indentation in quoted scalar"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: entered",
+  "files": [
+   [
+    "entered.yaml",
+    "938e893458c6d2bc"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "entered.yaml",
+    4,
+    "fatal",
+    "yaml",
+    "tab cannot be used as indentation"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: deeper",
+  "files": [
+   [
+    "deeper.yaml",
+    "bb61133023ea58bd"
+   ]
+  ],
+  "previous": {},
+  "findings": [],
+  "analysed": {
+   "T": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: glued",
+  "files": [
+   [
+    "glued.yaml",
+    "18c1b28c79e35eb8"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "glued.yaml",
+    6,
+    "fatal",
+    "yaml",
+    "comments must be separated from other tokens by whitespace"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: colon",
+  "files": [
+   [
+    "colon.yaml",
+    "21cd215742addf8d"
+   ]
+  ],
+  "previous": {},
+  "findings": [],
+  "analysed": {
+   "T": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: anchor",
+  "files": [
+   [
+    "anchor.yaml",
+    "dadd440bdfaf5288"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "anchor.yaml",
+    6,
+    "fatal",
+    "yaml",
+    "an anchor is refused"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: alias",
+  "files": [
+   [
+    "alias.yaml",
+    "46064e02be1ec285"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "alias.yaml",
+    6,
+    "fatal",
+    "yaml",
+    "an alias is refused: a flow description writes each thing once"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: tag",
+  "files": [
+   [
+    "tag.yaml",
+    "375922ec81c7afb2"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "tag.yaml",
+    6,
+    "fatal",
+    "yaml",
+    "a tag is refused: a value is read as it is written"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "self_test: tagged",
+  "files": [
+   [
+    "tagged.yaml",
+    "d2bf3c5ca053afd5"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "tagged.yaml",
+    7,
+    "fatal",
+    "yaml",
+    "a tag is refused: a value is read as it is written"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
   "label": "self_test: agent",
   "files": [
    [

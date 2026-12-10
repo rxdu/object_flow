@@ -8,6 +8,12 @@
 //!   flow format's own rule, `flow-format.md` §2).
 //! - A timestamp stays text, as the strict loader leaves it.
 //! - An alias or anchor is refused: a flow description writes each thing once.
+//! - A tag is refused: a value is read as it is written, where a tag would
+//!   make `!!str 1` text and `!!int "1"` a number (D712).
+//! - Each line a quoted scalar continues onto is indented with spaces past
+//!   the key or `-` of the block collection holding it, as YAML 1.2
+//!   requires, where saphyr-parser lets a sequence's entry's reach its `-`
+//!   and a flow collection's reach less (D711).
 //! - Inside `{ … }` or `[ … ]`, a plain scalar holding `?` is refused, as
 //!   PyYAML's scanner ends a plain scalar there and refuses what follows,
 //!   where YAML 1.2 reads `file?` as one scalar.
@@ -250,6 +256,103 @@ fn line_of(span: &Span) -> usize {
     span.start.line()
 }
 
+/// How an open collection is written.
+#[derive(Clone, Copy)]
+enum Written {
+    /// In flow style, closed by the character, or by none where it is a
+    /// single pair inside `[ … ]`.
+    Flow(Option<char>),
+    /// In block style, its key or `-` at the column.
+    Block(usize),
+}
+
+/// The column of the key or `-` of the innermost block collection open,
+/// where PyYAML's scanner holds its indentation.
+fn block_column(written: &[Written]) -> Option<usize> {
+    written.iter().rev().find_map(|w| match w {
+        Written::Block(column) => Some(*column),
+        Written::Flow(_) => None,
+    })
+}
+
+/// The words for a tag (D712), the flow checker's.
+const TAG: &str = "a tag is refused: a value is read as it is written";
+/// The words for an alias, the flow checker's.
+const ALIAS: &str = "an alias is refused: a flow description writes each thing once";
+
+/// The opening quote of the quoted scalar whose span begins at `start`, at
+/// its tag or anchor where it has one, or the first quote outside a comment
+/// from `start`.
+fn opening(chars: &[char], start: usize) -> Option<usize> {
+    let mut comment = false;
+    for (i, c) in chars.iter().enumerate().skip(start) {
+        match c {
+            '\n' | '\r' => comment = false,
+            '#' if i == 0 || matches!(chars[i - 1], ' ' | '\t' | '\n' | '\r') => comment = true,
+            '\'' | '"' if !comment => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The closing quote of the quoted scalar opening at `open`, or the text's
+/// end.
+fn closing(chars: &[char], open: usize) -> usize {
+    let quote = chars[open];
+    let mut i = open + 1;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' if quote == '"' => i += 2,
+            '\'' if quote == '\'' && chars.get(i + 1) == Some(&'\'') => i += 2,
+            c if c == quote => return i,
+            _ => i += 1,
+        }
+    }
+    chars.len()
+}
+
+/// Each line the quoted scalar opening at `open` continues onto indented
+/// with spaces past `column`, the key or `-` of the block collection
+/// holding it, as YAML 1.2 requires (D711), in saphyr-parser's words, which
+/// it refuses with where its own indentation is as deep.
+fn continuation(chars: &[char], open: usize, column: usize) -> Result<(), YamlError> {
+    let close = closing(chars, open);
+    let mut i = open + 1;
+    while i < close {
+        let c = chars[i];
+        i += 1;
+        // an escaped line break begins a line too
+        if !(c == '\n' || (c == '\r' && chars.get(i) != Some(&'\n'))) {
+            continue;
+        }
+        // a line the scalar continues onto, from its first column to its
+        // closing quote at most
+        let mut col = 0;
+        while col <= column && i <= close && i < chars.len() {
+            match chars[i] {
+                ' ' => {}
+                '\t' => {
+                    return Err(YamlError {
+                        line: line_at(chars, i),
+                        message: "tab cannot be used as indentation".to_string(),
+                    });
+                }
+                '\n' | '\r' => break,
+                _ => {
+                    return Err(YamlError {
+                        line: line_at(chars, open),
+                        message: "invalid indentation in quoted scalar".to_string(),
+                    });
+                }
+            }
+            col += 1;
+            i += 1;
+        }
+    }
+    Ok(())
+}
+
 /// PyYAML's words for a tab it refuses where it looks for a token, the
 /// flow checker's (D710).
 const TAB: &str = "found character '\\t' that cannot start any token";
@@ -322,22 +425,11 @@ impl Tabs<'_> {
     /// which are text. Its span ends past the blanks and the comment after
     /// its closing quote, so the closing quote is found here.
     fn quoted(&mut self, start: usize) -> Result<(), YamlError> {
-        let chars = self.chars;
-        let Some(open) = (start..chars.len()).find(|&i| matches!(chars[i], '\'' | '"')) else {
+        let Some(open) = opening(self.chars, start) else {
             return Ok(());
         };
         self.between(open)?;
-        let quote = chars[open];
-        let mut i = open + 1;
-        while i < chars.len() {
-            match chars[i] {
-                '\\' if quote == '"' => i += 2,
-                '\'' if quote == '\'' && chars.get(i + 1) == Some(&'\'') => i += 2,
-                c if c == quote => break,
-                _ => i += 1,
-            }
-        }
-        self.judged = self.judged.max(i + 1);
+        self.judged = self.judged.max(closing(self.chars, open) + 1);
         Ok(())
     }
 
@@ -374,13 +466,16 @@ impl Tabs<'_> {
     /// Where the parser refused the text at `at` with `info`: a tab PyYAML
     /// refuses before that point, or the tab the refusal stands for where
     /// saphyr-parser places it at the start of the block or plain scalar
-    /// holding the tab. A quoted scalar's continuation line beginning with
-    /// a tab is the parser's refusal alone, as PyYAML reads it (D711).
+    /// holding the tab. A tab indenting a quoted scalar's continuation line
+    /// is refused in the parser's words, the flow checker's (D711), but
+    /// that a tab before the scalar's opening quote is refused first.
     fn refusal(&mut self, at: usize, info: &str) -> Option<YamlError> {
         let chars = self.chars;
         let first_tab = |from: usize| (from..chars.len()).find(|&i| chars[i] == '\t');
         let judged = match info {
-            "tab cannot be used as indentation" => Ok(()),
+            "tab cannot be used as indentation" => {
+                opening(chars, self.judged).map_or(Ok(()), |open| self.between(open))
+            }
             // its header's line, and the tab beginning its content's first
             "a block scalar content cannot start with a tab" => {
                 let eol = (at..chars.len())
@@ -411,9 +506,8 @@ pub fn load(text: &str) -> Result<Node, YamlError> {
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     let mut parser = Parser::new_from_str(text);
     let chars: Vec<char> = text.chars().collect();
-    // for each open collection written in flow style, the character that
-    // closes it
-    let mut flows: Vec<Option<char>> = Vec::new();
+    // how each open collection is written
+    let mut written: Vec<Written> = Vec::new();
     let mut tabs = text.contains('\t').then(|| Tabs {
         chars: &chars,
         judged: 0,
@@ -475,6 +569,8 @@ pub fn load(text: &str) -> Result<Node, YamlError> {
                         "mapping values are not allowed in this context" => {
                             "mapping values are not allowed here".to_string()
                         }
+                        // an alias whose anchor, refused, was never taken
+                        "while parsing node, found unknown anchor" => ALIAS.to_string(),
                         other => other.to_string(),
                     },
                 });
@@ -497,6 +593,12 @@ pub fn load(text: &str) -> Result<Node, YamlError> {
                 _ => tabs.between(start)?,
             }
         }
+        if let Event::Scalar(_, ScalarStyle::SingleQuoted | ScalarStyle::DoubleQuoted, ..) = event
+            && let Some(column) = block_column(&written)
+            && let Some(open) = opening(&chars, span.start.index())
+        {
+            continuation(&chars, open, column)?;
+        }
         let line = line_of(&span);
         match event {
             Event::StreamStart | Event::StreamEnd | Event::DocumentEnd | Event::Nothing => {}
@@ -512,18 +614,23 @@ pub fn load(text: &str) -> Result<Node, YamlError> {
             Event::Alias(_) => {
                 return Err(YamlError {
                     line,
-                    message: "an alias is refused: a flow description writes each thing once"
-                        .to_string(),
+                    message: ALIAS.to_string(),
                 });
             }
-            Event::Scalar(value, style, anchor, _tag) => {
+            Event::Scalar(value, style, anchor, tag) => {
                 if anchor != 0 {
                     return Err(YamlError {
                         line,
                         message: "an anchor is refused".to_string(),
                     });
                 }
-                if let Some(Some(close)) = flows.last()
+                if tag.is_some() {
+                    return Err(YamlError {
+                        line,
+                        message: TAG.to_string(),
+                    });
+                }
+                if let Some(Written::Flow(Some(close))) = written.last()
                     && style == ScalarStyle::Plain
                     && value.contains('?')
                 {
@@ -545,6 +652,12 @@ pub fn load(text: &str) -> Result<Node, YamlError> {
                     message: "an anchor is refused".to_string(),
                 });
             }
+            Event::SequenceStart(_, Some(_)) | Event::MappingStart(_, Some(_)) => {
+                return Err(YamlError {
+                    line,
+                    message: TAG.to_string(),
+                });
+            }
             Event::SequenceStart(..) | Event::MappingStart(..) if stack.len() >= NESTING => {
                 return Err(YamlError {
                     line,
@@ -554,11 +667,22 @@ pub fn load(text: &str) -> Result<Node, YamlError> {
                 });
             }
             Event::SequenceStart(..) => {
-                flows.push((chars.get(span.start.index()) == Some(&'[')).then_some(']'));
+                written.push(match chars.get(span.start.index()) {
+                    Some('[') => Written::Flow(Some(']')),
+                    _ if matches!(written.last(), Some(Written::Flow(_))) => Written::Flow(None),
+                    Some('-') => Written::Block(span.start.col()),
+                    // an indentless sequence, whose span begins past its
+                    // first `-`, which is at its mapping's key's column
+                    _ => Written::Block(block_column(&written).unwrap_or(0)),
+                });
                 stack.push(Open::Seq(Vec::new(), line));
             }
             Event::MappingStart(..) => {
-                flows.push((chars.get(span.start.index()) == Some(&'{')).then_some('}'));
+                written.push(match chars.get(span.start.index()) {
+                    Some('{') => Written::Flow(Some('}')),
+                    _ if matches!(written.last(), Some(Written::Flow(_))) => Written::Flow(None),
+                    _ => Written::Block(span.start.col()),
+                });
                 stack.push(Open::Map(
                     Vec::new(),
                     None,
@@ -568,7 +692,7 @@ pub fn load(text: &str) -> Result<Node, YamlError> {
                 ));
             }
             Event::SequenceEnd | Event::MappingEnd => {
-                flows.pop();
+                written.pop();
                 let node = match stack.pop() {
                     Some(Open::Seq(items, line)) => Node::Seq { items, line },
                     Some(Open::Map(entries, _, line, key_lines, _)) => Node::Map {
@@ -786,10 +910,93 @@ mod tests {
                 "{text:?}"
             );
         }
-        // a quoted scalar's continuation line beginning with a tab, which
-        // PyYAML reads, is the parser's refusal, in its words (D711)
-        let refused = load("a: \"b\n\tc\"\n").unwrap_err();
-        assert_eq!(refused.message, "tab cannot be used as indentation");
+    }
+
+    /// Each line a quoted scalar continues onto is indented with spaces past
+    /// the key or `-` of the block collection holding it, as YAML 1.2
+    /// requires, in saphyr-parser's words, the flow checker's (D711).
+    #[test]
+    fn a_quoted_scalar_continues_past_its_block_collection() {
+        const UNDER: &str = "invalid indentation in quoted scalar";
+        const INDENTED: &str = "tab cannot be used as indentation";
+        for (text, line, message) in [
+            // which saphyr-parser refuses itself
+            ("a: \"b\nc\"\n", 1, UNDER),
+            ("a:\n  b: \"c\n  d\"\n", 2, UNDER),
+            ("a: \"b\n\tc\"\n", 2, INDENTED),
+            ("a: 'b\n\tc'\n", 2, INDENTED),
+            ("a: \"b\n\t\n c\"\n", 2, INDENTED),
+            ("a:\t\"b\n\tc\"\n", 1, TAB),
+            // which it reads: a sequence's entry reaching its `-`, an
+            // indentless sequence's included, and a flow collection's
+            ("a:\n  - \"b\n  c\"\n", 2, UNDER),
+            ("- \"b\nc\"\n", 1, UNDER),
+            ("- \"b\n\tc\"\n", 2, INDENTED),
+            ("a:\n- \"b\nc\"\n", 2, UNDER),
+            ("a: [b, \"c\nd\"]\n", 1, UNDER),
+            ("a: {b: \"c\n\td\"}\n", 2, INDENTED),
+            // its closing quote, the line after an escaped line break, past
+            // an escaped quote and a doubled one, and a mapping a
+            // sequence's entry holds
+            ("- \"b\n\"\n", 1, UNDER),
+            ("- \"b\\\nc\"\n", 1, UNDER),
+            ("- \"b\\\"\nc\"\n", 1, UNDER),
+            ("- 'b''\nc'\n", 1, UNDER),
+            ("- a: \"b\n  c\"\n", 1, UNDER),
+        ] {
+            let refused = load(text).unwrap_err();
+            assert_eq!(
+                (refused.line, refused.message.as_str()),
+                (line, message),
+                "{text:?}"
+            );
+        }
+        for (text, value) in [
+            ("a: \"b\n c\"\n", "b c"),
+            ("a: \"b\n \tc\"\n", "b c"),
+            ("a: \"b\n\n c\"\n", "b\nc"),
+        ] {
+            let doc = load(text).unwrap();
+            assert_eq!(doc.get("a").and_then(Node::text), Some(value), "{text:?}");
+        }
+        // a sequence's entry past its `-`, an indentless one's past its
+        // mapping's key, a flow collection's past the key holding it, and a
+        // quoted scalar outside any block collection
+        let entry = load("a:\n  - \"b\n   c\"\n").unwrap();
+        assert_eq!(entry.get("a").unwrap().items()[0].text(), Some("b c"));
+        let indentless = load("a:\n- \"b\n c\"\n").unwrap();
+        assert_eq!(indentless.get("a").unwrap().items()[0].text(), Some("b c"));
+        let flow = load("a: [\n \"b\n c\"]\n").unwrap();
+        assert_eq!(flow.get("a").unwrap().items()[0].text(), Some("b c"));
+        let pair = load("a: [b: \"c\n d\"]\n").unwrap();
+        let pair = &pair.get("a").unwrap().items()[0];
+        assert_eq!(pair.get("b").and_then(Node::text), Some("c d"));
+        assert_eq!(load("\"b\nc\"\n").unwrap().text(), Some("b c"));
+        assert_eq!(load("[\"b\nc\"]\n").unwrap().items()[0].text(), Some("b c"));
+    }
+
+    /// A tag is refused, as a value is read as it is written, in the flow
+    /// checker's words (D712).
+    #[test]
+    fn a_tag_is_refused() {
+        for (text, line) in [
+            ("a: !!str 1\n", 1),
+            ("a: !!int \"1\"\n", 1),
+            ("a: !foo b\n", 1),
+            ("a: ! b\n", 1),
+            ("a: [!t b]\n", 1),
+            ("a: !!map\n  b: c\n", 1),
+            ("a: !t\n  - b\n", 1),
+            ("a: 1\nb: !!str\n  c\n", 2),
+            ("!!map\na: b\n", 1),
+        ] {
+            let refused = load(text).unwrap_err();
+            assert_eq!(
+                (refused.line, refused.message.as_str()),
+                (line, TAG),
+                "{text:?}"
+            );
+        }
     }
 
     /// A tab is text inside a quoted scalar, a block scalar's content at or
@@ -836,6 +1043,10 @@ mod tests {
     #[test]
     fn anchors_aliases_and_bad_yaml_are_refused() {
         assert!(load("a: &x 1\nb: *x\n").is_err());
+        // an alias, whose anchor is refused before it, in the flow
+        // checker's words (D711)
+        let refused = load("b: *x\n").unwrap_err();
+        assert_eq!((refused.line, refused.message.as_str()), (1, ALIAS));
         assert!(load("a: [1, 2\n").is_err());
         assert!(load("a: 1\n---\nb: 2\n").is_err());
     }
