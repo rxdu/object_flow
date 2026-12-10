@@ -44747,6 +44747,317 @@
   }
  },
  {
+  "label": "unstubbed_plant",
+  "files": [
+   [
+    "people.yaml",
+    "b11fb2a62f4cf338"
+   ],
+   [
+    "reimbursement.yaml",
+    "af12291244782e68"
+   ],
+   [
+    "reimbursement.examples.yaml",
+    "28ecf98263cc88ba"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "reimbursement.examples.yaml",
+    74,
+    "notice",
+    "coverage",
+    "no example requests 8 transitions of reimbursement as the request under test, which only a setup, a step or an expected cascade takes: AssistantAgent.register, BusinessFunction.establish, Claim.correct_ledger_bill_id, Claim.draft, Claim.record_in_ledger, Claim.return_for_changes, Employee.onboard, ExpenseCategory.define"
+   ],
+   [
+    "reimbursement.examples.yaml",
+    74,
+    "notice",
+    "coverage",
+    "no example takes 10 transitions of reimbursement, by its request, a step, a setup or a cascade it expects: AssistantAgent.retire, BusinessFunction.dissolve, ClaimLine.add, ClaimLine.discard, ClaimLine.erase, Employee.forget, Employee.leave, Employee.link_ledger_contact, ExpenseCategory.change_policy_amount, ExpenseCategory.retire"
+   ],
+   [
+    "reimbursement.examples.yaml",
+    239,
+    "fatal",
+    "example",
+    "refuse_mismatched_ledger_record: the evaluator function ledger.bill_matches is called, and the example stubs no answer for it"
+   ],
+   [
+    "reimbursement.yaml",
+    370,
+    "notice",
+    "warn",
+    "lines_within_policy warns: a failure is reported with the result and refuses nothing"
+   ],
+   [
+    "reimbursement.yaml",
+    589,
+    "notice",
+    "warn",
+    "within_policy warns: a failure is reported with the result and refuses nothing"
+   ],
+   [
+    "reimbursement.yaml",
+    601,
+    "notice",
+    "warn",
+    "within_policy warns: a failure is reported with the result and refuses nothing"
+   ]
+  ],
+  "analysed": {
+   "Agent": [
+    0,
+    0
+   ],
+   "AssistantAgent": [
+    0,
+    0
+   ],
+   "BusinessFunction": [
+    0,
+    0
+   ],
+   "Claim": [
+    3,
+    8
+   ],
+   "ClaimLine": [
+    3,
+    12
+   ],
+   "Employee": [
+    0,
+    0
+   ],
+   "ExpenseCategory": [
+    2,
+    2
+   ],
+   "Service": [
+    0,
+    0
+   ],
+   "User": [
+    0,
+    0
+   ]
+  },
+  "forms": {
+   "Agent.issue_taken_by": "local",
+   "Agent.revoke_taken_by": "local",
+   "AssistantAgent.register_taken_by": "local",
+   "AssistantAgent.retire_taken_by": "local",
+   "BusinessFunction.dissolve_taken_by": "local",
+   "BusinessFunction.establish_taken_by": "local",
+   "Claim.add_line_taken_by": "local",
+   "Claim.approve_taken_by": "local",
+   "Claim.complete_review_taken_by": "local",
+   "Claim.correct_ledger_bill_id_taken_by": "local",
+   "Claim.draft_taken_by": "local",
+   "Claim.erase_personal_data_taken_by": "local",
+   "Claim.has_title": "local",
+   "Claim.lines_within_reach": "traversal",
+   "Claim.pay_taken_by": "local",
+   "Claim.record_in_ledger_taken_by": "local",
+   "Claim.reject_taken_by": "local",
+   "Claim.resubmit_taken_by": "local",
+   "Claim.return_for_changes_taken_by": "local",
+   "Claim.submit_taken_by": "local",
+   "Claim.verify_ledger_record_taken_by": "local",
+   "Claim.withdraw_taken_by": "local",
+   "ClaimLine.add_taken_by": "local",
+   "ClaimLine.amend_taken_by": "local",
+   "ClaimLine.close_taken_by": "local",
+   "ClaimLine.confirm_nature_taken_by": "local",
+   "ClaimLine.confirmed_by_a_person": "local",
+   "ClaimLine.discard_taken_by": "local",
+   "ClaimLine.erase_taken_by": "local",
+   "ClaimLine.spent_amount_has_its_currency": "local",
+   "ClaimLine.suggest_nature_taken_by": "local",
+   "Employee.forget_taken_by": "local",
+   "Employee.leave_taken_by": "local",
+   "Employee.link_ledger_contact_taken_by": "local",
+   "Employee.onboard_taken_by": "local",
+   "ExpenseCategory.change_policy_amount_taken_by": "local",
+   "ExpenseCategory.define_taken_by": "local",
+   "ExpenseCategory.retire_taken_by": "local",
+   "Service.register_taken_by": "local",
+   "Service.retire_taken_by": "local",
+   "User.add_taken_by": "local",
+   "User.leave_taken_by": "local",
+   "User.rename_taken_by": "local"
+  },
+  "could_violate": {
+   "Agent.issue_taken_by": [
+    "Agent.issue"
+   ],
+   "Agent.revoke_taken_by": [
+    "Agent.issue",
+    "Agent.revoke"
+   ],
+   "AssistantAgent.register_taken_by": [
+    "AssistantAgent.register"
+   ],
+   "AssistantAgent.retire_taken_by": [
+    "AssistantAgent.register",
+    "AssistantAgent.retire"
+   ],
+   "BusinessFunction.dissolve_taken_by": [
+    "BusinessFunction.dissolve",
+    "BusinessFunction.establish"
+   ],
+   "BusinessFunction.establish_taken_by": [
+    "BusinessFunction.establish"
+   ],
+   "Claim.add_line_taken_by": [
+    "Claim.add_line",
+    "Claim.draft"
+   ],
+   "Claim.approve_taken_by": [
+    "Claim.approve",
+    "Claim.draft"
+   ],
+   "Claim.complete_review_taken_by": [
+    "Claim.complete_review",
+    "Claim.draft"
+   ],
+   "Claim.correct_ledger_bill_id_taken_by": [
+    "Claim.correct_ledger_bill_id",
+    "Claim.draft"
+   ],
+   "Claim.draft_taken_by": [
+    "Claim.draft"
+   ],
+   "Claim.erase_personal_data_taken_by": [
+    "Claim.draft",
+    "Claim.erase_personal_data"
+   ],
+   "Claim.has_title": [
+    "Claim.draft",
+    "Claim.erase_personal_data"
+   ],
+   "Claim.lines_within_reach": [
+    "Claim.draft",
+    "ClaimLine.add"
+   ],
+   "Claim.pay_taken_by": [
+    "Claim.draft",
+    "Claim.pay"
+   ],
+   "Claim.record_in_ledger_taken_by": [
+    "Claim.draft",
+    "Claim.record_in_ledger"
+   ],
+   "Claim.reject_taken_by": [
+    "Claim.draft",
+    "Claim.reject"
+   ],
+   "Claim.resubmit_taken_by": [
+    "Claim.draft",
+    "Claim.resubmit"
+   ],
+   "Claim.return_for_changes_taken_by": [
+    "Claim.draft",
+    "Claim.return_for_changes"
+   ],
+   "Claim.submit_taken_by": [
+    "Claim.draft",
+    "Claim.submit"
+   ],
+   "Claim.verify_ledger_record_taken_by": [
+    "Claim.draft",
+    "Claim.verify_ledger_record"
+   ],
+   "Claim.withdraw_taken_by": [
+    "Claim.draft",
+    "Claim.withdraw"
+   ],
+   "ClaimLine.add_taken_by": [
+    "ClaimLine.add"
+   ],
+   "ClaimLine.amend_taken_by": [
+    "ClaimLine.add",
+    "ClaimLine.amend"
+   ],
+   "ClaimLine.close_taken_by": [
+    "ClaimLine.add",
+    "ClaimLine.close"
+   ],
+   "ClaimLine.confirm_nature_taken_by": [
+    "ClaimLine.add",
+    "ClaimLine.confirm_nature"
+   ],
+   "ClaimLine.confirmed_by_a_person": [
+    "ClaimLine.add",
+    "ClaimLine.amend",
+    "ClaimLine.confirm_nature"
+   ],
+   "ClaimLine.discard_taken_by": [
+    "ClaimLine.add",
+    "ClaimLine.discard"
+   ],
+   "ClaimLine.erase_taken_by": [
+    "ClaimLine.add",
+    "ClaimLine.erase"
+   ],
+   "ClaimLine.spent_amount_has_its_currency": [
+    "ClaimLine.add",
+    "ClaimLine.amend"
+   ],
+   "ClaimLine.suggest_nature_taken_by": [
+    "ClaimLine.add",
+    "ClaimLine.suggest_nature"
+   ],
+   "Employee.forget_taken_by": [
+    "Employee.forget",
+    "Employee.onboard"
+   ],
+   "Employee.leave_taken_by": [
+    "Employee.leave",
+    "Employee.onboard"
+   ],
+   "Employee.link_ledger_contact_taken_by": [
+    "Employee.link_ledger_contact",
+    "Employee.onboard"
+   ],
+   "Employee.onboard_taken_by": [
+    "Employee.onboard"
+   ],
+   "ExpenseCategory.change_policy_amount_taken_by": [
+    "ExpenseCategory.change_policy_amount",
+    "ExpenseCategory.define"
+   ],
+   "ExpenseCategory.define_taken_by": [
+    "ExpenseCategory.define"
+   ],
+   "ExpenseCategory.retire_taken_by": [
+    "ExpenseCategory.define",
+    "ExpenseCategory.retire"
+   ],
+   "Service.register_taken_by": [
+    "Service.register"
+   ],
+   "Service.retire_taken_by": [
+    "Service.register",
+    "Service.retire"
+   ],
+   "User.add_taken_by": [
+    "User.add"
+   ],
+   "User.leave_taken_by": [
+    "User.add",
+    "User.leave"
+   ],
+   "User.rename_taken_by": [
+    "User.add",
+    "User.rename"
+   ]
+  }
+ },
+ {
   "label": "run",
   "files": [
    [

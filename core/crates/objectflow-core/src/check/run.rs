@@ -84,7 +84,12 @@ impl From<crate::eval::NotRun> for Stop {
     fn from(e: crate::eval::NotRun) -> Stop {
         match e {
             crate::eval::NotRun::Unsupported(w) => Stop::NotRun(w),
-            crate::eval::NotRun::Unanswered(c) => Stop::NotRun(c.said),
+            // a call with no stubbed answer fails the example (flow-format.md
+            // §11.3, ADR-0136, D722)
+            crate::eval::NotRun::Unanswered(c) => Stop::Failed(format!(
+                "the evaluator function {}.{} is called, and the example stubs no answer for it",
+                c.evaluator, c.function
+            )),
             crate::eval::NotRun::Unreadable(w) => Stop::Failed(format!("the store failed: {w}")),
             crate::eval::NotRun::TimedOut(w) => Stop::Failed(w),
             e @ crate::eval::NotRun::OutOfRange(_) => Stop::NotRun(e.what().to_string()),

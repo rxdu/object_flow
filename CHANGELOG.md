@@ -13,6 +13,7 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ### Fixed
 
+- An example calling an evaluator function its chain stubs no answer for fails, as the flow format says, where the core reported it not run; a publish whose examples hold one is refused (D722).
 - A metric's dimension may follow two references whatever it reads at their end: both checkers counted the member read last, and an observation's or a label's `.subject`, as hops, so `r.subject.engineer.login`, one hop, was refused as three (D720).
 - The standard `transition_counts`, `refusals`, `flags_raised` and `refusal_rate` have the `version` dimension the standard metrics' table gives them, so a default read keeps it and `refusal_rate` is read by version, which 0.34.0 refused `unknown_dimension` (D719).
 - The printed `Proposal` declaration names `propose`, the transition its creation's event records, and its `invalidate`, like `DeclarationChange`'s `supersede`, says that only the engine takes it (D718).

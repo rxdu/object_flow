@@ -10960,6 +10960,22 @@ def hop_plants(people):
     return ok
 
 
+def unstubbed_plant(people):
+    """An example calling an evaluator function its chain stubs no answer for fails, in both runners, never not run
+    (flow-format.md §11.3, ADR-0136, D722)."""
+    module = (EXAMPLES / "reimbursement.yaml").read_text()
+    examples = (EXAMPLES / "reimbursement.examples.yaml").read_text()
+    stub = "    evaluators:\n      ledger.bill_matches: unsatisfied\n"
+    assert examples.count(stub) == 1
+    found, notes = check([("people.yaml", people), ("reimbursement.yaml", module),
+                          ("reimbursement.examples.yaml", examples.replace(stub, ""))])
+    hit = [x for x in found if x[3] == "example" and "stubs no answer" in x[4]]
+    ok = bool(hit) and not any(x[3] == "notrun" for x in notes)
+    print(f"  planted an example calling an evaluator it stubs no answer for: "
+          f"{'failed, ' + hit[0][4][:80] if ok else 'MISSED ' + str((found + notes)[:2])}")
+    return ok
+
+
 def family_mapping_plants():
     """Against the version before, a rename or a backfill keyed by an abstract base reaches every type of its family
     (ADR-0147): a member's attribute the base's rename carries is not noticed as gone, nor one its backfill fills as
@@ -15773,6 +15789,7 @@ def main():
     ok &= migration_more_plants(people)
     ok &= backfill_member_plants(people)
     ok &= hop_plants(people)
+    ok &= unstubbed_plant(people)
     ok &= family_mapping_plants()
     ok &= metric_more_plants(people)
     ok &= cluster3_plants(people)
