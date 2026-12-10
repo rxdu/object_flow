@@ -3116,6 +3116,13 @@ pub fn person_dimensions(lib: &Library, tn: &str) -> Result<Vec<String>, NotRun>
                                 a.declared == Declared::Scalar("identity".to_string())
                             })
                     })
+                    // and by the base's kind, which a derived member resolves
+                    // too, one object or many
+                    || (m == "id"
+                        && matches!(
+                            r.kind(base, &env, lib.type_(&owner))?,
+                            Kind::Object(k) | Kind::Objects(k) if actor(&k)
+                        ))
                 }
                 _ => false,
             };
@@ -3380,6 +3387,8 @@ types:
       title: { type: string }
       engineer: { reference: User, optional: true, assignee: true }
       crew: { reference: "User[]", optional: true }
+    derived_attributes:
+      lead: { description: Who leads it., expression: engineer }
     states:
       OPEN: { category: live }
     transitions:
@@ -3393,6 +3402,7 @@ types:
       by_span: { description: x, source: intervals(engineer), item: i, dimensions: { who: i.value.login }, expression: count() }
       by_span_id: { description: x, source: intervals(engineer), item: i, dimensions: { who: i.value.id }, expression: count() }
       by_holder: { description: x, source: transitions, item: t, dimensions: { who: t.held(engineer).login }, expression: count() }
+      by_lead: { description: x, source: objects, item: o, dimensions: { who: o.lead.id }, expression: count() }
 "#;
         let lib = Library::load(&[("crew.yaml".into(), text.into())]).unwrap();
         let marked = person_dimensions(&lib, "Job").unwrap();
@@ -3404,6 +3414,7 @@ types:
             "Job.by_span.who",
             "Job.by_span_id.who",
             "Job.by_holder.who",
+            "Job.by_lead.who",
         ] {
             assert!(marked.contains(&d.to_string()), "{d}: {marked:?}");
         }

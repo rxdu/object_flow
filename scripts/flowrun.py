@@ -4561,6 +4561,9 @@ def person_dimensions(store, tn):
                 out.append(f"{tn}.{n}.{d}")         # an actor's object however reached: what a member held, a span's value, a set
             elif base and ((e[2] == "id" and store.actor_attr(base) is not None) or identity):
                 out.append(f"{tn}.{n}.{d}")         # an actor's own id, or an identity its type declares
+            elif e[0] == "path" and e[2] == "id" and (held := ev.kind(e[1], {item: row}))[0] in ("object", "objects") and \
+                    store.actor_attr(held[1]) is not None:
+                out.append(f"{tn}.{n}.{d}")         # and by the base's kind, which a derived member resolves too
             elif rows and identity_path(store.kinds, rows, item, e):
                 # an actor's identity, as `actor.id` records it (D565), on an object of the type or an observation
                 # of one of its kinds (the audit's personal data R8)
