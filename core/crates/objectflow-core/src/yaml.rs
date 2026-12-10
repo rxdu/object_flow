@@ -478,6 +478,43 @@ mod tests {
         }
     }
 
+    /// A block scalar begins on its indicator's line, as PyYAML marks it,
+    /// so a finding on its value names the line its key is on, as the flow
+    /// checker's does; saphyr-parser before 0.4 began it on its first line
+    /// of content.
+    #[test]
+    fn a_block_scalar_begins_on_its_indicators_line() {
+        for text in ["a: 1\nb: |\n  text\n", "a: 1\nb: >\n  text\n"] {
+            assert_eq!(load(text).unwrap().get("b").unwrap().line(), 2, "{text:?}");
+        }
+    }
+
+    /// A clipped block scalar keeps one line break where the text ends in a
+    /// line of indentation alone, as PyYAML reads it; saphyr-parser before
+    /// 0.4.1 added a second.
+    #[test]
+    fn a_clipped_block_scalar_ending_in_indentation_keeps_one_line_break() {
+        for text in ["a: |\n b\n ", "a: >\n b\n "] {
+            let doc = load(text).unwrap();
+            assert_eq!(doc.get("a").unwrap().text(), Some("b\n"), "{text:?}");
+        }
+    }
+
+    /// A plain scalar in a flow collection may end in `-`, as PyYAML reads
+    /// `[x -]`; saphyr-parser before 0.4.1 refused it.
+    #[test]
+    fn a_plain_scalar_in_a_flow_collection_may_end_in_a_dash() {
+        let doc = load("a: [x -]\n").unwrap();
+        let items: Vec<_> = doc
+            .get("a")
+            .unwrap()
+            .items()
+            .iter()
+            .map(Node::text)
+            .collect();
+        assert_eq!(items, [Some("x -")]);
+    }
+
     #[test]
     fn only_a_plain_true_or_false_is_a_boolean() {
         let doc = load("a: true\nb: NO\nc: 'true'\nd: TRUE\ne: yes\n").unwrap();
