@@ -15,6 +15,7 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ### Fixed
 
+- The reference runner counts an erasure as an override where it records an admission, on whatever object, and not where an admission already stands, as the core does (D724).
 - An assertion admitting `<Base>.<invariant>` admits the invariant on every type extending the base, as a migration's `admit` does; it admitted nothing, though the checker passed the `may_admit` that named it (D726).
 - A metric page orders states of two types, or members of two enumerations, at one place in their declarations by the type's or the enumeration's name, where it kept the order it read them in (D729).
 - The reference runner names the loop and the bound of a loop's or a cascade's over-limit refusal, as the core does (D728).

@@ -2816,6 +2816,8 @@ class Runner:
                         obj.admissions.add(n)           # an assertion's admission (§4.13)
                     elif self.erasure_broke(ctx, obj, n):
                         obj.admissions.add(n)           # an erasure admits what it leaves violated, on that object (§4.13)
+                        # recorded at the request's first event, which is so an override, as the core reads it (D724)
+                        work.events[len(store.events)]["overrides"] = True
                     else:
                         failures.append((obj, n, self.invariant_remedy(work, x, obj, n, requested, xn)))
                         conflicting |= self.invariant_objects(work, obj, n)
@@ -3533,9 +3535,9 @@ class Runner:
             "completes": bool(before_state) and is_open(before_state) and not is_open(o.state),
             "returns": bool(before_state) and before_state != o.state and o.state in visited,
             "occurred_at": ctx.at, "recorded_at": work.now, "actor_id": ctx.who["id"], "actor_kind": ctx.who["kind"],
-            # an erasure is an override only where it leaves an invariant violated, which it admits (ADR-0146)
+            # an erasure is an override only where it records an admission, which the invariant check marks (D724)
             "asserted": x["kind"] == "assertion",
-            "overrides": x["kind"] == "assertion" or (x["kind"] == "erasure" and bool(self.failing_invariants(work, o))),
+            "overrides": x["kind"] == "assertion",
             "imported": False, "migrated": False,
             "redacted": False, "reason": reason, "declaration_version": work.version, "held": held,
             # what caused it, and the inputs it took by name, which an erasure's walk down follows (ADR-0160)
@@ -5971,6 +5973,12 @@ def self_test():
     check("an erasure's admission is recorded on the object the invariant fails on", s.objects[order].admissions, {"named_customer"})
     check("an erasure empties a personal set", s.objects[person].attrs.get("aliases", ABSENT), ())
     check("a pending proposal on the erased object is invalidated", s.proposals["p1"]["state"], "invalidated")
+    # the erasure's event is an override, its admission being on the order; erasing again admits nothing new (D724)
+    check("an erasure recording an admission on another object is an override",
+          [e["overrides"] for e in s.events if e["transition"] == "forget"], [True])
+    r.attempt(s, "Person", "forget", person, OPERATOR, {"reason": "asked again"}, {}, {})
+    check("erasing again, its admission standing, is no override",
+          [e["overrides"] for e in s.events if e["transition"] == "forget"], [True, False])
 
     def after(xn, **inputs):
         try:
