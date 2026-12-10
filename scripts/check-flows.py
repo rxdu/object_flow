@@ -5013,12 +5013,16 @@ BINDER_RESERVED = {"state", "inputs", "actor", "this", "now", "referrers", "this
 
 def binder_errors(tn, t):
     """A name an effect binds, a `create`'s `result` or a loop's `item`, shares no name with a member of the type or a
-    word an expression resolves first or every object has, and a nested loop reuses no name its loop binds, since a later
-    step reading it would otherwise read one where the author meant the other (ADR-0146, ADR-0147)."""
+    word an expression resolves first or every object has, and is not bound while an earlier binding of it is in scope,
+    an enclosing loop's item or an earlier step's result, since a later step reading it would otherwise read one where
+    the author meant the other (ADR-0146, ADR-0147, ADR-0299)."""
     members = set(t.get("attributes") or {}) | set(t.get("derived_attributes") or {}) | set(t.get("observations") or {})
     out = []
 
     def scan(steps, path, bound, xn):
+        # bound: each name in scope, with the kind of step that bound it; a result binds for the steps after it,
+        # within the loop that holds it
+        bound = dict(bound)
         for i, st in enumerate(steps or []):
             kind = next(k for k in STEP_KINDS if k in st)
             name = st["create"].get("result") if kind == "create" else st["foreach"].get("item") if kind == "foreach" else None
@@ -5027,12 +5031,17 @@ def binder_errors(tn, t):
                 out.append((where, "names", f"{tn}.{xn} binds '{name}', which is a member of {tn}; a bound name shares no name with a member"))
             elif name in BINDER_RESERVED:
                 out.append((where, "names", f"{tn}.{xn} binds '{name}', a word an expression resolves first or every object has (ADR-0147)"))
-            elif kind == "foreach" and name in bound:
+            elif kind == "foreach" and bound.get(name) == "foreach":
                 out.append((where, "names", f"{tn}.{xn} binds '{name}' in a loop inside one that binds it already (ADR-0147)"))
+            elif name is not None and name in bound:
+                out.append((where, "names", f"{tn}.{xn} binds '{name}' while an earlier step's binding of it is in scope, "
+                                            "so a later step would read the second (ADR-0299)"))
             if kind == "foreach":
-                scan(st["foreach"].get("steps"), path + (i, "foreach", "steps"), bound | {name}, xn)
+                scan(st["foreach"].get("steps"), path + (i, "foreach", "steps"), {**bound, name: "foreach"}, xn)
+            elif name is not None:
+                bound[name] = "create"
     for xn, x in (t.get("transitions") or {}).items():
-        scan(x.get("effect"), (), set(), xn)
+        scan(x.get("effect"), (), {}, xn)
     return out
 
 
@@ -10990,8 +10999,10 @@ def range_plant(people):
 
 
 def binder_more_plants(people):
-    """A bound name is no reserved word and is not reused by a nested loop (ADR-0147): the customers erasure's loop
-    item renamed to `now`, and the delivery's loop wrapped in a loop binding the same name, are refused."""
+    """A bound name is no reserved word and is not bound while an earlier binding of it is in scope (ADR-0147,
+    ADR-0299): the customers erasure's loop item renamed to `now`, the delivery's loop wrapped in a loop binding the
+    same name, and a work item's move creating its successor twice by one name, are refused; two loops one after the
+    other binding one name are not."""
     cu = (EXAMPLES / "customers.yaml").read_text()
     old = "              item: c\n"
     assert cu.count(old) == 1
@@ -11005,8 +11016,22 @@ def binder_more_plants(people):
               "transition: add, inputs: { delivery: this, label: label } }\n")
     found, _ = check([("people.yaml", people), ("delivery.yaml", dv.replace(old, nested))])
     reused = any("in a loop inside one that binds it already" in f[4] for f in found)
-    ok = reserved and reused
-    print(f"  a bound name that is a reserved word, or reused by a nested loop, is refused: {'yes' if ok else 'NO ' + str((reserved, reused))}")
+    loop = ("          - foreach:\n              item: label\n              array: inputs.checklist\n              limit: 50\n"
+            "              steps:\n                - create: { type: ChecklistItem, transition: add, inputs: { delivery: this, label: label } }\n")
+    assert dv.count(loop) == 1
+    found, _ = check([("people.yaml", people), ("delivery.yaml", dv.replace(loop, loop + loop))])
+    siblings = not any("binds 'label'" in f[4] for f in found)
+    iss = (EXAMPLES / "issues.yaml").read_text()
+    old = "              result: successor\n          - supersede: successor\n"
+    assert iss.count(old) == 1
+    again = old.replace("          - supersede", "          - create:\n              type: WorkItem\n              transition: create\n"
+                        "              inputs: { space: inputs.to_space, work_type: work_type, summary: summary, reporter: reporter }\n"
+                        "              result: successor\n          - supersede")
+    found, _ = check([("people.yaml", people), ("issues.yaml", iss.replace(old, again))])
+    rebound = any("binds 'successor' while an earlier step's binding of it is in scope" in f[4] for f in found)
+    ok = reserved and reused and siblings and rebound
+    print(f"  a bound name that is a reserved word, or bound while an earlier binding of it is in scope, is refused, "
+          f"and two loops one after the other binding one name are not: {'yes' if ok else 'NO ' + str((reserved, reused, siblings, rebound))}")
     return ok
 
 

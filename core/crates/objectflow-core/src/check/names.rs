@@ -6842,22 +6842,27 @@ fn observation_read_errors(tn: &str, t: &Value) -> Found {
     out
 }
 
-/// A name an effect binds shares no name with a member, a reserved word or
-/// a name an enclosing loop binds (ADR-0146, ADR-0147).
+/// A name an effect binds shares no name with a member or a reserved word,
+/// and is not bound while an earlier binding of it is in scope, an
+/// enclosing loop's item or an earlier step's result (ADR-0146, ADR-0147,
+/// ADR-0299).
 fn binder_errors(tn: &str, t: &Value) -> Found {
     let mut members: BTreeSet<String> = keys(t, "attributes").into_iter().collect();
     members.extend(keys(t, "derived_attributes"));
     members.extend(keys(t, "observations"));
     let mut out = Found::new();
+    /// `bound` maps each name in scope to whether a loop bound it; a
+    /// result binds for the steps after it, within the loop that holds it.
     fn scan(
         steps: &[Value],
         at: Path,
-        bound: &BTreeSet<String>,
+        bound: &BTreeMap<String, bool>,
         xn: &str,
         tn: &str,
         members: &BTreeSet<String>,
         out: &mut Found,
     ) {
+        let mut bound = bound.clone();
         for (i, st) in steps.iter().enumerate() {
             let Some(k) = step_kind(st) else { continue };
             let body = st.get(k).unwrap_or(&Value::Null);
@@ -6875,14 +6880,16 @@ fn binder_errors(tn: &str, t: &Value) -> Found {
                     out.push(finding(where_.clone(), "names", format!("{tn}.{xn} binds '{name}', which is a member of {tn}; a bound name shares no name with a member")));
                 } else if BINDER_RESERVED.contains(&name.as_str()) {
                     out.push(finding(where_.clone(), "names", format!("{tn}.{xn} binds '{name}', a word an expression resolves first or every object has (ADR-0147)")));
-                } else if k == "foreach" && bound.contains(name) {
+                } else if k == "foreach" && bound.get(name) == Some(&true) {
                     out.push(finding(where_.clone(), "names", format!("{tn}.{xn} binds '{name}' in a loop inside one that binds it already (ADR-0147)")));
+                } else if bound.contains_key(name) {
+                    out.push(finding(where_.clone(), "names", format!("{tn}.{xn} binds '{name}' while an earlier step's binding of it is in scope, so a later step would read the second (ADR-0299)")));
                 }
             }
             if k == "foreach" {
                 let mut inner = bound.clone();
                 if let Some(n) = name {
-                    inner.insert(n);
+                    inner.insert(n, true);
                 }
                 let steps = list(body, "steps");
                 scan(
@@ -6894,6 +6901,8 @@ fn binder_errors(tn: &str, t: &Value) -> Found {
                     members,
                     out,
                 );
+            } else if let Some(n) = name {
+                bound.insert(n, false);
             }
         }
     }
@@ -6901,7 +6910,7 @@ fn binder_errors(tn: &str, t: &Value) -> Found {
         scan(
             list(x, "effect"),
             Path::new(),
-            &BTreeSet::new(),
+            &BTreeMap::new(),
             xn,
             tn,
             &members,

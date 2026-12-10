@@ -44010,6 +44010,196 @@
   }
  },
  {
+  "label": "binder_more_plants",
+  "files": [
+   [
+    "people.yaml",
+    "b11fb2a62f4cf338"
+   ],
+   [
+    "delivery.yaml",
+    "273892c9dcd56575"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "delivery.yaml",
+    3,
+    "notice",
+    "agent_open",
+    "an agent may take on the wire the transitions here that name no taken_by: ChecklistItem (1), Courier (2), Delivery (5), since the version declares an agent kind of actor (Agent.key_id); an agent's generated tools offer them only for proposing, where they may be proposed (ADR-0189)"
+   ],
+   [
+    "delivery.yaml",
+    4,
+    "notice",
+    "imports",
+    "inventory is not among the files checked, so steps 2 and 3 cannot check what is imported from it"
+   ],
+   [
+    "delivery.yaml",
+    37,
+    "notice",
+    "unbounded_reach",
+    "Delivery.checklist_items's cascade on cancel takes at most 50 of it, and no invariant of Delivery holds it to 50: past 50, each is refused over_limit, and an object holding more can never take it; declare one such as count(x in checklist_items) <= 50 (ADR-0201)"
+   ],
+   [
+    "delivery.yaml",
+    45,
+    "notice",
+    "unbounded_reach",
+    "Delivery.approvals's cascade on cancel takes at most 50 of it, and no invariant of Delivery holds it to 50: past 50, each is refused over_limit, and an object holding more can never take it; declare one such as count(x in approvals) <= 50 (ADR-0201)"
+   ],
+   [
+    "delivery.yaml",
+    66,
+    "fatal",
+    "names",
+    "condition unit_reserved, where open guards on it, does not type: it compares a state of InventoryItem with a member of InventoryItem (the model's check 24)"
+   ]
+  ],
+  "analysed": {},
+  "forms": {
+   "Agent.issue_taken_by": "local",
+   "Agent.revoke_taken_by": "local",
+   "Service.register_taken_by": "local",
+   "Service.retire_taken_by": "local",
+   "User.add_taken_by": "local",
+   "User.leave_taken_by": "local",
+   "User.rename_taken_by": "local"
+  },
+  "could_violate": {
+   "Agent.issue_taken_by": [
+    "Agent.issue"
+   ],
+   "Agent.revoke_taken_by": [
+    "Agent.issue",
+    "Agent.revoke"
+   ],
+   "Service.register_taken_by": [
+    "Service.register"
+   ],
+   "Service.retire_taken_by": [
+    "Service.register",
+    "Service.retire"
+   ],
+   "User.add_taken_by": [
+    "User.add"
+   ],
+   "User.leave_taken_by": [
+    "User.add",
+    "User.leave"
+   ],
+   "User.rename_taken_by": [
+    "User.add",
+    "User.rename"
+   ]
+  }
+ },
+ {
+  "label": "binder_more_plants",
+  "files": [
+   [
+    "people.yaml",
+    "b11fb2a62f4cf338"
+   ],
+   [
+    "issues.yaml",
+    "fa68e723674ea483"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "issues.yaml",
+    5,
+    "notice",
+    "agent_open",
+    "an agent may take on the wire the transitions here that name no taken_by: Document (6), Epic (5), Space (2), Sprint (6), Subtask (6), Version (7), WorkItem (21), WorkItemLink (2), since the version declares an agent kind of actor (Agent.key_id); an agent's generated tools offer them only for proposing, where they may be proposed (ADR-0189)"
+   ],
+   [
+    "issues.yaml",
+    120,
+    "notice",
+    "hides_member",
+    "WorkItem.labels hides every object's own `labels`, the labels put on it: an expression reading WorkItem's `labels` reads this member (ADR-0216)"
+   ],
+   [
+    "issues.yaml",
+    131,
+    "notice",
+    "unbounded_reach",
+    "WorkItem.subtasks's cascade on archive takes at most 500 of it, and no invariant of WorkItem holds it to 500: past 500, each is refused over_limit, and an object holding more can never take it; declare one such as count(x in subtasks) <= 500 (ADR-0201)"
+   ],
+   [
+    "issues.yaml",
+    236,
+    "notice",
+    "warn",
+    "under_wip_limit warns: a failure is reported with the result and refuses nothing"
+   ],
+   [
+    "issues.yaml",
+    237,
+    "notice",
+    "warn",
+    "not_blocked warns: a failure is reported with the result and refuses nothing"
+   ],
+   [
+    "issues.yaml",
+    256,
+    "notice",
+    "warn",
+    "reviewed_twice warns: a failure is reported with the result and refuses nothing"
+   ],
+   [
+    "issues.yaml",
+    277,
+    "fatal",
+    "names",
+    "WorkItem.move binds 'successor' while an earlier step's binding of it is in scope, so a later step would read the second (ADR-0299)"
+   ]
+  ],
+  "analysed": {},
+  "forms": {
+   "Agent.issue_taken_by": "local",
+   "Agent.revoke_taken_by": "local",
+   "Service.register_taken_by": "local",
+   "Service.retire_taken_by": "local",
+   "User.add_taken_by": "local",
+   "User.leave_taken_by": "local",
+   "User.rename_taken_by": "local"
+  },
+  "could_violate": {
+   "Agent.issue_taken_by": [
+    "Agent.issue"
+   ],
+   "Agent.revoke_taken_by": [
+    "Agent.issue",
+    "Agent.revoke"
+   ],
+   "Service.register_taken_by": [
+    "Service.register"
+   ],
+   "Service.retire_taken_by": [
+    "Service.register",
+    "Service.retire"
+   ],
+   "User.add_taken_by": [
+    "User.add"
+   ],
+   "User.leave_taken_by": [
+    "User.add",
+    "User.leave"
+   ],
+   "User.rename_taken_by": [
+    "User.add",
+    "User.rename"
+   ]
+  }
+ },
+ {
   "label": "run",
   "files": [
    [
