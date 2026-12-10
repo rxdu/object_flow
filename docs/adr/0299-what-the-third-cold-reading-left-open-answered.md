@@ -1,9 +1,9 @@
 # ADR-0299: What the third cold reading left open, answered
 
-- **Status:** Decisions 1 to 4 **decided** 2026-12-10 under the author's direction that a confident recommendation be accepted (ADR-0127's status), the author having asked the same day for D516 fixed for the next release ("fix D516 for the next release") and chosen to write every answer and fix every defect the answers find ("Answers + all defects"). Decision 5 is **proposed**: its questions are put to the author, each with a recommendation.
+- **Status:** Decisions 1 to 4 and 6 **decided** 2026-12-10 under the author's direction that a confident recommendation be accepted (ADR-0127's status), the author having asked the same day for D516 fixed for the next release ("fix D516 for the next release") and chosen to write every answer and fix every defect the answers find ("Answers + all defects"). Decision 5 **decided by the author** 2026-12-10, each question as recommended ("go with your recommendations"), D715's, put the same day in its register entry, among them as its fifteenth.
 - **Date:** 2026-12-10
 - **Refines:** ADR-0148 decision 3 (its open questions answered); ADR-0154 decision 5 (C14's first two cases); ADR-0175 decision 2 (stated in the homes that still said otherwise); ADR-0147 decisions 2, 7 and 12 (a proposal's dates, erasure, metrics)
-- **Relates to:** `design/cold-reading-3-review.md` §5; D516; D713 to D729; every home of ADR-0148 decision 1
+- **Relates to:** `design/cold-reading-3-review.md` §5; D516; D713 to D729; D731 to D744; every home of ADR-0148 decision 1
 
 ## Context
 
@@ -101,7 +101,7 @@ On 2026-12-10 each of the 92 was read against today's homes, the decision record
 
 4. **No home states what the core does where it contradicts an accepted text.** Each such answer above states the accepted rule, and its defect stays open until the code does.
 
-5. **For the author** (proposed), each with a recommendation and the reason that decides it:
+5. **Decided by the author**, each as recommended, with the reason that decided it:
    1. **A5, check 61.** Recommended: narrow check 61 to a metric's arguments, stated as the general rule and enforced in all its forms. Reason: under ADR-0175 an evaluator call is asked with the arguments its attempt resolves, so "could never agree before the transaction" no longer holds for evaluators, while a metric argument the request wrote still leaves a guard not run. Both checkers enforce one of check 61's three forms today.
    2. **A11, a backdated correction.** Recommended: a correction's listed attributes are not values it changes for `occurred_within`, since it relabels their interval and opens none. Reason: written by an input it is refused, written by an effect it applies, and one correction must not differ by how it is written.
    3. **A14, a correction back to a legacy value.** Recommended: a relabelled interval never merges with a legacy one, which stays as imported. Reason: legacy intervals are read-only imported history (`DESIGN.md` §7, PRD N5); the cost is one more interval counted by `handoffs` (PRD M6).
@@ -116,6 +116,23 @@ On 2026-12-10 each of the 92 was read against today's homes, the decision record
    12. **C38, harness row 4 at a cutover.** Recommended: exempt a part the import wrote so while its type was a mirror, until a request writes the whole or the part, and read "alive" as "not in a final state". Reason: the import ports such pairs on purpose (`publish-and-import.md` §4, PRD N5).
    13. **D14, `.held` on a backdated span.** Recommended: only a span an import opened reads `.held` from the interval index at its entry; every other, a backdated one included, at its transition's position. Reason: what the core does, and a position is unambiguous. Flips if a backdated span should be attributed by its occurred time (UC-18).
    14. **D15, which version's categories.** Recommended: `.completes` and the closed stretch read each state's category under the installed version, a state it no longer declares counting as open. Reason: metrics are computed on read (`DESIGN.md` §5.12), and §39 of the scenarios already accepts that a version changes what a metric counts. The core does this and the reference runner fixes `.completes` when recorded, so one of them changes either way.
+   15. **D715, an erasure reaching a proposal on another object.** Recommended: find, from the declarations alone, the transitions whose effect passes an input into a personal attribute of the erased object's type, read only the proposals of those transitions, and for each evaluate its call's target over the proposal's object and inputs, redacting the inputs that reach the erased object and invalidating the proposal if pending. Reason: it reaches exactly B17's reading (b), and reads no proposal where no declaration can flow so, as in every module today, since reaching such a proposal otherwise costs a read the audit's cost B10 removed. The alternatives were redacting such inputs from every proposal of those transitions whatever its call names, which strips another person's values, and recording the case among `DESIGN.md` §8's known limits, leaving the value held.
+
+6. **The places where the core, the reference runner, a checker or the harness does not do what decision 5 decided are register entries**, each fixed to its answer as decision 4 has it, with D715:
+   - D731: check 61 counting an evaluator's argument, and a metric's only where a caller binds it (A5).
+   - D732: a correction whose listed attribute an input writes held to `occurred_within` (A11).
+   - D733: a correction back to a legacy interval's value merging with it (A14).
+   - D734: an example's `values` naming `id` (A23).
+   - D735: a publish newly marking an input personal redacting nothing (B18).
+   - D736: a mirror declaring a superseding state (B19).
+   - D737: a cascaded part's refusal giving the part's own verdict (B29).
+   - D738: an effect binding a name an earlier binding in scope holds (B36).
+   - D739: an unused `admit` not reported (C7).
+   - D740: a standing admission covering a changed invariant (C10).
+   - D741: a publish's redaction leaving the attribute's values in callers' and caused events (C17).
+   - D742: the harness checking no part alive under a whole in a terminal state, its row 4, which its text says it checks (C38).
+   - D743: the reference runner fixing `.completes` when an event is recorded (D15).
+   - D744: the reference runner's refresh recording no value its event's `.held` reads, which D14's answer reads (D14).
 
 ## Alternatives rejected
 
@@ -126,6 +143,6 @@ On 2026-12-10 each of the 92 was read against today's homes, the decision record
 
 ## Consequences
 
-- D516 is resolved once decision 5's questions are decided and written into their homes.
-- The core, the reference runner and the checkers are fixed to the homes, each defect with a test that fails without its fix (D713 to D729).
+- D516 is resolved: decision 5's questions were decided on 2026-12-10 and written into their homes.
+- The core, the reference runner, the checkers and the harness are fixed to the homes, each defect with a test that fails without its fix (D713 to D730, D731 to D744).
 - `cold-reading-3-review.md` §5 names this record as answering its open questions.

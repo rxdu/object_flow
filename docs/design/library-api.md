@@ -276,11 +276,13 @@ class InvariantViolated:
 
 @dataclass(frozen=True)
 class CallRefused:
-    step: str                             # the effect step whose call or creation was refused:
+    step: str                             # the effect step whose call, creation or cascade was refused:
                                           # `call <target>.<transition>`, the target as the step
-                                          # writes it, `create <Type>.<transition>`, or `group
-                                          # erasure` (ADR-0299)
-    object_id: str | None                 # the object it targeted, a loop's element among them;
+                                          # writes it, `create <Type>.<transition>`, `group
+                                          # erasure`, or `cascade <attribute>.
+                                          # <transition>` for a part a cascade
+                                          # drives (ADR-0299)
+    object_id: str | None                 # the object it targeted, a loop's element or a part among them;
                                           # None for a creation that was refused
     verdict: "Verdict"                    # that call's or creation's refusal
     remedy: Remedy                        # that refusal's (ADR-0122)
