@@ -4551,31 +4551,50 @@ def person_dimensions(store, tn):
             else:
                 kind = ev.kind(e, {f["item"]: row})
             rows = row_type(store.kinds, owner, f["source"])
+            item = f["item"]
+            # what the dimension's base reaches, by what it is, never by how it is spelt (D721)
+            base = reached_type(store.kinds, owner, f["source"], item, e[1]) if e[0] == "path" else None
+            identity = base and ((((store.kinds.get(base) or {}).get("attributes") or {}).get(e[2]) or {}).get("type") == "identity")
             if kind[0] == "object" and store.actor_attr(kind[1]) is not None:
                 out.append(f"{tn}.{n}.{d}")
-            elif e[0] == "path" and e[2] == "id" and (held := ev.kind(e[1], {f["item"]: row}))[0] == "object" and \
-                    store.actor_attr(held[1]) is not None:
-                out.append(f"{tn}.{n}.{d}")         # an actor's own id, `.id` of an object of an actor type (D721)
-            elif rows and identity_path(store.kinds, rows, f["item"], e):
+            elif (whole := reached_type(store.kinds, owner, f["source"], item, e)) and store.actor_attr(whole) is not None:
+                out.append(f"{tn}.{n}.{d}")         # an actor's object however reached: what a member held, a span's value, a set
+            elif base and ((e[2] == "id" and store.actor_attr(base) is not None) or identity):
+                out.append(f"{tn}.{n}.{d}")         # an actor's own id, or an identity its type declares
+            elif rows and identity_path(store.kinds, rows, item, e):
                 # an actor's identity, as `actor.id` records it (D565), on an object of the type or an observation
                 # of one of its kinds (the audit's personal data R8)
-                out.append(f"{tn}.{n}.{d}")
-            elif not rows and (past := rebase(e, f["item"], "subject" if f["source"] == "labels" else "object")) and \
-                    identity_path(store.kinds, owner, f["item"], past):
-                # one read past a span's, a transition's or an attempt's `.object`, or a label's `.subject` (D721)
                 out.append(f"{tn}.{n}.{d}")
     return sorted(out)
 
 
-def rebase(e, item, member):
-    """A path past its row's own object, `<item>.object` or a label's `<item>.subject`, read from the item instead;
-    None where it does not start there (D721)."""
-    if not isinstance(e, tuple) or e[:1] != ("path",):
+def reached_type(kinds, owner, source, item, e):
+    """The type of the objects a path from a metric's row reaches, one or many: the row's own for an object or an
+    observation; the owner for a span's, a transition's or an attempt's `.object`, and a label's or an observation's
+    `.subject`; a tracked reference's target for a span's `.value` and for what `held(<member>)` read; and each
+    reference's target on from there (D721)."""
+    def target(t, m):
+        ref = (((kinds.get(t) or {}).get("attributes") or {}).get(m) or {}).get("reference")
+        return str(ref).removesuffix("[]") if ref else None
+    if not isinstance(e, tuple):
         return None
-    if e[1] == ("name", item):
-        return ("name", item) if e[2] == member else None
-    inner = rebase(e[1], item, member)
-    return None if inner is None else ("path", inner, e[2])
+    if e == ("name", item):
+        return row_type(kinds, owner, source)
+    if e[0] == "path" and e[1] == ("name", item):
+        row = row_type(kinds, owner, source)
+        if e[2] == "object" and not row:
+            return owner
+        if e[2] == "subject" and (source == "labels" or (row and row != owner)):
+            return owner
+        if e[2] == "value" and source.startswith("intervals("):
+            return target(owner, source[len("intervals("):-1].strip())
+        return target(row, e[2]) if row else None
+    if e[0] == "call" and e[1] == ("path", ("name", item), "held") and len(e[2]) == 1 and e[2][0][:1] == ("name",):
+        return target(owner, e[2][0][1])
+    if e[0] == "path":
+        base = reached_type(kinds, owner, source, item, e[1])
+        return target(base, e[2]) if base else None
+    return None
 
 
 def row_type(kinds, owner, source):
