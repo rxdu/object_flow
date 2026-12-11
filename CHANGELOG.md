@@ -22,6 +22,7 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ### Fixed
 
+- A publish newly marking an attribute or an input personal redacts, on objects already erased, what an erasure under the new marking would: an input it newly marks in the objects' own events, and the copies their callers' events passed in and the events they caused took, where it cleared the attribute in the objects' own events alone (D735, D741).
 - A publish reports an `admit` no object's violation needs as the notice `admit_unused:<Type>.<invariant>`, but one the installed version's migration holds unchanged, as the declaration syntax promised; nothing reported it (D739).
 - The reference runner's refresh records on its event what the object held before it, so its transition row's `.held` reads it, as the core's does, where it read every member absent (D744).
 - The reference runner reads a transition's `.completes` under the installed version on each read, as the core does, where it kept what the version recording the event said, so a version recategorising a state changed the core's throughput and not the runner's (D743).

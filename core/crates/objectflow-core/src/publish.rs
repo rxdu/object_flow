@@ -10519,6 +10519,138 @@ types:
         assert_eq!(copies(&s, &laptop, "tag"), vec![]);
         assert_eq!(copies(&s, &laptop, "label"), vec![]);
     }
+    /// A publish newly marking an attribute or an input personal reaches,
+    /// on an object already erased, what an erasure under the new marking
+    /// would: the object's own events, its caller's event, whose inputs
+    /// passed the value on, and the event it caused, which took it
+    /// (`publish-and-import.md` §1, ADR-0299 decision 5, D735, D741).
+    #[test]
+    fn a_publish_redacts_a_newly_personal_value_in_its_callers_events() {
+        const CRM: &str = r#"
+module: crm
+categories: [live, closed]
+types:
+  Account:
+    description: An account.
+    tracking: record
+    attributes:
+      contact: { reference: Contact }
+    states:
+      OPEN: { category: live, description: Open. }
+      CLOSED: { category: closed, final: true, description: Closed. }
+    transitions:
+      open: { kind: initial, to: OPEN, required_inputs: [contact], description: Opens it. }
+      close: { kind: external, from: [OPEN], to: CLOSED, description: Closes it. }
+      relay:
+        kind: internal
+        from: [OPEN]
+        description: Passes an address and a memo to the contact.
+        inputs: { address: { type: string }, memo: { type: string } }
+        effect:
+          - call: { target: contact, transition: reach, inputs: { email: inputs.address, note: inputs.memo } }
+  Contact:
+    description: A contact.
+    tracking: record
+    attributes:
+      name: { type: string, optional: true, personal: true }
+      email: { type: string, optional: true }
+      channel: { reference: Channel }
+    states:
+      ACTIVE: { category: live, description: Active. }
+      GONE: { category: closed, final: true, description: Gone. }
+    transitions:
+      add: { kind: initial, to: ACTIVE, required_inputs: [channel], optional_inputs: [name], description: Adds one. }
+      leave: { kind: external, from: [ACTIVE], to: GONE, description: Leaves. }
+      reach:
+        kind: internal
+        from: [ACTIVE]
+        optional_inputs: [email]
+        inputs: { note: { type: string } }
+        only_via: [Account.relay]
+        description: Is reached, and logs the address on its channel.
+        effect:
+          - call: { target: channel, transition: log, inputs: { address: inputs.email } }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them. }
+  Channel:
+    description: A channel.
+    tracking: record
+    attributes:
+      label: { type: string }
+    states:
+      LIVE: { category: live, description: Live. }
+      SHUT: { category: closed, final: true, description: Shut. }
+    transitions:
+      make: { kind: initial, to: LIVE, required_inputs: [label], description: Makes one. }
+      shut: { kind: external, from: [LIVE], to: SHUT, description: Shuts it. }
+      log: { kind: internal, from: [LIVE], inputs: { address: { type: string } }, only_via: [Contact.reach], description: Logs an address. }
+"#;
+        let v2 = CRM
+            .replace(
+                "email: { type: string, optional: true }",
+                "email: { type: string, optional: true, personal: true }",
+            )
+            .replace(
+                "inputs: { note: { type: string } }",
+                "inputs: { note: { type: string, personal: true } }",
+            );
+        let lib = Library::load(&[("crm.yaml".into(), CRM.into())]).unwrap();
+        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+        let channel = created(&req(
+            &mut s,
+            "make",
+            ("Channel", true),
+            json!({"label": "mail"}),
+        ));
+        let contact = created(&req(
+            &mut s,
+            "add",
+            ("Contact", true),
+            json!({"name": "Ana", "channel": channel}),
+        ));
+        let account = created(&req(
+            &mut s,
+            "open",
+            ("Account", true),
+            json!({"contact": contact}),
+        ));
+        created(&req(
+            &mut s,
+            "relay",
+            (&account, false),
+            json!({"address": "ana@example.org", "memo": "rang"}),
+        ));
+        created(&req(
+            &mut s,
+            "forget",
+            (&contact, false),
+            json!({"reason": "asked"}),
+        ));
+        // erased while neither was personal, the copies stand
+        assert!(!copies(&s, &contact, "email").is_empty());
+        assert!(!copies(&s, &contact, "note").is_empty());
+        assert!(!copies(&s, &account, "address").is_empty());
+        assert!(!copies(&s, &channel, "address").is_empty());
+        published_as(&mut s, "crm", &[&v2]);
+        for (id, name) in [
+            (&contact, "email"),
+            (&contact, "note"),
+            (&account, "address"),
+            (&account, "memo"),
+            (&channel, "address"),
+        ] {
+            assert_eq!(copies(&s, id, name), vec![], "{name}");
+        }
+        let history = s.history(&contact).unwrap();
+        let redact = history.last().unwrap();
+        assert_eq!(
+            (redact.transition.as_str(), &redact.payload["redacted"]),
+            ("redact", &json!(["email", "note"]))
+        );
+        crate::store::assert_log_folds(&s, &contact);
+        crate::store::assert_log_folds(&s, &account);
+        crate::store::assert_log_folds(&s, &channel);
+    }
+
     /// An object erased while an attribute was not personal, then a
     /// version renaming the attribute into one it marks personal: the
     /// publish redacts the value it carried, records the redaction, and

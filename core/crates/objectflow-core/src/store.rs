@@ -1357,6 +1357,25 @@ fn clear_kept(
 
 /// An erased object's legacy entries, each left with the fields its kind
 /// keeps, every other replaced by absence (`storage-schema.md` §9 step 6).
+/// The inputs of a type's transition the change newly marks personal:
+/// personal by the transition under the new version, marked so or written
+/// into a personal attribute of its own, and not under the installed one
+/// (`publish-and-import.md` §1, ADR-0299).
+fn newly_personal_inputs(old_t: Option<&Type>, t: &Type, xn: &str) -> BTreeSet<String> {
+    let Some(x) = t.transition(xn) else {
+        return BTreeSet::new();
+    };
+    let was = old_t.and_then(|ot| ot.transition(xn).map(|ox| (ot, ox)));
+    x.required_inputs
+        .iter()
+        .chain(&x.optional_inputs)
+        .chain(x.inputs.iter().map(|(n, _)| n))
+        .filter(|n| crate::request::personal_by_own(t, x, n))
+        .filter(|n| !was.is_some_and(|(ot, ox)| crate::request::personal_by_own(ot, ox, n)))
+        .cloned()
+        .collect()
+}
+
 fn redact_legacy(tx: &Connection, id: &str) -> Stored<()> {
     let rows: Vec<(i64, String, String)> = {
         let mut q =
@@ -5535,17 +5554,85 @@ impl Store {
                         .is_some_and(|oa| !oa.personal)
                 })
                 .collect();
+            // and an input the change newly marks personal (ADR-0299)
+            let inputs_newly = erased
+                && t.transitions
+                    .iter()
+                    .any(|(xn, _)| !newly_personal_inputs(old_t, t, xn).is_empty());
             // redacted once every object has migrated, as publish-and-import.md
             // §1 step 5 orders them
-            if !newly.is_empty() {
+            if !newly.is_empty() || inputs_newly {
                 redactions.push((x, newly));
             }
         }
+        // the earlier versions with the installed one, which a walk along
+        // the log reads an event written under it by, made once
+        let mut with_installed: Option<BTreeMap<i64, Library>> = None;
         for (mut x, named) in redactions {
             let Some(t) = new.type_(&x.type_) else {
                 continue;
             };
             let newly: Vec<String> = named.iter().map(|(n, _)| n.clone()).collect();
+            // the copies an erasure under the new marking reaches in events:
+            // each newly personal input in the object's own, and what its
+            // callers passed into those and its own passed on to others
+            // (publish-and-import.md §1, ADR-0299)
+            let own = read_events(&tx, "object_id = ?1", &x.id)?;
+            // read as the store stands, its rows under the new version's
+            // columns, each event's step under the version that wrote it
+            let mut then = World::new(new, now).reading_from(&tx);
+            then.earlier = with_installed.get_or_insert_with(|| {
+                let mut all = (*earlier).clone();
+                all.insert(old.version, Library::clone(&old));
+                all
+            });
+            let mut taint = crate::request::Taint::default();
+            let mut inputs_redacted: BTreeSet<String> = BTreeSet::new();
+            for e in own.iter().filter(|e| e.position < publish_position) {
+                let type_ = crate::request::type_then(&own, &x.type_, e.declaration_version);
+                let attrs: BTreeSet<String> = named
+                    .iter()
+                    .map(|(_, was)| then.named_under(e.declaration_version, &type_, was))
+                    .collect();
+                let fresh = newly_personal_inputs(old.type_(&x.type_), t, &e.transition);
+                let tainted: BTreeSet<String> = e.payload["inputs"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(k, _)| k)
+                    .filter(|k| attrs.contains(*k) || fresh.contains(*k))
+                    .cloned()
+                    .collect();
+                for k in tainted.iter().filter(|k| fresh.contains(*k)) {
+                    taint.inputs.push((e.position, k.clone()));
+                    inputs_redacted.insert(k.clone());
+                }
+                let holding: BTreeSet<String> = attrs
+                    .iter()
+                    .filter(|a| {
+                        e.payload["wrote"]
+                            .get(a.as_str())
+                            .is_some_and(|v| !v.is_null())
+                    })
+                    .cloned()
+                    .collect();
+                if tainted.is_empty() && holding.is_empty() {
+                    continue;
+                }
+                crate::request::walk_down(&then, &mut taint, e, &tainted, &holding)
+                    .map_err(StoreError::from)?;
+                crate::request::caller_taint(&then, &mut taint, e, tainted)
+                    .map_err(StoreError::from)?;
+            }
+            drop(then);
+            if newly.is_empty() && inputs_redacted.is_empty() {
+                continue;
+            }
+            let mut names: Vec<String> = newly.clone();
+            names.extend(inputs_redacted.into_iter().filter(|k| !newly.contains(k)));
+            change_set.redacted_inputs.extend(taint.inputs);
+            change_set.redacted_entries.extend(taint.entries);
+            change_set.redacted_writes.extend(taint.writes);
             let position = alloc.position();
             positions.push(position);
             let was = x.attrs.clone();
@@ -5592,7 +5679,7 @@ impl Store {
                 "erased",
                 new.version,
                 new.version,
-                crate::world::with_wrote(serde_json::json!({ "redacted": newly }), wrote),
+                crate::world::with_wrote(serde_json::json!({ "redacted": names }), wrote),
             )?;
             // a migration is caused by the publish's event (DESIGN.md §5.9)
             let event = Event {

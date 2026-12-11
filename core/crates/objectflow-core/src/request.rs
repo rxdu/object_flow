@@ -2781,9 +2781,11 @@ fn take_unwound(
                 .iter()
                 .map(|a| ctx.work.named_under(e.declaration_version, &was, a))
                 .collect();
-            walk_down(ctx, e, &tainted, &held_then)?;
+            let mut taint = Taint::default();
+            walk_down(&ctx.work, &mut taint, e, &tainted, &held_then)?;
             // and the callers that passed one on (§9 step 3)
-            caller_taint(ctx, e, tainted)?;
+            caller_taint(&ctx.work, &mut taint, e, tainted)?;
+            ctx.taken(taint);
         }
         // every other object whose value it redacted gets an event
         // (DESIGN.md §8)
@@ -3150,6 +3152,29 @@ pub(crate) fn external_text(v: &Value) -> Option<String> {
     }
 }
 
+/// What an erasure's walks along the log redact and clear, which a publish
+/// redacting a newly personal value walks too (`storage-schema.md` §9 steps
+/// 3 and 12, ADR-0299): each event's input, entry's field and write, by its
+/// position, and each object's attribute still holding what flowed in.
+#[derive(Default)]
+pub(crate) struct Taint {
+    pub(crate) inputs: Vec<(i64, String)>,
+    pub(crate) entries: Vec<(i64, String, usize, String)>,
+    pub(crate) writes: Vec<(i64, String)>,
+    pub(crate) cleared: Vec<(String, String, i64)>,
+}
+
+impl Ctx<'_> {
+    /// What an erasure's walks found, redacted and cleared with the
+    /// request.
+    fn taken(&mut self, taint: Taint) {
+        self.redacted_inputs.extend(taint.inputs);
+        self.redacted_entries.extend(taint.entries);
+        self.redacted_writes.extend(taint.writes);
+        self.cleared.extend(taint.cleared);
+    }
+}
+
 /// The callers that passed a personal value on (`storage-schema.md` §9 step
 /// 3): up an event's cause chain, each caller's inputs that the step taking
 /// the event's transition mapped into one of its tainted inputs, redacted in
@@ -3158,32 +3183,33 @@ pub(crate) fn external_text(v: &Value) -> Option<String> {
 /// inferred, so two calls of one transition name on different types taint
 /// both, which redacts more and never less; each step read as the version
 /// its caller's event was written under declared it.
-fn caller_taint(
-    ctx: &mut Ctx<'_>,
+pub(crate) fn caller_taint(
+    work: &World<'_>,
+    out: &mut Taint,
     from: &Event,
     mut tainted: BTreeSet<String>,
 ) -> Result<(), NotRun> {
     let mut callee = from.clone();
     while !tainted.is_empty() {
         let Some(caller) = (match callee.cause {
-            Some(c) => ctx.work.event_at(c)?,
+            Some(c) => work.event_at(c)?,
             None => None,
         }) else {
             break;
         };
-        let Some(co) = ctx.work.get(&caller.object_id)? else {
+        let Some(co) = work.get(&caller.object_id)? else {
             break;
         };
         let version = written_under(&caller);
-        let lib = ctx.work.library_at(version);
+        let lib = work.library_at(version);
         let Some((ct, cx)) = lib
-            .type_(&object_type_then(&ctx.work, co, version)?)
+            .type_(&object_type_then(work, co, version)?)
             .and_then(|t| t.transition(&caller.transition).map(|x| (t, x)))
         else {
             break;
         };
-        let callee_type = match ctx.work.get(&callee.object_id)? {
-            Some(o) => Some(object_type_then(&ctx.work, o, written_under(&callee))?),
+        let callee_type = match work.get(&callee.object_id)? {
+            Some(o) => Some(object_type_then(work, o, written_under(&callee))?),
             None => None,
         };
         let mut passed = BTreeSet::new();
@@ -3204,7 +3230,7 @@ fn caller_taint(
         let recorded = caller.payload["inputs"].as_object();
         for n in &passed {
             if recorded.is_some_and(|r| r.contains_key(n)) {
-                ctx.redacted_inputs.push((caller.position, n.clone()));
+                out.inputs.push((caller.position, n.clone()));
             }
         }
         // an entry's field the callee took from the entry an each made it
@@ -3218,7 +3244,7 @@ fn caller_taint(
         {
             for f in &tainted {
                 if !named.contains(f) && entry.contains_key(f) {
-                    ctx.redacted_entries.push((
+                    out.entries.push((
                         caller.position,
                         list.clone(),
                         usize::try_from(n).unwrap_or(usize::MAX),
@@ -3241,8 +3267,9 @@ fn caller_taint(
 /// lists; each personal attribute such an input writes cleared on the object
 /// while the object still holds what flowed in, its last write being that
 /// event; and so on down.
-fn walk_down(
-    ctx: &mut Ctx<'_>,
+pub(crate) fn walk_down(
+    work: &World<'_>,
+    out: &mut Taint,
     from: &Event,
     tainted: &BTreeSet<String>,
     holding: &BTreeSet<String>,
@@ -3252,31 +3279,30 @@ fn walk_down(
     // or removed, or a move left behind under another name; its inputs and
     // the attributes it read named as that version named them
     let version = written_under(from);
-    let Some(fo) = ctx.work.get(&from.object_id)? else {
+    let Some(fo) = work.get(&from.object_id)? else {
         return Ok(());
     };
-    let lib = ctx.work.library_at(version);
+    let lib = work.library_at(version);
     let Some((ft, fx)) = lib
-        .type_(&object_type_then(&ctx.work, fo, version)?)
+        .type_(&object_type_then(work, fo, version)?)
         .and_then(|t| t.transition(&from.transition).map(|x| (t, x)))
     else {
         return Ok(());
     };
-    let caused: Vec<Event> = ctx
-        .work
+    let caused: Vec<Event> = work
         .caused_by(from.position)?
         .into_iter()
         .filter(|f| f.object_id != from.object_id)
         .collect();
     for f in caused {
-        let Some(p) = ctx.work.get(&f.object_id)? else {
+        let Some(p) = work.get(&f.object_id)? else {
             continue;
         };
-        ctx.work.parts(p)?;
+        work.parts(p)?;
         let p = p.clone();
         let under = written_under(&f);
-        let then = object_type_then(&ctx.work, &p, under)?;
-        let Some(pt) = ctx.work.type_at(under, &then) else {
+        let then = object_type_then(work, &p, under)?;
+        let Some(pt) = work.type_at(under, &then) else {
             continue;
         };
         let Some(px) = pt.transition(&f.transition) else {
@@ -3295,20 +3321,19 @@ fn walk_down(
         // each attribute the installed version declares, by the name `under`
         // gave it, so the row and the write index, which hold installed
         // names, are read by what the step wrote
-        let installed: BTreeMap<String, String> = ctx
-            .work
+        let installed: BTreeMap<String, String> = work
             .lib
             .type_(&p.type_)
             .into_iter()
             .flat_map(|t| t.attributes.iter())
-            .map(|(a, _)| (ctx.work.named_under(under, &then, a), a.clone()))
+            .map(|(a, _)| (work.named_under(under, &then, a), a.clone()))
             .collect();
         let recorded = f.payload["inputs"].as_object();
         let mut next_inputs = BTreeSet::new();
         let mut next_holding = BTreeSet::new();
         for n in &passed {
             if recorded.is_some_and(|r| r.contains_key(n)) {
-                ctx.redacted_inputs.push((f.position, n.clone()));
+                out.inputs.push((f.position, n.clone()));
             }
             next_inputs.insert(n.clone());
             for a in attributes_written(pt, px, n) {
@@ -3319,18 +3344,18 @@ fn walk_down(
                 // which a later version may have renamed or dropped
                 // (ADR-0209 decision 2)
                 if f.payload["wrote"].get(&a).is_some_and(|v| !v.is_null()) {
-                    ctx.redacted_writes.push((f.position, a.clone()));
+                    out.writes.push((f.position, a.clone()));
                 }
                 if let Some(now) = installed.get(&a)
                     && p.held_parts()?.writes.get(now.as_str()) == Some(&f.position)
                 {
-                    ctx.cleared.push((p.id.clone(), now.clone(), f.position));
+                    out.cleared.push((p.id.clone(), now.clone(), f.position));
                 }
                 next_holding.insert(a);
             }
         }
         if !next_inputs.is_empty() {
-            walk_down(ctx, &f, &next_inputs, &next_holding)?;
+            walk_down(work, out, &f, &next_inputs, &next_holding)?;
         }
     }
     Ok(())
