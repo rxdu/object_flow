@@ -437,6 +437,19 @@ impl Drop for Scan<'_> {
     }
 }
 
+/// An attribute a value ends up in (`World::ends_of`).
+#[derive(Clone, Debug)]
+pub(crate) struct End {
+    /// What the last version it held it under names it.
+    pub name: String,
+    /// The version that no longer holds it, none where the installed one
+    /// does.
+    pub until: Option<i64>,
+    /// The column or side table that version kept it in: one it dropped by
+    /// its name, and one whose type it changed with the version before.
+    pub kept: Option<(String, Option<i64>)>,
+}
+
 /// No earlier version's library: a store with one version, or a world
 /// built without them.
 static NO_EARLIER: BTreeMap<i64, Library> = BTreeMap::new();
@@ -527,6 +540,28 @@ pub fn whole_log_reads() -> u64 {
 /// How many times this thread has read a type's objects whole.
 pub fn whole_type_reads(type_: &str) -> u64 {
     WHOLE_TYPE_READS.with(|n| n.borrow().get(type_).copied().unwrap_or(0))
+}
+
+/// Whether a version keeps what an attribute held under the one before: it
+/// is of the same type, or of one whose values the version carries.
+fn kept_by(
+    version: &Library,
+    was: &crate::model::Attribute,
+    now: &crate::model::Attribute,
+) -> bool {
+    was.declared == now.declared && was.many == now.many
+        || crate::publish::carries(&version.migration, was, now)
+}
+
+/// What an object given no value of an attribute holds of it, where that is
+/// not absence: a set is empty and a counter zero, neither ever absent
+/// (`flow-format.md` §4.3, §4.14).
+pub(crate) fn never_absent(a: &crate::model::Attribute) -> Option<Value> {
+    if a.stored_set() {
+        return Some(Value::Set(Vec::new()));
+    }
+    matches!(&a.declared, crate::model::Declared::Scalar(s) if s == "counter")
+        .then_some(Value::Int(0))
 }
 
 /// Each attribute whose value differs between two of an object's states,
@@ -959,35 +994,228 @@ impl<'l> World<'l> {
     ) -> String {
         let mut name = attribute.to_string();
         for k in (version + 1..=from).rev() {
-            let Some(lib) = (if k == self.lib.version {
-                Some(self.lib)
-            } else {
-                self.earlier.get(&k)
-            }) else {
+            let Some(lib) = self.migrating(k) else {
                 continue;
             };
-            let m = &lib.migration;
-            if m.renamed_attributes.is_empty() && m.moved_types.is_empty() {
-                continue;
-            }
             let was = crate::request::type_then(moves, current, k - 1);
             let is = crate::request::type_then(moves, current, k);
             let before = if was == is {
-                m.renamed_attributes
-                    .iter()
-                    .find(|(t, _, to)| lib.is_a(&is, t) && *to == name)
-                    .map(|(_, from, _)| from.clone())
+                lib.renamed_from(&is, &name)
             } else {
-                lib.renamed_by_move(
-                    self.earlier.get(&(k - 1)).and_then(|l| l.type_(&was)),
-                    &is,
-                    &name,
-                )
-                .map(str::to_string)
+                let left = self.earlier.get(&(k - 1)).and_then(|l| l.type_(&was));
+                lib.renamed_by_move(left, &is, &name).unwrap_or(&name)
             };
-            name = before.unwrap_or(name);
+            name = before.to_string();
         }
         name
+    }
+
+    /// The attribute an earlier version declared whose value one of an
+    /// object's holds, named as the version `from` names it: as
+    /// `named_between`, but a move's copy is read as what it copies, and
+    /// what a move gives by no name, or a version since dropped, added or
+    /// changed the type of, is none's.
+    pub(crate) fn source_between(
+        &self,
+        version: i64,
+        from: i64,
+        current: &str,
+        moves: &[Event],
+        attribute: &str,
+    ) -> Option<String> {
+        let then = |k: i64| {
+            let is = crate::request::type_then(moves, current, k);
+            self.type_at(k, &is)
+        };
+        let mut name = attribute;
+        for k in (version + 1..=from).rev() {
+            let (before, now) = (then(k - 1)?, then(k)?);
+            let lib = self.library_at(k);
+            let moved = before.name != now.name;
+            let source = if moved {
+                lib.migration.came_from(&before.name, &now.name, name)?
+            } else {
+                lib.renamed_from(&now.name, name)
+            };
+            let held = before.attribute(source)?;
+            if !moved && !now.attribute(name).is_some_and(|a| kept_by(lib, held, a)) {
+                return None;
+            }
+            name = source;
+        }
+        Some(name.to_string())
+    }
+
+    /// Every attribute of the type an object was of under the version given
+    /// that was personal under it, under one of the other versions given or
+    /// under the installed one, whatever each named it.
+    pub(crate) fn personal_of(
+        &self,
+        version: i64,
+        others: &std::collections::BTreeSet<i64>,
+        current: &str,
+        moves: &[Event],
+    ) -> std::collections::BTreeSet<String> {
+        let then = |v: i64| self.type_at(v, &crate::request::type_then(moves, current, v));
+        let Some(t) = then(version) else {
+            return std::collections::BTreeSet::new();
+        };
+        // each attribute a later version marks, by the name this one gave it
+        let later: std::collections::BTreeSet<String> = others
+            .iter()
+            .copied()
+            .chain([self.lib.version])
+            .filter(|v| *v > version)
+            .filter_map(|v| Some((v, then(v)?)))
+            .flat_map(|(v, lt)| lt.attributes.iter().map(move |(n, a)| (v, n, a)))
+            .filter(|(_, _, a)| a.personal)
+            .map(|(v, n, _)| self.named_between(version, v, current, moves, n))
+            .collect();
+        let earlier = |n: &str| {
+            others.iter().filter(|v| **v < version).any(|&v| {
+                let was = self.named_between(v, version, current, moves, n);
+                then(v)
+                    .and_then(|et| et.attribute(&was))
+                    .is_some_and(|a| a.personal)
+            })
+        };
+        t.attributes
+            .iter()
+            .filter(|(n, a)| a.personal || later.contains(n) || earlier(n))
+            .map(|(n, _)| n.clone())
+            .collect()
+    }
+
+    /// Every name what the store keeps of an attribute beside the object's
+    /// row, its intervals and a column a version dropped or set aside, has
+    /// stood under, from the one the version given gave it: each later
+    /// version's rename carries it, and one that moved the object leaves it
+    /// as it was.
+    pub(crate) fn names_since(
+        &self,
+        version: i64,
+        current: &str,
+        moves: &[Event],
+        attribute: &str,
+    ) -> std::collections::BTreeSet<String> {
+        let mut name = attribute.to_string();
+        let mut names = std::collections::BTreeSet::from([name.clone()]);
+        for k in version + 1..=self.lib.version {
+            let Some(lib) = self.migrating(k) else {
+                continue;
+            };
+            let is = crate::request::type_then(moves, current, k);
+            if crate::request::type_then(moves, current, k - 1) != is {
+                continue;
+            }
+            let renamed = &lib.migration.renamed_attributes;
+            if let Some((_, _, to)) = renamed
+                .iter()
+                .find(|(t, from, _)| lib.is_a(&is, t) && *from == name)
+            {
+                name.clone_from(to);
+                names.insert(name.clone());
+            }
+        }
+        names
+    }
+
+    /// Where a value an attribute held of an object of the type `current`
+    /// stands, the attribute named as the version given named it: the
+    /// attributes the installed version holds it in, and each that held it
+    /// until a version dropped it, changed its type, or moved the object
+    /// without it.
+    pub(crate) fn ends_of(
+        &self,
+        version: i64,
+        current: &str,
+        moves: &[Event],
+        attribute: &str,
+    ) -> Vec<End> {
+        let then = |k: i64| crate::request::type_then(moves, current, k);
+        let mut held = std::collections::BTreeSet::from([attribute.to_string()]);
+        let mut ended: Vec<End> = Vec::new();
+        for k in version + 1..=self.lib.version {
+            let lib = self.library_at(k);
+            let (was, is) = (then(k - 1), then(k));
+            let (Some(before), Some(now)) = (self.type_at(k - 1, &was), lib.type_(&is)) else {
+                continue;
+            };
+            let mut next = std::collections::BTreeSet::new();
+            if was != is {
+                // its row is made anew in the other type's table
+                for e in &mut ended {
+                    e.kept = None;
+                }
+                for n in held {
+                    let given =
+                        now.attributes.iter().map(|(to, _)| to).filter(|to| {
+                            lib.migration.came_from(&was, &is, to) == Some(n.as_str())
+                        });
+                    let before = next.len();
+                    next.extend(given.cloned());
+                    if next.len() == before {
+                        ended.push(End {
+                            name: n,
+                            until: Some(k),
+                            kept: None,
+                        });
+                    }
+                }
+            } else {
+                // what a version dropped is set aside where a later one gives
+                // its name to an attribute of its own
+                for e in &mut ended {
+                    if let (Some(until), Some((name, aside @ None))) = (e.until, &mut e.kept)
+                        && before.attribute(name).is_none()
+                        && now.attribute(name).is_some()
+                    {
+                        *aside = Some(until - 1);
+                    }
+                }
+                for n in held {
+                    let to = lib
+                        .migration
+                        .renamed_attributes
+                        .iter()
+                        .find(|(t, from, _)| lib.is_a(&is, t) && *from == n)
+                        .map_or_else(|| n.clone(), |(_, _, to)| to.clone());
+                    let declared = now.attribute(&to);
+                    if before
+                        .attribute(&n)
+                        .zip(declared)
+                        .is_some_and(|(a, b)| kept_by(lib, a, b))
+                    {
+                        next.insert(to);
+                    } else {
+                        let kept = Some((to, declared.map(|_| k - 1)));
+                        ended.push(End {
+                            name: n,
+                            until: Some(k),
+                            kept,
+                        });
+                    }
+                }
+            }
+            held = next;
+        }
+        ended.extend(held.into_iter().map(|name| End {
+            name,
+            until: None,
+            kept: None,
+        }));
+        ended
+    }
+
+    /// The version given, where it renames an attribute or moves a type.
+    fn migrating(&self, version: i64) -> Option<&Library> {
+        let lib = if version == self.lib.version {
+            self.lib
+        } else {
+            self.earlier.get(&version)?
+        };
+        let m = &lib.migration;
+        (!m.renamed_attributes.is_empty() || !m.moved_types.is_empty()).then_some(lib)
     }
 
     /// A world that reads its log and its objects through the connection

@@ -2033,12 +2033,39 @@ fn personal_inputs(kinds: &Obj, tn: &str, x: &Value) -> BTreeSet<String> {
         if matches!(step.kind, "assign" | "add") {
             let body = &step.st[step.kind];
             if personal(&body.get("location").map(py_str).unwrap_or_default()) {
-                let read = input_reads(&body.get("expr").map(py_str).unwrap_or_default());
-                out.extend(read.intersection(&took).cloned());
+                for text in sources_of(x, &step.path, body.get("expr")) {
+                    out.extend(input_reads(&text).intersection(&took).cloned());
+                }
             }
         }
     }
     out
+}
+
+/// An expression of an effect's step, and each array a loop around the step
+/// takes the item it reads from, whose value it carries too (the model's
+/// check 10).
+fn sources_of(x: &Value, path: &[Seg], expr: Option<&Value>) -> Vec<String> {
+    let mut texts = vec![expr.map(py_str).unwrap_or_default()];
+    let mut loops = Vec::new();
+    let mut steps = list(x, "effect");
+    for seg in path.iter().step_by(3) {
+        let Seg::Index(i) = seg else { break };
+        let Some(body) = steps.get(*i).and_then(|st| st.get("foreach")) else {
+            break;
+        };
+        loops.push(body);
+        steps = list(body, "steps");
+    }
+    for body in loops.into_iter().rev() {
+        let item = body.get("item").map(py_str).unwrap_or_default();
+        if let Some(array) = body.get("array")
+            && texts.iter().any(|t| reads(t).contains(&item))
+        {
+            texts.push(py_str(array));
+        }
+    }
+    texts
 }
 
 /// An argument a transition or a cascade clause passes: its expression, its
@@ -2144,7 +2171,8 @@ impl Personal<'_> {
         })
     }
 
-    /// Each argument a transition passes by a `call` or a `create`.
+    /// Each argument a transition passes by a `call` or a `create`, and each
+    /// loop's array it takes an item of, as one more.
     fn passes(&self, tn: &str, x: &Value) -> Vec<Passed> {
         let t = self.kinds.get(tn).unwrap_or(&super::doc::NULL);
         let mut out = Vec::new();
@@ -2161,14 +2189,16 @@ impl Personal<'_> {
             };
             let ct = body.get("transition").map(py_str).unwrap_or_default();
             for (j, e) in obj(body, "inputs") {
-                out.push((
-                    py_str(e),
-                    env.clone(),
-                    k.clone(),
-                    ct.clone(),
-                    j.clone(),
-                    ext(segs!["effect"], step.path.clone()),
-                ));
+                for text in sources_of(x, &step.path, Some(e)) {
+                    out.push((
+                        text,
+                        env.clone(),
+                        k.clone(),
+                        ct.clone(),
+                        j.clone(),
+                        ext(segs!["effect"], step.path.clone()),
+                    ));
+                }
             }
         }
         out
@@ -2258,7 +2288,9 @@ impl Personal<'_> {
             }
             let body = &step.st[step.kind];
             let loc = body.get("location").map(py_str).unwrap_or_default();
-            if input_reads(&body.get("expr").map(py_str).unwrap_or_default()).contains(j)
+            if sources_of(x, &step.path, body.get("expr"))
+                .iter()
+                .any(|text| input_reads(text).contains(j))
                 && attrs.contains_key(&loc)
                 && !self.personal(k, &loc)
             {
@@ -2329,8 +2361,10 @@ fn personal_errors(doc: &Value, library: &Obj) -> Found {
                     continue;
                 }
                 let env = binders(&kinds, &tn, x, &step.path);
-                let expr = body.get("expr").map(py_str).unwrap_or_default();
-                if let Some(carried) = check.why(&tn, Some(x), &expr, &env, &inputs, &none) {
+                let carried = sources_of(x, &step.path, body.get("expr"))
+                    .iter()
+                    .find_map(|text| check.why(&tn, Some(x), text, &env, &inputs, &none));
+                if let Some(carried) = carried {
                     out.push(finding(
                         ext(&base, ext(segs!["effect"], step.path.clone())),
                         "names",

@@ -5516,6 +5516,455 @@ def test_a_standing_admission_covers_only_the_invariant_it_admitted_alike(tee):
     alike(tee)
 
 
+# contacts in a group, which notes the name one tells it, and an item of the
+# group's, each type with a rule
+GROUPED = """module: crm
+categories: [live, closed]
+enumerations:
+  Name: [ANA]
+types:
+  Contact:
+    description: A contact.
+    tracking: record
+    attributes:
+      name: { type: Name, optional: true, personal: true, indexed: true }
+      nick: { type: string, optional: true, personal: true }
+      group: { reference: Group, optional: true, opposite: members }
+    states:
+      ACTIVE: { category: live, description: Active. }
+      GONE: { category: closed, final: true, description: Gone. }
+    derived_attributes:
+      known: { expression: name is not null, description: Whether it is named. }
+      told: { expression: known, description: Whether it is known. }
+    invariants:
+      rule: { description: A rule., expression: 'CONTACT' }
+    transitions:
+      add: { kind: initial, to: ACTIVE, optional_inputs: [name, nick, group], description: Adds one. }
+      tell: { kind: internal, from: [ACTIVE], description: Tells its group its name., effect: [ { call: { target: group, transition: note, inputs: { who: name } } } ] }
+      leave: { kind: external, from: [ACTIVE], to: GONE, description: Leaves. }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them. }
+  Group:
+    description: A group.
+    tracking: record
+    attributes:
+      label: { type: string }
+      owner: { reference: Contact, optional: true }
+      members: { reference: 'Contact[]', opposite: group }
+      last: { type: Name, optional: true, personal: true }
+    states:
+      ACTIVE: { category: live, description: Active. }
+      IDLE: { category: live, REQUIRED description: Idle. }
+      GONE: { category: closed, final: true, description: Gone. }
+    invariants:
+      rule: { description: A rule., expression: 'GROUP' }
+    conditions:
+      noted: { description: It was told a name., expression: last is not null, remedy: self_serviceable }
+    transitions:
+      add: { kind: initial, to: ACTIVE, required_inputs: [label], description: Adds one. }
+      note: { kind: internal, from: [ACTIVE], inputs: { who: { type: Name } }, only_via: [Contact.tell], description: Notes a name., effect: [ { assign: { location: last, expr: inputs.who } } ] }
+      own: { kind: internal, from: [ACTIVE], required_inputs: [owner], description: Gives it an owner. }
+      relabel: { kind: internal, from: [ACTIVE, IDLE], required_inputs: [label], description: Labels it again. }
+      rest: { kind: external, from: [ACTIVE], to: IDLE, guards: { noted: deny }, description: Rests. }
+      leave: { kind: external, from: [IDLE], to: GONE, description: Leaves. }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets it. }
+  Item:
+    description: An item.
+    tracking: record
+    attributes:
+      group: { reference: Group }
+    states:
+      ACTIVE: { category: live, description: Active. }
+      GONE: { category: closed, final: true, description: Gone. }
+    invariants:
+      rule: { description: A rule., expression: 'ITEM' }
+    transitions:
+      add: { kind: initial, to: ACTIVE, required_inputs: [group], description: Adds one. }
+      leave: { kind: external, from: [ACTIVE], to: GONE, description: Leaves. }
+"""
+
+# each rule that breaks where a contact's name is erased: the placeholder of
+# `GROUPED` it takes, and the rule
+RULES = {
+    "its own": (
+        "CONTACT", "name is not null"),
+    "its own, by this": (
+        "CONTACT", "this.name is not null"),
+    "a derived attribute": (
+        "CONTACT", "known"),
+    "a derived attribute of one": (
+        "CONTACT", "told"),
+    "a reference": (
+        "GROUP", "owner is null or owner.name is not null"),
+    "a reference's derived attribute": (
+        "GROUP", "owner is null or owner.told"),
+    "each member": (
+        "GROUP", "all(c in members: c.name is not null)"),
+    "a count of members": (
+        "GROUP",
+        "count(c in members) == count(c in members where c.name "
+        "is not null)"),
+    "another contact's": (
+        "CONTACT",
+        "none(c in Contact where c.group == group and (c.name is "
+        "null) != (name is null))"),
+    "two references": (
+        "ITEM",
+        "group.owner is null or group.owner.name is not null"),
+    "a reference's members": (
+        "ITEM", "all(c in group.members: c.name is not null)"),
+    "a copy": (
+        "GROUP", "state != IDLE or last is not null"),
+    "a copy's interval": (
+        "GROUP",
+        "state != IDLE or any(i in this.intervals(last) where "
+        "i.value is not null)"),
+    "a reference's copy": (
+        "ITEM",
+        "group.state != Group.IDLE or group.last is not null"),
+    "a state's requirement": (
+        "REQUIRED ", "required_attributes: [last], "),
+}
+
+
+def _ruled(case: str, also: str = "") -> str:
+    """`GROUPED` with one rule in its place, or that rule with more, and the
+    rest holding."""
+    at, rule = RULES[case]
+    if also:
+        rule = rule.replace("[last]", "[label, last]") if at == "REQUIRED " \
+            else f"({rule}) and {also}"
+    text = GROUPED.replace(at, rule)
+    for other in ("CONTACT", "GROUP", "ITEM"):
+        if other != at:
+            text = text.replace(other, "1 == 1")
+    return text.replace("REQUIRED ", "")
+
+
+@pytest.mark.parametrize("publishes", [False, True])
+@pytest.mark.parametrize("case", RULES)
+def test_an_erasure_admits_each_rule_it_breaks_alike(tee, case, publishes):
+    """An erasure, or the publish that completes one, admits each rule it
+    breaks on the object it fails on, however the rule reads what was
+    erased, on both runners (DESIGN.md §8), as the next version, which
+    changes the rule, notes the admission discharged."""
+    text = _ruled(case)
+    mark = "name: { type: Name, optional: true, personal: true, "
+    unmarked = text.replace(mark, "name: { type: Name, optional: true, ")
+    assert unmarked != text
+    load(tee, "crm", unmarked if publishes else text)
+
+    def took(oid: str, xn: str, **inputs) -> None:
+        v = tee.post("/v1/request", {"transition": xn, "actor": OP,
+                                     "object_id": oid, "inputs": inputs})
+        assert v["kind"] == "satisfied", v
+
+    group = made(tee, "Group", "add", label="x")
+    ana, bo = (made(tee, "Contact", "add", name="ANA", nick="a", group=group)
+               for _ in range(2))
+    item = made(tee, "Item", "add", group=group)
+    took(group, "own", owner=ana)
+    took(ana, "tell")
+    took(group, "rest")
+    took(bo, "leave")
+    tee.found.clear()
+    took(ana, "forget", reason="asked")
+    if publishes:
+        approved(tee, dry_run(tee, {"crm": text})[0])
+    for oid in (ana, bo, group, item):
+        tee.post("/v1/history", {"actor": OP, "id": oid})
+    took(group, "relabel", label="y")
+    _c, codes = dry_run(tee, {"crm": _ruled(case, "2 == 2")})
+    assert any(c.startswith("discharged:") for c in codes), codes
+    alike(tee)
+
+
+# a person, each of whose attributes a version drops and a later one adds, a
+# rule of the person's, and another type
+LAPSED = """module: crm
+categories: [live, closed]
+enumerations: { Tier: [GOLD, SILVER] }
+types:
+  Person:
+    description: A person.
+    tracking: record
+    attributes:
+      name: { type: string }
+      nick: { type: string, optional: true }
+      tier: { type: Tier, optional: true }
+      tags: { type: "string[]", optional: true }
+    states:
+      ON: { category: live, description: On. }
+      OFF: { category: closed, final: true, description: Off. }
+    invariants:
+      rule: { description: A rule., expression: 'RULE' }
+    transitions:
+      join: { kind: initial, to: ON, required_inputs: [name], optional_inputs: [nick, tier, tags], description: Joins. }
+      leave: { kind: external, from: [ON], to: OFF, description: Leaves. }
+    metrics:
+      tiers: { description: Spans by tier., source: intervals(tier), item: i, dimensions: { held: i.value }, expression: count() }
+  Note:
+    description: A note.
+    tracking: record
+    attributes:
+      text: { type: string }
+    states:
+      ON: { category: live, description: On. }
+      OFF: { category: closed, final: true, description: Off. }
+    transitions:
+      write: { kind: initial, to: ON, required_inputs: [text], description: Writes one. }
+      shelve: { kind: external, from: [ON], to: OFF, description: Shelves it. }
+"""
+
+
+def _edited(text: str, *edits: tuple[str, str], migration: str = "") -> str:
+    for old, new in edits:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    return text + (f"migration:\n  description: A change.\n{migration}"
+                   if migration else "")
+
+
+def _lapsed(*edits: tuple[str, str], rule: str = "1 == 1",
+            migration: str = "") -> str:
+    return _edited(LAPSED.replace("RULE", rule), *edits, migration=migration)
+
+
+NICK = ("      nick: { type: string, optional: true }\n", "")
+TIER = ("      tier: { type: Tier, optional: true }\n", "")
+TAGS = ("      tags: { type: \"string[]\", optional: true }\n", "")
+NO_NICK = _lapsed(NICK, ("[nick, tier, tags]", "[tier, tags]"))
+NO_TIER = _edited(
+    _lapsed(TIER, ("[nick, tier, tags]", "[nick, tags]")).split(
+        "    metrics:")[0] + LAPSED[LAPSED.index("  Note:"):])
+NO_TAGS = _lapsed(TAGS, ("[nick, tier, tags]", "[nick, tier]"))
+NO_NOTE = _edited(LAPSED[:LAPSED.index("  Note:")].replace("RULE", "1 == 1"),
+                  migration="  retired_types: { Note: Notes are no longer "
+                            "kept. }\n")
+
+
+def _typed(attribute: tuple[str, str], type_: str) -> tuple[str, str]:
+    name = attribute[0].split(":")[0]
+    return attribute[0], f"{name}: {{ type: {type_}, optional: true }}\n"
+
+
+# each case: the versions published, and a code the last one's report names,
+# or none
+AGAIN = {
+    "a string": ([NO_NICK, _lapsed()], None),
+    "a rule it keeps": ([NO_NICK, _lapsed(rule="nick is null")], None),
+    "a rule it breaks": ([NO_NICK, _lapsed(rule="nick is not null")],
+                         "invariant:Person.rule"),
+    "unique": ([NO_NICK, _lapsed(_typed(NICK, "string, unique: true"))], None),
+    "as an integer": ([NO_NICK, _lapsed(_typed(NICK, "int"))], None),
+    "renamed into it": ([NO_NICK, _edited(
+        NO_NICK, ("      name: { type: string }\n      tier",
+                  "      nick: { type: string }\n      tier"),
+        ("required_inputs: [name], o", "required_inputs: [nick], o"),
+        migration="  renamed_attributes:\n    Person: { name: nick }\n")], None),
+    "tracked": ([NO_TIER, _lapsed()], None),
+    "tracked, backfilled": ([NO_TIER, _lapsed(
+        migration="  backfill:\n    Person: { tier: Tier.SILVER }\n")],
+        "mapping:backfill:Person.tier"),
+    "a set": ([NO_TAGS, _lapsed(rule='not ("a" in tags)')], None),
+    "a set of integers": ([NO_TAGS, _lapsed(_typed(TAGS, '"int[]"'))], None),
+    "one in a set's place": ([NO_TAGS, _lapsed(_typed(TAGS, "string"))], None),
+    "twice": ([NO_NICK, _lapsed(), NO_NICK, _lapsed()], None),
+    "a type": ([NO_NOTE, _lapsed()], "gained:Note.shelve"),
+    "a type, with more": ([NO_NOTE, _lapsed(
+        ("      text: { type: string }\n", "      text: { type: string }\n"
+         "      more: { type: int, optional: true }\n"))],
+        "gained:Note.shelve"),
+}
+
+
+@pytest.mark.parametrize("case", AGAIN)
+def test_what_a_version_adds_again_starts_absent_alike(tee, case):
+    """An attribute a version adds under a name an earlier one dropped
+    starts absent, its objects' values of it and their intervals kept for
+    history alone, and its rules are judged so, on both runners
+    (storage-schema.md §10, F2)."""
+    published, code = AGAIN[case]
+    load(tee, "crm", _lapsed())
+    ids = [made(tee, "Person", "join", name="x", nick="n", tier="GOLD",
+                tags=["a", "b"]),
+           made(tee, "Person", "join", name="y", nick="n"),
+           made(tee, "Note", "write", text="t")]
+    for text in published:
+        tee.post("/sandbox/clock", {"advance": "1 min"})
+        c, codes = dry_run(tee, {"crm": text})
+        if code != "invariant:Person.rule" or text != published[-1]:
+            approved(tee, c)
+    if code:
+        assert code in codes, codes
+    for oid in ids:
+        tee.post("/v1/get", {"id": oid})
+        tee.post("/v1/history", {"actor": OP, "id": oid})
+    if "tiers:" in published[-1]:
+        tee.post("/v1/metric", {"actor": OP, "name": "Person.tiers",
+                                "keep": ["held"]})
+    alike(tee)
+
+
+# a desk with a tier, the post a version moves it to, which has none, and the
+# post as a later version gives it one
+DESKS = """module: crm
+categories: [live, closed]
+enumerations: { Tier: [GOLD, SILVER] }
+types:
+  Desk:
+    description: A desk.
+    tracking: record
+    attributes:
+      name: { type: string }
+      tier: { type: Tier, optional: true }
+    states:
+      ON: { category: live, description: On. }
+      OFF: { category: closed, final: true, description: Off. }
+    transitions:
+      make: { kind: initial, to: ON, required_inputs: [name], optional_inputs: [tier], description: Makes one. }
+      shut: { kind: external, from: [ON], to: OFF, description: Shuts it. }
+      grade: { kind: internal, from: [ON], required_inputs: [tier], description: Grades it. }
+    metrics:
+      tiers: { description: Spans by tier., source: intervals(tier), item: i, dimensions: { held: i.value }, expression: count() }
+"""
+POSTS = DESKS.replace("Desk", "Post")
+BARE = _edited(
+    POSTS.split("    metrics:")[0],
+    ("      tier: { type: Tier, optional: true }\n", ""),
+    (", optional_inputs: [tier]", ""),
+    ("      grade: { kind: internal, from: [ON], required_inputs: [tier], "
+     "description: Grades it. }\n", ""),
+    migration="  moved_types:\n    Desk: [ { to: Post } ]\n")
+
+
+# each case: what the version adding it again gives each post, and the tiers
+# its posts' intervals hold after it, the first desk's GOLD and the second's
+# none among them
+REGRADES = {
+    "none": ("", {"GOLD": 1, None: 3}),
+    "one": ("  backfill:\n    Post: { tier: Tier.SILVER }\n",
+            {"GOLD": 1, None: 1, "SILVER": 2}),
+    "one, on some": (
+        "  backfill:\n    Post: { tier: 'if name == \"x\" then Tier.GOLD else"
+        " tier' }\n", {"GOLD": 2, None: 2}),
+}
+
+
+@pytest.mark.parametrize("case", REGRADES)
+def test_a_member_tracked_again_opens_its_interval_alike(tee, case):
+    """A member a version stops tracking and a later one tracks again has
+    its current interval opened at that publish, for every object, as one
+    newly tracked does, on both runners (DESIGN.md §7)."""
+    migration, after = REGRADES[case]
+    load(tee, "crm", DESKS)
+    ids = [made(tee, "Desk", "make", name="x", tier="GOLD"),
+           made(tee, "Desk", "make", name="y")]
+    for text in (BARE, _edited(POSTS, migration=migration)):
+        tee.post("/sandbox/clock", {"advance": "1 min"})
+        approved(tee, dry_run(tee, {"crm": text})[0])
+    tee.post("/sandbox/clock", {"advance": "1 min"})
+    page = tee.post("/v1/metric", {"actor": OP, "name": "Post.tiers",
+                                   "keep": ["held"]})
+    assert {row["dimensions"]["held"]: row["value"]
+            for row in page["rows"]} == after
+    for oid in ids:
+        took(tee, oid, "grade", tier="SILVER")
+        tee.post("/v1/history", {"actor": OP, "id": oid})
+    tee.post("/v1/metric", {"actor": OP, "name": "Post.tiers",
+                            "keep": ["held"]})
+    alike(tee)
+
+
+# things in stock, what a version adds to it, and a rule
+STOCKED = """module: shop
+categories: [live, closed]
+types:
+  Stock:
+    description: A stock of things.
+    tracking: quantity
+    attributes:
+      name: { type: string }
+      on_hand: { type: counter }
+      ADDED
+    states:
+      ON: { category: live, description: On. }
+      OFF: { category: closed, final: true, description: Off. }
+    invariants:
+      rule: { description: A rule., expression: 'RULE' }
+    transitions:
+      open: { kind: initial, to: ON, required_inputs: [name], description: Opens one. }
+      put: { kind: internal, from: [ON], inputs: { n: { type: int } }, description: Puts some., effect: [ { assign: { location: on_hand, expr: on_hand + inputs.n } } ] }
+      close: { kind: external, from: [ON], to: OFF, description: Closes it. }
+"""
+COUNTED = "held: { type: counter }"
+MARKS = 'marks: { type: "string[]", optional: true }'
+# each case: what the version adds, the rule, whether the stock breaks it, and
+# the migration's entries
+STOCKS = {
+    "a counter over zero": (COUNTED, "held > 0", True, ""),
+    "a counter of zero": (COUNTED, "held == 0", False, ""),
+    "a counter held": (COUNTED, "held is not null", False, ""),
+    "a counter in a number's place": (
+        "held: { type: counter }", "held > 0", True, "number"),
+    "any of a set": (MARKS, 'any(m in marks where m == "a")', True, ""),
+    "in a set": (MARKS, '"a" in marks', True, ""),
+    "a set held": (MARKS, "marks is not null", False, ""),
+    "beside a backfill": (
+        f"{COUNTED}\n      {MARKS}\n      nick: {{ type: string, optional: true }}",
+        "1 == 1", False, "  backfill:\n    Stock: { nick: name }\n"),
+    "backfilled": (
+        f"{COUNTED}\n      {MARKS}", "held == 3", False,
+        "  backfill:\n    Stock: { held: '3', marks: '{\"a\"}' }\n"),
+    "moved": (f"{COUNTED}\n      {MARKS}", "held == 0", False,
+              "  moved_types:\n    Stock: [ { to: Bin } ]\n"),
+}
+
+
+@pytest.mark.parametrize("case", STOCKS)
+def test_a_set_or_a_counter_a_version_adds_is_empty_or_zero_alike(tee, case):
+    """A version that adds a set or a counter finds it empty, or zero, of
+    every object, as it stands once installed, and judges its rules so, on
+    both runners (flow-format.md §4.3, F2)."""
+    added, rule, broken, migration = STOCKS[case]
+    first = STOCKED.replace("RULE", "1 == 1").replace(
+        "ADDED", "held: { type: int, optional: true }"
+        if migration == "number" else "").replace("      \n", "")
+    text = STOCKED.replace("RULE", rule).replace("ADDED", added)
+    if migration.startswith(" "):
+        text += f"migration:\n  description: A change.\n{migration}"
+    if "Bin" in text:
+        text = text.replace("  Stock:\n    desc", "  Bin:\n    desc")
+    load(tee, "shop", first)
+    oid = made(tee, "Stock", "open", name="nails")
+    tee.post("/v1/request", {"transition": "put", "actor": OP,
+                             "object_id": oid, "inputs": {"n": 2}})
+    c, codes = dry_run(tee, {"shop": text})
+    named = {x for x in codes if x.startswith(("invariant:", "backfill_"))}
+    assert named == ({"invariant:Stock.rule"} if broken else set()), codes
+    if not broken:
+        approved(tee, c)
+    tee.post("/v1/get", {"id": oid})
+    tee.post("/v1/history", {"actor": OP, "id": oid})
+    alike(tee)
+
+
+def test_an_imported_set_or_counter_is_empty_or_zero_alike(tee):
+    """An object an import makes holds a set it gives none of empty, and a
+    counter zero, on both runners (flow-format.md §4.3)."""
+    text = STOCKED.replace("RULE", "on_hand == 0").replace("ADDED", MARKS)
+    text = text[:text.index("    transitions:")].replace(
+        "    tracking", "    mirror: true\n    tracking").replace(
+        "name: { type: string }", "name: { type: string, external: hr }")
+    load(tee, "shop", text)
+    page = tee.post("/v1/import_batch", {"actor": OP, "batch": {"objects": [
+        {"type": "Stock", "legacy_key": "S-1", "state": "ON",
+         "attributes": {"name": "nails"}}]}})
+    assert page["written"] == 1, page
+    held = tee.post("/v1/get", {"id": "stock-1"})["attributes"]
+    assert (held["on_hand"], held["marks"]) == (0, []), held
+    alike(tee)
+
+
 # a customer's update, proposable, sets its contact's email, personal there
 REACH = """module: crm
 categories: [live, closed]
@@ -5888,4 +6337,270 @@ def test_an_erasure_takes_a_copy_a_moved_object_holds_alike(tee, case,
     held = [tee.post("/v1/get", {"id": c})["attributes"].get(name)
             for _, c in pairs]
     assert held == [None, "bo@x.org"]
+    alike(tee)
+
+
+def _set_of_copies(text: str) -> str:
+    """`CALLS` whose channel keeps every address logged, in a set."""
+    for old, new in (
+            ("      last: { type: string, optional: true, personal: true }\n",
+             "      heard: { type: 'string[]', personal: true }\n"
+             "      others: { type: 'string[]', optional: true, "
+             "personal: true }\n"),
+            ("{ assign: { location: last, expr: inputs.address } }",
+             "{ add: { location: heard, expr: inputs.address } }"),
+            ("      forget: { kind: erasure, inputs: { reason: "
+             "{ type: string } }, description: Forgets it. }\n",
+             "      hear: { kind: internal, from: [LIVE], inputs: { who: "
+             "{ type: string } }, description: Hears one., effect: [ { add: "
+             "{ location: heard, expr: inputs.who } } ] }\n"
+             "      unhear: { kind: internal, from: [LIVE], inputs: { who: "
+             "{ type: string } }, description: Drops one., effect: "
+             "[ { remove: { location: heard, expr: inputs.who } } ] }\n"
+             "      hear_all: { kind: internal, from: [LIVE], inputs: { all: "
+             "{ type: 'string[]' } }, description: Hears each., effect: "
+             "[ { assign: { location: heard, expr: inputs.all } } ] }\n"
+             "      hear_some: { kind: internal, from: [LIVE], "
+             "optional_inputs: [others], inputs: { who: { type: string } }, "
+             "description: Hears some., effect: [ { assign: { location: "
+             "heard, expr: inputs.others } }, { add: { location: heard, "
+             "expr: inputs.who } } ] }\n"
+             "      hear_each: { kind: internal, from: [LIVE], inputs: "
+             "{ all: { type: 'string[]' } }, only_via: [Contact.tell], "
+             "description: Hears each., effect: [ { foreach: { item: one, "
+             "array: inputs.all, limit: 5, steps: [ { add: { location: "
+             "heard, expr: one } } ] } } ] }\n"
+             "      forget: { kind: erasure, inputs: { reason: "
+             "{ type: string } }, description: Forgets it. }\n"),
+            ("      name: { type: string, optional: true, personal: true }\n",
+             "      phones: { type: 'string[]', personal: true }\n"),
+            ("      ping: {",
+             "      call_on: { kind: internal, from: [ACTIVE], inputs: "
+             "{ numbers: { type: 'string[]' } }, description: Takes them., "
+             "effect: [ { foreach: { item: n, array: inputs.numbers, "
+             "limit: 5, steps: [ { add: { location: phones, expr: n } } ] } "
+             "} ] }\n"
+             "      tell: { kind: internal, from: [ACTIVE], description: "
+             "Tells them., effect: [ { call: { target: channel, transition: "
+             "hear_each, inputs: { all: phones } } } ] }\n"
+             "      ping: {")):
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    return text
+
+
+HEARD = _set_of_copies(CALLS)
+ANA, BO, CY = ("ana@x.org", "bo@x.org", "cy@x.org")
+# what the channel hears first, and since, what is published, and what its set,
+# by its name then, holds once the first person is erased
+SETS = {
+    "nothing": ([], [], [], "heard", [BO]),
+    "heard before": ([("hear", ANA)], [], [], "heard", [ANA, BO]),
+    "taken out and heard again": (
+        [], [("unhear", ANA), ("hear", ANA)], [], "heard", [BO, ANA]),
+    "another heard since": ([], [("hear", CY)], [], "heard", [BO, CY]),
+    "given whole since": ([], [("hear_all", [CY, ANA])], [], "heard",
+                          [CY, ANA]),
+    "given whole since by an input left out": (
+        [], [("hear_some", CY)], [], "heard", [BO, CY]),
+    "renamed": ([], [("hear", CY)], [HEARD.replace("heard", "known") + (
+        "migration:\n  description: A change.\n  renamed_attributes:\n"
+        "    Channel: { heard: known }\n")], "known", [BO, CY]),
+    "moved": ([], [("hear", CY)], [HEARD.replace("Channel", "Line").replace(
+        "heard", "known") + (
+            "migration:\n  description: A change.\n  moved_types:\n"
+            "    Channel: [ { to: Line, attributes: { known: heard } } ]\n")],
+        "known", [BO, CY]),
+}
+
+
+@pytest.mark.parametrize("before", [False, True])
+@pytest.mark.parametrize("case", SETS)
+def test_an_erasure_takes_its_own_elements_out_of_a_set_alike(tee, case,
+                                                              before):
+    """An erasure takes out of another object's set what the person's value
+    gave it, and leaves what another's did, or another write gave it since,
+    on both runners, as does a publish marking the value personal of one
+    erased before (storage-schema.md §9 step 12)."""
+    first, since, published, name, left = SETS[case]
+    unmarked = HEARD.replace(
+        "email: { type: string, optional: true, personal: true }",
+        "email: { type: string, optional: true }")
+    load(tee, "crm", unmarked if before else HEARD)
+    published = published or ([HEARD] if before else [])
+
+    def took(oid: str, xn: str, **inputs) -> None:
+        v = tee.post("/v1/request", {"transition": xn, "actor": OP,
+                                     "object_id": oid, "inputs": inputs})
+        assert v["kind"] == "satisfied", v
+
+    def hears(steps: list) -> None:
+        for xn, v in steps:
+            took(channel, xn, **{"all" if xn == "hear_all" else "who": v})
+
+    channel = made(tee, "Channel", "make", label="mail")
+    hears(first)
+    people = []
+    for address in (ANA, BO):
+        people.append(made(tee, "Contact", "add", channel=channel,
+                           email=address))
+        took(people[-1], "ping")
+    tee.found.clear()
+    if before:
+        hears(since)
+        took(people[0], "forget", reason="asked")
+    for text in published:
+        approved(tee, dry_run(tee, {"crm": text})[0])
+    if not before:
+        hears(since)
+        took(people[0], "forget", reason="asked")
+    held = tee.post("/v1/get", {"id": channel})["attributes"]
+    assert held[name] == left
+    alike(tee)
+    # and the other, whichever was erased first
+    took(people[1], "forget", reason="asked")
+    held = tee.post("/v1/get", {"id": channel})["attributes"]
+    assert held[name] == [v for v in left if v != BO]
+    alike(tee)
+
+
+def test_an_erasure_takes_what_a_loop_gave_a_set_alike(tee):
+    """A list a loop adds to a personal set is personal as one assigned
+    whole is, and an erasure takes what it gave another object's, on both
+    runners."""
+    load(tee, "crm", HEARD)
+    channel = made(tee, "Channel", "make", label="mail")
+
+    def took(oid: str, xn: str, **inputs) -> None:
+        v = tee.post("/v1/request", {"transition": xn, "actor": OP,
+                                     "object_id": oid, "inputs": inputs})
+        assert v["kind"] == "satisfied", v
+
+    people = []
+    for who in ("ana", "bo"):
+        people.append(made(tee, "Contact", "add", channel=channel))
+        took(people[-1], "call_on", numbers=[f"{who} one", f"{who} two"])
+        took(people[-1], "tell")
+    tee.found.clear()
+    took(people[0], "forget", reason="asked")
+    held = tee.post("/v1/get", {"id": channel})["attributes"]
+    assert held["heard"] == ["bo one", "bo two"]
+    # a refused request names a personal input as withheld, the list too
+    v = tee.post("/v1/request", {"transition": "call_on", "actor": OP,
+                                 "object_id": people[0],
+                                 "inputs": {"numbers": ["ana one"]}})
+    assert v["kind"] == "unsatisfied", v
+    alike(tee)
+
+
+TIERED = """module: crm
+categories: [live, closed]
+enumerations: { Tier: [GOLD, SILVER] }
+types:
+  Contact:
+    description: A contact.
+    tracking: record
+    attributes:
+      desk: { reference: Desk }
+      likes: { type: Tier, optional: true, personal: true }
+    states:
+      ACTIVE: { category: live, description: Active. }
+      GONE: { category: closed, final: true, description: Gone. }
+    transitions:
+      add: { kind: initial, to: ACTIVE, required_inputs: [desk], optional_inputs: [likes], description: Adds one. }
+      leave: { kind: external, from: [ACTIVE], to: GONE, description: Leaves. }
+      rate: { kind: internal, from: [ACTIVE], description: Passes it on., effect: [ { call: { target: desk, transition: note, inputs: { seen: likes } } } ] }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them. }
+  Desk:
+    description: A desk.
+    tracking: record
+    attributes:
+      tier: { type: Tier, optional: true, personal: true }
+      spare: { type: Tier, optional: true, personal: true }
+    states:
+      LIVE: { category: live, description: Live. }
+      SHUT: { category: closed, final: true, description: Shut. }
+    transitions:
+      make: { kind: initial, to: LIVE, optional_inputs: [spare], description: Makes one. }
+      shut: { kind: external, from: [LIVE], to: SHUT, description: Shuts it. }
+      note: { kind: internal, from: [LIVE], inputs: { seen: { type: Tier, optional: true } }, only_via: [Contact.rate], description: Notes it., effect: [ { assign: { location: tier, expr: inputs.seen } } ] }
+      mend: { kind: internal, from: [LIVE], corrects: [tier], required_inputs: [tier], inputs: { reason: { type: string, personal: true } }, description: Mends a tier noted wrongly. }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets it. }
+"""
+
+
+def _seen(desk: str) -> str:
+    """`TIERED` with its marks removed, its desk named as a version moved it,
+    and a count of its intervals by each tier they held, which no metric
+    reads of a personal one."""
+    return TIERED.replace(
+        "{ type: Tier, optional: true, personal: true }",
+        "{ type: Tier, optional: true }").replace("Desk", desk) + (
+            "    metrics:\n" + "".join(
+                f"      {d}s: {{ description: Spans by {d}., source: "
+                f"intervals({d}), item: i, dimensions: {{ held: i.value }}, "
+                "expression: count() }\n" for d in ("tier", "spare")))
+
+
+# the version moving the desk since the rating, or none, the desk's type then,
+# and what was done to its tier first
+SEEN = {
+    "nothing": ([], "Desk", ""),
+    "noted over": ([], "Desk", "rate"),
+    "mended": ([], "Desk", "mend"),
+    "moved": ([TIERED.replace("Desk", "Post") + (
+        "migration:\n  description: A change.\n  moved_types:\n"
+        "    Desk: [ { to: Post } ]\n")], "Post", ""),
+    "noted over, then swapped": ([TIERED.replace("Desk", "Post") + (
+        "migration:\n  description: A change.\n  moved_types:\n"
+        "    Desk: [ { to: Post, attributes: { tier: spare, spare: tier } } ]"
+        "\n")], "Post", "rate"),
+    "swapped": ([TIERED.replace("Desk", "Post") + (
+        "migration:\n  description: A change.\n  moved_types:\n"
+        "    Desk: [ { to: Post, attributes: { tier: spare, spare: tier } } ]"
+        "\n")], "Post", ""),
+    "copied": ([TIERED.replace("Desk", "Post") + (
+        "migration:\n  description: A change.\n  moved_types:\n"
+        "    Desk: [ { to: Post, attributes: { spare: tier } } ]\n")],
+        "Post", ""),
+}
+
+
+@pytest.mark.parametrize("case", SEEN)
+def test_an_erasure_takes_a_tier_a_desk_once_held_alike(tee, case):
+    """An erasure clears the tier another object holds of the person's, by
+    whichever name a move gave it, and the intervals that held it, noted
+    over since or not, on both runners (storage-schema.md §9 steps 9 and
+    12)."""
+    published, desk_type, since = SEEN[case]
+    load(tee, "crm", TIERED)
+
+    def took(oid: str, xn: str, **inputs) -> None:
+        v = tee.post("/v1/request", {"transition": xn, "actor": OP,
+                                     "object_id": oid, "inputs": inputs})
+        assert v["kind"] == "satisfied", v
+
+    desk = made(tee, "Desk", "make", spare="SILVER")
+    ana, bo = (made(tee, "Contact", "add", desk=desk, likes=likes)
+               for likes in ("GOLD", "SILVER"))
+    took(ana, "rate")
+    if since:
+        tee.post("/sandbox/clock", {"advance": "1 min"})
+    if since == "rate":
+        took(bo, "rate")
+    if since == "mend":
+        took(desk, "mend", tier="SILVER", reason="wrong")
+    tee.found.clear()
+    tee.post("/sandbox/clock", {"advance": "1 min"})
+    for text in published:
+        approved(tee, dry_run(tee, {"crm": text})[0])
+    took(ana, "forget", reason="asked")
+    held = tee.post("/v1/get", {"id": desk})["attributes"]
+    assert "GOLD" not in held.values(), held
+    approved(tee, dry_run(tee, {"crm": _seen(desk_type)})[0])
+    for d in ("tier", "spare"):
+        page = tee.post("/v1/metric", {
+            "actor": OP, "name": f"{desk_type}.{d}s", "keep": ["held"]})
+        seen = {r["dimensions"]["held"] for r in page["rows"]}
+        assert "GOLD" not in seen, page
     alike(tee)

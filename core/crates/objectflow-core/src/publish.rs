@@ -1267,6 +1267,8 @@ fn impact(
     // mapping writes it, which copies it then, never a copy of the store
     // beside the store as read (MEMORY, ADR-0222)
     let mut mapped: BTreeMap<String, Rc<Object>> = BTreeMap::new();
+    // each set and counter a backfill fills that its object held none of
+    let mut unwritten: BTreeSet<(String, String)> = BTreeSet::new();
     // every object whole, the version carrying each record over
     let all = world.in_order()?;
     world.with_parts(&all)?;
@@ -1328,6 +1330,18 @@ fn impact(
                 }
             }
         }
+        // an attribute of a name an earlier version dropped starts absent,
+        // what its objects held kept for history (storage-schema.md §10)
+        if let Some(ot) = old.type_(&o.type_).filter(|_| from.is_none()) {
+            for a in added_again(world.earlier, ot, nt) {
+                let parts = x.held_parts()?;
+                if parts.spans.contains_key(a) || parts.writes.contains_key(a) {
+                    let parts = Rc::make_mut(&mut x).parts_mut()?;
+                    parts.spans.remove(a);
+                    parts.writes.remove(a);
+                }
+            }
+        }
         // renames first, which write nothing of their own; a moved object
         // holds its target's names already
         for (tn, from, to) in &m.renamed_attributes {
@@ -1378,6 +1392,19 @@ fn impact(
                     let w = Rc::make_mut(&mut x);
                     w.attrs.remove(a);
                     w.parts_mut()?.spans.remove(a.as_str());
+                }
+            }
+        }
+        // a set the object holds none of is empty, and a counter zero, as
+        // its row will be, neither ever absent (flow-format.md §4.3)
+        for (a, spec) in &nt.attributes {
+            if x.attrs.contains_key(a) {
+                continue;
+            }
+            if let Some(v) = crate::world::never_absent(spec) {
+                Rc::make_mut(&mut x).attrs.insert(a.clone(), v);
+                if m.backfill.iter().any(|(_, attr, _)| attr == a) {
+                    unwritten.insert((x.id.clone(), a.clone()));
                 }
             }
         }
@@ -1534,6 +1561,10 @@ fn impact(
                 }
                 None => v,
             };
+            let v = match t.attribute(attr).and_then(crate::world::never_absent) {
+                Some(empty) if v.is_absent() => empty,
+                _ => v,
+            };
             if o.attr(attr) != v {
                 found.add(
                     Severity::Notice,
@@ -1544,7 +1575,8 @@ fn impact(
                 // one replacing a value the object holds, as the mappings
                 // before it left it, a set empty or not, is a rewrite, named
                 // apart from a fill (ADR-0231)
-                if !o.attr(attr).is_absent() {
+                let filled = unwritten.remove(&(id.clone(), attr.clone()));
+                if !filled && !o.attr(attr).is_absent() {
                     found.add(
                         Severity::Notice,
                         format!("backfill_rewrites:{tn}.{attr}"),
@@ -2230,6 +2262,25 @@ fn fitted(a: &crate::model::Attribute, v: Value) -> Result<Value, String> {
     } else {
         Err("a file of a media type it does not take".to_string())
     }
+}
+
+/// Each attribute a version gives a type under a name the installed one
+/// lacks and an earlier one declared, which a version since dropped.
+pub(crate) fn added_again<'n>(
+    earlier: &BTreeMap<i64, Library>,
+    old: &Type,
+    new: &'n Type,
+) -> Vec<&'n str> {
+    let dropped = |n: &str| {
+        earlier
+            .values()
+            .any(|l| l.type_(&old.name).is_some_and(|t| t.attribute(n).is_some()))
+    };
+    new.attributes
+        .iter()
+        .map(|(n, _)| n.as_str())
+        .filter(|n| old.attribute(n).is_none() && dropped(n))
+        .collect()
 }
 
 /// Notices of the declaration: an attribute dropped where one of its type
@@ -4973,6 +5024,36 @@ types:
         published_as(s, "shop", texts);
     }
 
+    /// Every column of the store that holds a text, as `<table>.<column>`,
+    /// whatever reads it: what an erasure must leave none of.
+    fn stored(s: &Store, text: &str) -> Vec<String> {
+        let names = |sql: &str, at: usize| -> Vec<String> {
+            let mut q = s.conn().prepare(sql).unwrap();
+            let rows = q.query_map([], |r| r.get::<_, String>(at)).unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        let mut out = Vec::new();
+        for t in names("SELECT name FROM sqlite_master WHERE type = 'table'", 0) {
+            for c in names(&format!("PRAGMA table_info(\"{t}\")"), 1) {
+                let n: i64 = s
+                    .conn()
+                    .query_row(
+                        &format!(
+                            "SELECT count(*) FROM \"{t}\" WHERE CAST(\"{c}\" AS TEXT) LIKE ?1"
+                        ),
+                        [format!("%{text}%")],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                if n > 0 {
+                    out.push(format!("{t}.{c}"));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
     /// Each version of one module published in turn, as `published_in_turn`.
     fn published_as(s: &mut Store, module: &str, texts: &[&str]) {
         for (i, text) in texts.iter().enumerate() {
@@ -5334,9 +5415,45 @@ types:
             "tier: { type: Tier, optional: true }",
             "tier: { type: string, optional: true }",
         );
-        for (what, text, dimension) in [
-            ("unmarked", unmarked, "tier"),
-            ("retyped", retyped, "tier__v1"),
+        // and where a version dropped it, or moved its object, giving it by
+        // another name or none, and dropped the type it left
+        let dropped = v1
+            .replace(
+                "      tier: { type: Tier, optional: true, personal: true }\n",
+                "",
+            )
+            .replace("[name, nick, tier, size]", "[name, nick, size]");
+        let moved = |gives: &str, text: &str| {
+            text.replace("  Customer:\n", "  Client:\n")
+                + &format!(
+                    "migration:\n  description: A customer is a client.\n  moved_types:\n    Customer: [ {{ to: Client{gives} }} ]\n"
+                )
+        };
+        let graded = v1
+            .replace("      tier: {", "      grade: {")
+            .replace("[name, nick, tier, size]", "[name, nick, grade, size]");
+        let client = |text: &str| text.replace("  Customer:\n", "  Client:\n");
+        for (what, texts, dimension) in [
+            ("unmarked", vec![unmarked], "tier"),
+            ("retyped", vec![retyped], "tier__v1"),
+            ("dropped", vec![dropped.clone()], "tier"),
+            ("moved", vec![moved("", &v1)], "tier"),
+            ("moved and dropped", vec![moved("", &dropped)], "tier"),
+            (
+                "moved, then dropped",
+                vec![moved("", &v1), client(&dropped)],
+                "tier",
+            ),
+            (
+                "moved and renamed",
+                vec![moved(", attributes: { grade: tier }", &graded)],
+                "tier",
+            ),
+            (
+                "moved and renamed, as given",
+                vec![moved(", attributes: { grade: tier }", &graded)],
+                "grade",
+            ),
         ] {
             let lib = Library::load(&[("shop.yaml".into(), v1.clone())]).unwrap();
             let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
@@ -5346,24 +5463,8 @@ types:
                 ("Customer", true),
                 json!({"tier": "GOLD"}),
             ));
-            let change = created(&req(
-                &mut s,
-                "draft",
-                (crate::model::DECLARATION_CHANGE, true),
-                json!({"source": {"shop": text}, "source_ref": "git:shop@1"}),
-            ));
-            created(&req(&mut s, "submit", (&change, false), json!({})));
-            let v = s
-                .snapshot()
-                .unwrap()
-                .whole(&change)
-                .unwrap()
-                .unwrap()
-                .version;
-            assert!(
-                matches!(approve(&mut s, &change, v).0, Verdict::Satisfied { .. }),
-                "{what}"
-            );
+            let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+            published_as(&mut s, "shop", &texts);
             let held = |s: &Store| -> Vec<Option<String>> {
                 let mut q = s
                     .conn()
@@ -5392,6 +5493,27 @@ types:
                 held(&s)
             );
         }
+        // and by the publish that marks it, moving the customer erased
+        // before to another type and name
+        let lib = Library::load(&[("shop.yaml".into(), SHOP_V1.to_string())]).unwrap();
+        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+        let of = ["GOLD", "SILVER"].map(|tier| {
+            let given = json!({"tier": tier});
+            created(&req(&mut s, "join", ("Customer", true), given))
+        });
+        let forget = json!({"reason": "asked"});
+        created(&req(&mut s, "forget", (&of[0], false), forget));
+        let text = moved(", attributes: { grade: tier }", &graded);
+        published_as(&mut s, "shop", &[&text]);
+        let held: Vec<(String, String)> = s
+            .conn()
+            .prepare("SELECT object_id, value FROM of_interval WHERE value IN ('GOLD', 'SILVER')")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(held, vec![(of[1].clone(), "SILVER".to_string()); 2]);
         // a value given after the unmarking stays, and the one before it,
         // personal then, is cleared, though the current value is not erased
         let lib = Library::load(&[("shop.yaml".into(), v1)]).unwrap();
@@ -6168,7 +6290,17 @@ types:
         ));
         let rewritten = rows(&s, &later)["keywords"];
         assert!(rewritten > tagged, "{rewritten} {tagged}");
+        let left = rows(&s, &later)["tags"];
         published_as(&mut s, "cards", &[&labels, &again]);
+        // which 0.12.0 left where a version declared the first name again
+        for (id, at) in [(&card, tagged), (&later, left)] {
+            s.conn()
+                .execute(
+                    "INSERT INTO of_attribute_write (object_id, attribute, position) VALUES (?1, 'tags', ?2)",
+                    crate::db::params![id, at],
+                )
+                .unwrap();
+        }
         let fresh = created(&req(
             &mut s,
             "open",
@@ -11854,6 +11986,2394 @@ types:
             drop(w);
             assert_eq!(copies(&s, id, "tier").is_empty(), gone, "the log");
             crate::store::assert_log_folds(&s, id);
+        }
+    }
+
+    /// A contact's rating, personal, noted on its desk, whose two ratings
+    /// are personal and tracked.
+    const RATED: &str = r#"
+module: crm
+categories: [live, closed]
+enumerations:
+  Tier: [GOLD, SILVER]
+types:
+  Contact:
+    description: A contact.
+    tracking: record
+    attributes:
+      name: { type: string, optional: true, personal: true }
+      desk: { reference: Desk }
+    states:
+      ACTIVE: { category: live, description: Active. }
+      GONE: { category: closed, final: true, description: Gone. }
+    transitions:
+      add: { kind: initial, to: ACTIVE, required_inputs: [desk], optional_inputs: [name], description: Adds one. }
+      rate: { kind: internal, from: [ACTIVE], inputs: { tier: { type: Tier, personal: true } }, description: Rates it., effect: [ { call: { target: desk, transition: note, inputs: { tier: inputs.tier } } } ] }
+      leave: { kind: external, from: [ACTIVE], to: GONE, description: Leaves. }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them. }
+  Desk:
+    description: A desk.
+    tracking: record
+    attributes:
+      label: { type: string }
+      tier: { type: Tier, optional: true, personal: true }
+      spare: { type: Tier, optional: true, personal: true }
+    states:
+      LIVE: { category: live, description: Live. }
+      SHUT: { category: closed, final: true, description: Shut. }
+    transitions:
+      make: { kind: initial, to: LIVE, required_inputs: [label], optional_inputs: [spare], description: Makes one. }
+      note: { kind: internal, from: [LIVE], inputs: { tier: { type: Tier } }, only_via: [Contact.rate], description: Notes a rating., effect: [ { assign: { location: tier, expr: inputs.tier } } ] }
+      mend: { kind: internal, from: [LIVE], corrects: [tier], required_inputs: [tier], inputs: { reason: { type: string, personal: true } }, description: Mends a rating noted wrongly. }
+      shut: { kind: external, from: [LIVE], to: SHUT, description: Shuts it. }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets it. }
+"#;
+
+    /// An erasure leaves no copy of a person's value in the row, the
+    /// intervals or the log of an object that noted it, whatever a version
+    /// since made of it (`storage-schema.md` §9 step 12): one noted over
+    /// since, one whose desk a version moved, giving it by another name, the
+    /// two swapped, or copied beside its own, and one a version dropped or
+    /// set aside. Another's stands, as does what a correction since said it
+    /// was, or another wrote (D753, D754, D755).
+    #[test]
+    fn an_erasure_reaches_the_intervals_of_a_copy_another_object_holds() {
+        let desk = &RATED[RATED.find("  Desk:\n").unwrap()..];
+        let moved = |gives: &str, desk: &dyn Fn(&str) -> String| {
+            RATED
+                .replace(&RATED[RATED.find("  Desk:\n").unwrap()..], "")
+                .replace("reference: Desk", "reference: Post")
+                + &desk(&RATED[RATED.find("  Desk:\n").unwrap()..])
+                    .replace("  Desk:\n", "  Post:\n")
+                + &format!(
+                    "migration:\n  description: A desk is a post.\n  moved_types:\n    Desk: [ {{ to: Post{gives} }} ]\n"
+                )
+        };
+        let same = |d: &str| d.to_string();
+        let renamed = |d: &str| {
+            d.replace("      tier: {", "      grade: {")
+                .replace("location: tier", "location: grade")
+                .replace("[tier]", "[grade]")
+        };
+        let in_place = RATED.replace(desk, &renamed(desk))
+            + "migration:\n  description: A tier is a grade.\n  renamed_attributes:\n    Desk: { tier: grade }\n";
+        let mend = "corrects: [tier], required_inputs: [tier], ";
+        let noted = ", effect: [ { assign: { location: tier, expr: inputs.tier } } ]";
+        let tier = "      tier: { type: Tier, optional: true, personal: true }\n";
+        let dropped = |d: &str| {
+            [mend, noted, tier].iter().fold(d.to_string(), |d, part| {
+                assert_eq!(d.matches(part).count(), 1, "{part}");
+                d.replace(part, "")
+            })
+        };
+        let retyped = |d: &str| {
+            dropped(d).replace(
+                "      spare: {",
+                "      tier: { type: string, optional: true, personal: true }\n      spare: {",
+            )
+        };
+        let in_place_of = |text: String| RATED.replace(desk, &text);
+        let regraded = RATED.replace("Tier", "Grade")
+            + "migration:\n  description: A tier is a grade.\n  renamed_enumerations:\n    Tier: Grade\n";
+        // each case: the version published, if any, and the step since the
+        // rating
+        for (what, version, since) in [
+            ("as it was", None, ""),
+            ("noted over since", None, "rate"),
+            ("renamed", Some(in_place.clone()), ""),
+            ("noted over and renamed", Some(in_place), "rate"),
+            ("moved", Some(moved("", &same)), ""),
+            ("noted over and moved", Some(moved("", &same)), "rate"),
+            (
+                "moved by another name",
+                Some(moved(", attributes: { grade: tier }", &renamed)),
+                "",
+            ),
+            (
+                "noted over and moved by another name",
+                Some(moved(", attributes: { grade: tier }", &renamed)),
+                "rate",
+            ),
+            ("dropped", Some(in_place_of(dropped(desk))), ""),
+            (
+                "noted over and dropped",
+                Some(in_place_of(dropped(desk))),
+                "rate",
+            ),
+            ("retyped", Some(in_place_of(retyped(desk))), ""),
+            ("moved and dropped", Some(moved("", &dropped)), ""),
+            ("mended", None, "mend"),
+            ("mended and moved", Some(moved("", &same)), "mend"),
+            (
+                "noted over and swapped",
+                Some(moved(", attributes: { tier: spare, spare: tier }", &same)),
+                "rate",
+            ),
+            (
+                "swapped",
+                Some(moved(", attributes: { tier: spare, spare: tier }", &same)),
+                "",
+            ),
+            (
+                "copied",
+                Some(moved(", attributes: { spare: tier }", &same)),
+                "",
+            ),
+            ("its enumeration renamed", Some(regraded.clone()), ""),
+            (
+                "noted over, its enumeration renamed",
+                Some(regraded.clone()),
+                "rate",
+            ),
+        ] {
+            let lib = Library::load(&[("crm.yaml".into(), RATED.to_string())]).unwrap();
+            let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+            let of = ["ana", "bo"].map(|who| {
+                let desk = created(&req(
+                    &mut s,
+                    "make",
+                    ("Desk", true),
+                    json!({"label": who, "spare": "SILVER"}),
+                ));
+                let contact = created(&req(
+                    &mut s,
+                    "add",
+                    ("Contact", true),
+                    json!({"desk": desk}),
+                ));
+                created(&req(
+                    &mut s,
+                    "rate",
+                    (&contact, false),
+                    json!({"tier": "GOLD"}),
+                ));
+                (contact, desk)
+            });
+            for (_, desk) in &of {
+                if since == "mend" {
+                    let mended = json!({"tier": "SILVER", "reason": "wrong"});
+                    created(&req(&mut s, "mend", (desk, false), mended));
+                }
+                if since == "rate" {
+                    let other = created(&req(
+                        &mut s,
+                        "add",
+                        ("Contact", true),
+                        json!({"desk": desk}),
+                    ));
+                    created(&req(
+                        &mut s,
+                        "rate",
+                        (&other, false),
+                        json!({"tier": "SILVER"}),
+                    ));
+                }
+            }
+            if let Some(v) = &version {
+                published_as(&mut s, "crm", &[v]);
+            }
+            created(&req(
+                &mut s,
+                "forget",
+                (&of[0].0, false),
+                json!({"reason": "asked"}),
+            ));
+            for ((_, desk), gone) in of.iter().zip([true, false]) {
+                let w = s.snapshot().unwrap();
+                let o = w.whole(desk).unwrap().unwrap();
+                // every interval the table holds, those of a dimension the
+                // installed version lacks among them
+                let of_value = |v: &str| -> Vec<String> {
+                    s.conn()
+                        .prepare(
+                            "SELECT dimension FROM of_interval WHERE object_id = ?1 AND value = ?2",
+                        )
+                        .unwrap()
+                        .query_map([desk.as_str(), v], |r| r.get(0))
+                        .unwrap()
+                        .map(Result::unwrap)
+                        .collect()
+                };
+                let golden: Vec<_> = o
+                    .attrs
+                    .iter()
+                    .filter(|(_, v)| format!("{v:?}").contains("GOLD"))
+                    .collect();
+                assert_eq!(
+                    of_value("GOLD").is_empty(),
+                    gone || since == "mend",
+                    "{what}: {:?}",
+                    of_value("GOLD")
+                );
+                assert_eq!(
+                    golden.is_empty(),
+                    gone || !since.is_empty() || what.contains("dropped") || what == "retyped",
+                    "{what}: the row: {golden:?}"
+                );
+                // the desk's own spare, and the other's rating
+                let others = 1 + usize::from(!since.is_empty());
+                assert!(of_value("SILVER").len() >= others, "{what}: the other's");
+                drop(w);
+                let log = format!("{:?}", s.history(desk).unwrap());
+                assert_eq!(!log.contains("GOLD"), gone, "{what}: the log: {log}");
+                assert!(log.contains("SILVER"), "{what}: the other's, in the log");
+            }
+        }
+    }
+
+    /// Contacts in a group, which notes the name one tells it, and an item
+    /// of the group's; each type's rule as a test writes it.
+    const GROUPED: &str = r#"
+module: crm
+categories: [live, closed]
+enumerations:
+  Name: [ANA]
+types:
+  Contact:
+    description: A contact.
+    tracking: record
+    attributes:
+      name: { type: Name, optional: true, personal: true, indexed: true }
+      nick: { type: string, optional: true, personal: true }
+      group: { reference: Group, optional: true, opposite: members }
+    states:
+      ACTIVE: { category: live, description: Active. }
+      GONE: { category: closed, final: true, description: Gone. }
+    derived_attributes:
+      known: { expression: name is not null, description: Whether it is named. }
+      told: { expression: known, description: Whether it is known. }
+    invariants:
+      rule: { description: A rule., expression: 'CONTACT' }
+    transitions:
+      add: { kind: initial, to: ACTIVE, optional_inputs: [name, nick, group], description: Adds one. }
+      tell: { kind: internal, from: [ACTIVE], description: Tells its group its name., effect: [ { call: { target: group, transition: note, inputs: { who: name } } } ] }
+      leave: { kind: external, from: [ACTIVE], to: GONE, description: Leaves. }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them. }
+  Group:
+    description: A group.
+    tracking: record
+    attributes:
+      label: { type: string }
+      owner: { reference: Contact, optional: true }
+      members: { reference: 'Contact[]', opposite: group }
+      last: { type: Name, optional: true, personal: true }
+    states:
+      ACTIVE: { category: live, description: Active. }
+      IDLE: { category: live, REQUIRED description: Idle. }
+      GONE: { category: closed, final: true, description: Gone. }
+    invariants:
+      rule: { description: A rule., expression: 'GROUP' }
+    conditions:
+      noted: { description: It was told a name., expression: last is not null, remedy: self_serviceable }
+    transitions:
+      add: { kind: initial, to: ACTIVE, required_inputs: [label], description: Adds one. }
+      note: { kind: internal, from: [ACTIVE], inputs: { who: { type: Name } }, only_via: [Contact.tell], description: Notes a name., effect: [ { assign: { location: last, expr: inputs.who } } ] }
+      own: { kind: internal, from: [ACTIVE], required_inputs: [owner], description: Gives it an owner. }
+      relabel: { kind: internal, from: [ACTIVE, IDLE], required_inputs: [label], description: Labels it again. }
+      hush: { kind: internal, from: [IDLE], description: Clears the name., effect: [ { clear: [last] } ] }
+      rest: { kind: external, from: [ACTIVE], to: IDLE, guards: { noted: deny }, description: Rests. }
+      leave: { kind: external, from: [IDLE], to: GONE, description: Leaves. }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets it. }
+  Item:
+    description: An item.
+    tracking: record
+    attributes:
+      group: { reference: Group }
+    states:
+      ACTIVE: { category: live, description: Active. }
+      GONE: { category: closed, final: true, description: Gone. }
+    invariants:
+      rule: { description: A rule., expression: 'ITEM' }
+    transitions:
+      add: { kind: initial, to: ACTIVE, required_inputs: [group], description: Adds one. }
+      leave: { kind: external, from: [ACTIVE], to: GONE, description: Leaves. }
+"#;
+
+    /// Each rule that breaks where a contact's name is erased: what it reads,
+    /// the placeholder it takes, and the rule.
+    const RULES: &[(&str, &str, &str)] = &[
+        ("its own", "CONTACT", "name is not null"),
+        ("its own, by this", "CONTACT", "this.name is not null"),
+        ("a derived attribute", "CONTACT", "known"),
+        ("a derived attribute of one", "CONTACT", "told"),
+        (
+            "a reference",
+            "GROUP",
+            "owner is null or owner.name is not null",
+        ),
+        (
+            "a reference's derived attribute",
+            "GROUP",
+            "owner is null or owner.told",
+        ),
+        (
+            "each member",
+            "GROUP",
+            "all(c in members: c.name is not null)",
+        ),
+        (
+            "a count of members",
+            "GROUP",
+            "count(c in members) == count(c in members where c.name is not null)",
+        ),
+        (
+            "another contact's",
+            "CONTACT",
+            "none(c in Contact where c.group == group and (c.name is null) != (name is null))",
+        ),
+        (
+            "two references",
+            "ITEM",
+            "group.owner is null or group.owner.name is not null",
+        ),
+        (
+            "a reference's members",
+            "ITEM",
+            "all(c in group.members: c.name is not null)",
+        ),
+        ("a copy", "GROUP", "state != IDLE or last is not null"),
+        (
+            "a copy's interval",
+            "GROUP",
+            "state != IDLE or any(i in this.intervals(last) where i.value is not null)",
+        ),
+        (
+            "a copy's interval, since cleared",
+            "GROUP",
+            "state != IDLE or any(i in this.intervals(last) where i.value is not null)",
+        ),
+        (
+            "a reference's copy",
+            "ITEM",
+            "group.state != Group.IDLE or group.last is not null",
+        ),
+        (
+            "a state's requirement",
+            "REQUIRED ",
+            "required_attributes: [last], ",
+        ),
+    ];
+
+    /// The flow with a rule in place of one placeholder, the rest holding;
+    /// a state requiring the copy, none clearing it.
+    fn ruled(at: &str, rule: &str) -> String {
+        let text = ["CONTACT", "GROUP", "ITEM"]
+            .iter()
+            .filter(|p| **p != at)
+            .fold(GROUPED.replace(at, rule), |t, p| t.replace(p, "1 == 1"))
+            .replace("REQUIRED ", "");
+        if at == "REQUIRED " {
+            let hush = text.find("      hush: {").unwrap();
+            let end = hush + text[hush..].find('\n').unwrap() + 1;
+            return format!("{}{}", &text[..hush], &text[end..]);
+        }
+        text
+    }
+
+    /// A contact, and a group that it is of, owns, and has told its name;
+    /// the group idle, with an item and another contact of that name.
+    fn grouped(s: &mut Store) -> [String; 2] {
+        let add = |s: &mut Store, t: &str, given: Json| created(&req(s, "add", (t, true), given));
+        let group = add(s, "Group", json!({"label": "x"}));
+        let named = json!({"name": "ANA", "nick": "a", "group": group});
+        let [ana, bo] = [0, 1].map(|_| add(s, "Contact", named.clone()));
+        add(s, "Item", json!({"group": group}));
+        created(&req(s, "own", (&group, false), json!({"owner": ana})));
+        created(&req(s, "tell", (&ana, false), json!({})));
+        created(&req(s, "rest", (&group, false), json!({})));
+        created(&req(s, "leave", (&bo, false), json!({})));
+        [ana, group]
+    }
+
+    /// Every object's broken rules, each of them admitted on it.
+    fn admitted(s: &Store, what: &str) -> Vec<String> {
+        let w = s.snapshot().unwrap();
+        let mut out = Vec::new();
+        for t in ["Contact", "Group", "Item"] {
+            for o in w.of_type(t).unwrap() {
+                let o = w.whole(&o.id).unwrap().unwrap();
+                let failing = crate::request::failing_invariants(&w, o).unwrap();
+                let standing = &o.held_parts().unwrap().admissions;
+                let standing: Vec<String> = standing.iter().cloned().collect();
+                assert_eq!(failing, standing, "{what}: {}", o.id);
+                out.extend(standing.iter().map(|n| format!("{t}.{n}")));
+            }
+        }
+        out
+    }
+
+    /// An erasure is never refused for a rule it breaks: however the rule
+    /// reads what it took, its own, a copy or a copy's interval, and of
+    /// whichever object, it is admitted on the object it fails on
+    /// (`DESIGN.md` §8; D759). One it breaks by what else it does is not.
+    #[test]
+    fn an_erasure_admits_each_rule_it_breaks_however_it_reads_what_was_erased() {
+        for (what, at, rule) in RULES {
+            let lib = Library::load(&[("crm.yaml".into(), ruled(at, rule))])
+                .unwrap_or_else(|e| panic!("{what}: {e:#?}"));
+            let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+            let [ana, group] = grouped(&mut s);
+            if what.ends_with("cleared") {
+                created(&req(&mut s, "hush", (&group, false), json!({})));
+            }
+            assert_eq!(admitted(&s, what), Vec::<String>::new(), "{what}");
+            created(&req(
+                &mut s,
+                "forget",
+                (&ana, false),
+                json!({"reason": "asked"}),
+            ));
+            assert!(!admitted(&s, what).is_empty(), "{what}");
+        }
+        // one the erasure's own effect breaks, reading none of it
+        let text = ruled("GROUP", "label != \"gone\"").replace(
+            "forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them. }",
+            "forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them., effect: [ { call: { target: group, transition: relabel, inputs: { label: '\"gone\"' } } } ] }",
+        );
+        let lib = Library::load(&[("crm.yaml".into(), text)]).unwrap();
+        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+        let [ana, _] = grouped(&mut s);
+        let refused = req(&mut s, "forget", (&ana, false), json!({"reason": "asked"}));
+        assert!(
+            matches!(refused, Verdict::InvariantViolated { .. }),
+            "{refused:?}"
+        );
+    }
+
+    /// A publish that completes an erasure admits each rule its redaction
+    /// breaks, as the erasure would have, of every object, so none is
+    /// refused its next write for it (D527, D760).
+    #[test]
+    fn a_publish_admits_each_rule_its_redaction_breaks() {
+        for (what, at, rule) in RULES {
+            let v2 = ruled(at, rule);
+            let v1 = v2.replace(
+                "name: { type: Name, optional: true, personal: true, indexed: true }",
+                "name: { type: Name, optional: true, indexed: true }",
+            );
+            assert_ne!(v1, v2);
+            let lib = Library::load(&[("crm.yaml".into(), v1)]).unwrap();
+            let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+            let [ana, group] = grouped(&mut s);
+            if what.ends_with("cleared") {
+                created(&req(&mut s, "hush", (&group, false), json!({})));
+            }
+            created(&req(
+                &mut s,
+                "forget",
+                (&ana, false),
+                json!({"reason": "asked"}),
+            ));
+            assert_eq!(admitted(&s, what), Vec::<String>::new(), "{what}");
+            published_as(&mut s, "crm", &[&v2]);
+            assert!(!admitted(&s, what).is_empty(), "{what}");
+            created(&req(
+                &mut s,
+                "relabel",
+                (&group, false),
+                json!({"label": "y"}),
+            ));
+        }
+    }
+
+    /// An erasure leaves another's write of the value it takes, made once a
+    /// third replaced the first's: in the row a version since moved by
+    /// another name, in that version's event, and in a correction's record
+    /// of what it replaced; and, in such a record, what a version's backfill
+    /// gave since (D754, D757).
+    #[test]
+    fn an_erasure_leaves_anothers_write_of_the_same_value() {
+        let migrated =
+            |text: String, m: &str| format!("{text}migration:\n  description: A change.\n{m}");
+        let desk = RATED.find("  Desk:\n").unwrap();
+        let moved = migrated(
+            RATED[..desk].replace("reference: Desk", "reference: Post")
+                + &RATED[desk..]
+                    .replace("  Desk:\n", "  Post:\n")
+                    .replace("      tier: {", "      grade: {")
+                    .replace("location: tier", "location: grade")
+                    .replace("[tier]", "[grade]"),
+            "  moved_types:\n    Desk: [ { to: Post, attributes: { grade: tier } } ]\n",
+        );
+        let filled = migrated(
+            RATED.to_string(),
+            "  backfill:\n    Desk: { tier: Tier.SILVER }\n",
+        );
+        for (what, since, version) in [
+            ("moved", &["SILVER", "GOLD"][..], Some(&moved)),
+            ("corrected", &["SILVER", "GOLD"], None),
+            ("backfilled, then corrected", &[], Some(&filled)),
+        ] {
+            let lib = Library::load(&[("crm.yaml".into(), RATED.to_string())]).unwrap();
+            let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+            let desk = created(&req(&mut s, "make", ("Desk", true), json!({"label": "x"})));
+            let mut rate = |tier: &str| {
+                let contact = created(&req(
+                    &mut s,
+                    "add",
+                    ("Contact", true),
+                    json!({"desk": desk}),
+                ));
+                created(&req(
+                    &mut s,
+                    "rate",
+                    (&contact, false),
+                    json!({"tier": tier}),
+                ));
+                contact
+            };
+            let ana = rate("GOLD");
+            for tier in since {
+                rate(tier);
+            }
+            if let Some(v) = version {
+                published_as(&mut s, "crm", &[v]);
+            }
+            if what != "moved" {
+                let mended = json!({"tier": "GOLD", "reason": "wrong"});
+                created(&req(&mut s, "mend", (&desk, false), mended));
+            }
+            created(&req(
+                &mut s,
+                "forget",
+                (&ana, false),
+                json!({"reason": "asked"}),
+            ));
+            let history = s.history(&desk).unwrap();
+            let of = |source: &str| {
+                let e = history.iter().rev().find(|e| e.source == source);
+                e.unwrap_or_else(|| panic!("{what}: {source}"))
+                    .payload
+                    .clone()
+            };
+            let w = s.snapshot().unwrap();
+            let o = w.whole(&desk).unwrap().unwrap();
+            match what {
+                "moved" => {
+                    assert_eq!(crate::wire::encode(&o.attr("grade")), "GOLD", "{what}");
+                    assert_eq!(of("migrated")["wrote"]["grade"], "GOLD", "{what}");
+                }
+                "corrected" => assert_eq!(of("corrected")["corrected"]["tier"]["replaced"], "GOLD"),
+                _ => assert_eq!(of("corrected")["corrected"]["tier"]["replaced"], "SILVER"),
+            }
+        }
+    }
+
+    /// Whatever a version since dropped, retyped, moved or renamed, at either
+    /// end, an erasure leaves nothing of the value anywhere in the store: no
+    /// column or table kept for history, no event and no external
+    /// identifier, with the value marked personal before it or by the
+    /// publish that completes it (`storage-schema.md` §9 steps 1 and 12).
+    #[test]
+    fn an_erasure_leaves_no_copy_a_version_kept() {
+        let marked = CALLED.replace(
+            "email: { type: string, optional: true }",
+            "email: { type: string, optional: true, personal: true }",
+        );
+        let without = |text: &str, parts: &[(&str, &str)]| {
+            parts.iter().fold(text.to_string(), |t, (from, to)| {
+                assert_eq!(t.matches(from).count(), 1, "{from}");
+                t.replace(from, to)
+            })
+        };
+        let last = "last: { type: string, optional: true, personal: true, external: mail }";
+        let logs = ", effect: [ { assign: { location: last, expr: inputs.address } } ]";
+        let holder_drops = |t: &str| without(t, &[(&format!("      {last}\n"), ""), (logs, "")]);
+        let holder_retypes = |t: &str| {
+            let now = "last: { type: int, optional: true, personal: true }";
+            without(t, &[(last, now), (logs, "")])
+        };
+        let person_drops = without(
+            &marked,
+            &[
+                (
+                    "      email: { type: string, optional: true, personal: true }\n",
+                    "",
+                ),
+                (
+                    "        optional_inputs: [email]\n        inputs: { note: { type: string } }",
+                    "        inputs: { note: { type: string }, email: { type: string, optional: true } }",
+                ),
+                (
+                    "      ping: { kind: internal, from: [ACTIVE], description: Logs its address again., effect: [ { call: { target: channel, transition: log, inputs: { address: email } } } ] }\n",
+                    "",
+                ),
+                ("Contact.reach, Contact.ping", "Contact.reach"),
+            ],
+        );
+        let line = |t: &str| t.replace("Channel", "Line");
+        let person = |t: &str| t.replace("Contact", "Person");
+        let moved = |text: String, moves: &[(&str, &str)]| {
+            let lines: String = moves
+                .iter()
+                .map(|(from, to)| format!("    {from}: [ {{ to: {to} }} ]\n"))
+                .collect();
+            format!("{text}migration:\n  description: A move.\n  moved_types:\n{lines}")
+        };
+        let to_line = &[("Channel", "Line")][..];
+        let to_person = &[("Contact", "Person")][..];
+        let dropped = holder_drops(&marked);
+        // each case's versions, and whether the first version that marks the
+        // address is published after the erasure, completing it
+        for (what, texts, completes) in [
+            ("as it was", vec![], false),
+            ("the holder drops it", vec![dropped.clone()], false),
+            (
+                "the holder retypes it",
+                vec![holder_retypes(&marked)],
+                false,
+            ),
+            (
+                "the holder moves",
+                vec![moved(line(&marked), to_line)],
+                false,
+            ),
+            (
+                "the holder moves and drops it",
+                vec![moved(line(&dropped), to_line)],
+                false,
+            ),
+            (
+                "the holder drops it, then moves",
+                vec![dropped.clone(), moved(line(&dropped), to_line)],
+                false,
+            ),
+            ("unmarked", vec![CALLED.to_string()], false),
+            (
+                "the person's type drops it",
+                vec![person_drops.clone()],
+                false,
+            ),
+            (
+                "unmarked, then dropped",
+                vec![CALLED.to_string(), person_drops.clone()],
+                false,
+            ),
+            (
+                "the person moves",
+                vec![moved(person(&marked), to_person)],
+                false,
+            ),
+            (
+                "the person moves and drops it",
+                vec![moved(person(&person_drops), to_person)],
+                false,
+            ),
+            (
+                "the person drops it, then moves",
+                vec![
+                    person_drops.clone(),
+                    moved(person(&person_drops), to_person),
+                ],
+                false,
+            ),
+            (
+                "the holder drops it, then adds it again",
+                vec![dropped.clone(), marked.clone()],
+                false,
+            ),
+            (
+                "the holder drops it, then adds it of another type",
+                vec![dropped.clone(), holder_retypes(&marked)],
+                false,
+            ),
+            (
+                "the holder drops it, adds it again and drops it",
+                vec![dropped.clone(), marked.clone(), dropped.clone()],
+                false,
+            ),
+            (
+                "the person drops it, then adds it again",
+                vec![person_drops.clone(), marked.clone()],
+                false,
+            ),
+            (
+                "completed, the holder adding it again",
+                vec![holder_drops(CALLED), marked.clone()],
+                true,
+            ),
+            ("completed", vec![marked.clone()], true),
+            (
+                "completed, the holder dropping it",
+                vec![dropped.clone()],
+                true,
+            ),
+            (
+                "completed, the holder retyping it",
+                vec![holder_retypes(&marked)],
+                true,
+            ),
+            (
+                "completed once the holder dropped it",
+                vec![holder_drops(CALLED), dropped.clone()],
+                true,
+            ),
+            (
+                "completed, both moving",
+                vec![moved(
+                    person(&line(&marked)),
+                    &[("Contact", "Person"), ("Channel", "Line")],
+                )],
+                true,
+            ),
+        ] {
+            let first = if completes { CALLED } else { marked.as_str() };
+            let lib = Library::load(&[("crm.yaml".into(), first.to_string())]).unwrap();
+            let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+            let channel = created(&req(
+                &mut s,
+                "make",
+                ("Channel", true),
+                json!({"label": "x"}),
+            ));
+            let contact = created(&req(
+                &mut s,
+                "add",
+                ("Contact", true),
+                json!({"channel": channel}),
+            ));
+            let account = created(&req(
+                &mut s,
+                "open",
+                ("Account", true),
+                json!({"contact": contact}),
+            ));
+            let sent = json!({"address": "ana@x.org", "memo": "rang"});
+            created(&req(&mut s, "relay", (&account, false), sent));
+            created(&req(&mut s, "ping", (&contact, false), json!({})));
+            let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+            let forget = |s: &mut Store| {
+                created(&req(
+                    s,
+                    "forget",
+                    (&contact, false),
+                    json!({"reason": "asked"}),
+                ));
+            };
+            assert!(!stored(&s, "ana@x.org").is_empty(), "{what}");
+            if completes {
+                forget(&mut s);
+                assert!(!stored(&s, "ana@x.org").is_empty(), "{what}");
+                published_as(&mut s, "crm", &texts);
+            } else {
+                published_as(&mut s, "crm", &texts);
+                forget(&mut s);
+            }
+            assert_eq!(stored(&s, "ana@x.org"), Vec::<String>::new(), "{what}");
+        }
+    }
+
+    /// A copy another object's column keeps for history stays where another
+    /// write replaced it before a version dropped the attribute or set it
+    /// aside, and goes where one wrote it since, under the version that set
+    /// it aside.
+    #[test]
+    fn an_erasure_leaves_a_kept_column_another_write_filled() {
+        let marked = CALLED
+            .replace(
+                "email: { type: string, optional: true }",
+                "email: { type: string, optional: true, personal: true }",
+            )
+            .replace(
+                "      log: {",
+                "      relabel: { kind: internal, from: [LIVE], optional_inputs: [last], description: Gives it an address. }\n      log: {",
+            );
+        let last = "last: { type: string, optional: true, personal: true, external: mail }";
+        let logs = ", effect: [ { assign: { location: last, expr: inputs.address } } ]";
+        let retyped = marked
+            .replace(last, "last: { type: int, optional: true, personal: true }")
+            .replace(logs, "");
+        let dropped = marked
+            .replace(&format!("      {last}\n"), "")
+            .replace(
+                ", optional_inputs: [last], description: Gives",
+                ", description: Gives",
+            )
+            .replace(logs, "");
+        for (what, text, column, before, after, left) in [
+            ("dropped", &dropped, "last", None, None, None),
+            (
+                "written over, dropped",
+                &dropped,
+                "last",
+                Some("bo@x.org"),
+                None,
+                Some("bo@x.org"),
+            ),
+            ("set aside", &retyped, "last__v1", None, None, None),
+            (
+                "set aside, written since",
+                &retyped,
+                "last__v1",
+                None,
+                Some(5),
+                None,
+            ),
+            (
+                "written over, set aside",
+                &retyped,
+                "last__v1",
+                Some("bo@x.org"),
+                None,
+                Some("bo@x.org"),
+            ),
+        ] {
+            let lib = Library::load(&[("crm.yaml".into(), marked.clone())]).unwrap();
+            let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+            let channel = created(&req(
+                &mut s,
+                "make",
+                ("Channel", true),
+                json!({"label": "x"}),
+            ));
+            let contact = created(&req(
+                &mut s,
+                "add",
+                ("Contact", true),
+                json!({"channel": channel}),
+            ));
+            let account = created(&req(
+                &mut s,
+                "open",
+                ("Account", true),
+                json!({"contact": contact}),
+            ));
+            let sent = json!({"address": "ana@x.org", "memo": "rang"});
+            created(&req(&mut s, "relay", (&account, false), sent));
+            if let Some(v) = before {
+                created(&req(
+                    &mut s,
+                    "relabel",
+                    (&channel, false),
+                    json!({"last": v}),
+                ));
+            }
+            published_as(&mut s, "crm", &[text]);
+            if let Some(v) = after {
+                created(&req(
+                    &mut s,
+                    "relabel",
+                    (&channel, false),
+                    json!({"last": v}),
+                ));
+            }
+            created(&req(
+                &mut s,
+                "forget",
+                (&contact, false),
+                json!({"reason": "asked"}),
+            ));
+            let held: Option<String> = s
+                .conn()
+                .query_row(
+                    &format!("SELECT {column} FROM t_channel WHERE id = ?1"),
+                    [&channel],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(held.as_deref(), left, "{what}");
+            assert_eq!(stored(&s, "ana@x.org"), Vec::<String>::new(), "{what}");
+        }
+    }
+
+    /// A move takes the object's rows out of the tables that keep a set an
+    /// earlier version dropped or retyped, with the set tables the type has
+    /// yet and the row's own columns kept so (ADR-0229 decision 3): else the
+    /// publish left a row naming none, and failed. An erasure then leaves
+    /// nothing of it.
+    #[test]
+    fn a_move_takes_the_rows_of_a_set_a_version_dropped() {
+        let set = "      phones: { type: 'string[]', personal: true }\n";
+        let adds = ", effect: [ { add: { location: phones, expr: inputs.number } } ]";
+        let v1 = CALLED
+            .replace(
+                "      name: { type: string, optional: true, personal: true }\n",
+                &format!("      name: {{ type: string, optional: true, personal: true }}\n{set}"),
+            )
+            .replace(
+                "      ping: {",
+                &format!("      say: {{ kind: internal, from: [ACTIVE], inputs: {{ number: {{ type: string }} }}, description: Says.{adds} }}\n      ping: {{"),
+            );
+        for now in ["", "      phones: { type: 'int[]', personal: true }\n"] {
+            let v2 = v1.replace(set, now).replace(adds, "");
+            let v3 = v2
+                .replace("  Contact:\n", "  Person:\n")
+                .replace("reference: Contact", "reference: Person")
+                .replace("Contact.", "Person.")
+                + "migration:\n  description: A change.\n  moved_types:\n    Contact: [ { to: Person } ]\n";
+            let lib = Library::load(&[("crm.yaml".into(), v1.clone())]).unwrap();
+            let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+            let channel = created(&req(
+                &mut s,
+                "make",
+                ("Channel", true),
+                json!({"label": "x"}),
+            ));
+            let given = json!({"channel": channel});
+            let contact = created(&req(&mut s, "add", ("Contact", true), given));
+            let said = json!({"number": "ana one"});
+            created(&req(&mut s, "say", (&contact, false), said));
+            published_as(&mut s, "crm", &[&v2, &v3]);
+            assert_eq!(stored(&s, "ana one"), ["of_event.payload"], "{now}");
+            let forget = json!({"reason": "asked"});
+            created(&req(&mut s, "forget", (&contact, false), forget));
+            assert_eq!(stored(&s, "ana one"), Vec::<String>::new(), "{now}");
+        }
+    }
+
+    /// An erasure takes its own elements out of the table that keeps a set
+    /// another object's type dropped or retyped, whatever they are of, each
+    /// compared as the table holds it, and leaves every other.
+    #[test]
+    fn an_erasure_takes_elements_of_any_type_out_of_a_kept_set() {
+        for (kind, [ana, bo], other) in [
+            ("int", [json!(4), json!(5)], "string"),
+            ("decimal(6,2)", [json!("4.50"), json!("5.50")], "string"),
+            (
+                "money(USD)",
+                [json!("USD 4.50"), json!("USD 5.50")],
+                "string",
+            ),
+            ("duration", [json!("2 h"), json!("3 h")], "string"),
+            ("date", [json!("2026-01-04"), json!("2026-01-05")], "int"),
+            (
+                "timestamp",
+                [json!("2026-01-04T00:00:00Z"), json!("2026-01-05T00:00:00Z")],
+                "int",
+            ),
+            ("Tier", [json!("GOLD"), json!("SILVER")], "int"),
+            ("identity", [json!("ana@x.org"), json!("bo@x.org")], "int"),
+        ] {
+            let seen = |of: &str| {
+                format!("      seen: {{ type: '{of}[]', optional: true, personal: true }}\n")
+            };
+            let adds = "{ add: { location: seen, expr: inputs.tier } }";
+            let v1 = RATED
+                .replace(
+                    "      tier: { type: Tier, optional: true, personal: true }\n",
+                    &seen(kind),
+                )
+                .replace("{ assign: { location: tier, expr: inputs.tier } }", adds)
+                .replace(
+                    "{ type: Tier, personal: true }",
+                    &format!("{{ type: '{kind}', personal: true }}"),
+                )
+                .replace(
+                    "{ tier: { type: Tier } }",
+                    &format!("{{ tier: {{ type: '{kind}' }} }}"),
+                )
+                .replace("      mend:", "      fill: { kind: internal, from: [LIVE], optional_inputs: [seen], description: Fills it. }\n      mend:")
+                .lines()
+                .filter(|l| !l.starts_with("      mend:"))
+                .fold(String::new(), |t, l| t + l + "\n");
+            for (now, table) in [("", "t_desk__seen"), (&*seen(other), "t_desk__seen__v1")] {
+                let v2 = v1
+                    .replace(&seen(kind), now)
+                    .replace(&format!(", effect: [ {adds} ]"), "")
+                    .replace(
+                        "optional_inputs: [seen], ",
+                        if now.is_empty() {
+                            ""
+                        } else {
+                            "optional_inputs: [seen], "
+                        },
+                    );
+                let lib = Library::load(&[("crm.yaml".into(), v1.clone())])
+                    .unwrap_or_else(|e| panic!("{kind}: {e:#?}"));
+                let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+                let desk = created(&req(&mut s, "make", ("Desk", true), json!({"label": "x"})));
+                let of = [&ana, &bo].map(|given| {
+                    let contact = created(&req(
+                        &mut s,
+                        "add",
+                        ("Contact", true),
+                        json!({"desk": desk}),
+                    ));
+                    let rated = json!({"tier": given});
+                    created(&req(&mut s, "rate", (&contact, false), rated));
+                    contact
+                });
+                published_as(&mut s, "crm", &[&v2]);
+                let kept = |s: &Store| -> Vec<i64> {
+                    s.conn()
+                        .prepare(&format!("SELECT ordinal FROM {table} ORDER BY ordinal"))
+                        .unwrap()
+                        .query_map([], |r| r.get(0))
+                        .unwrap()
+                        .map(Result::unwrap)
+                        .collect()
+                };
+                assert_eq!(kept(&s), [0, 1], "{kind}, {table}");
+                if !now.is_empty() {
+                    let of_new = if other == "int" {
+                        json!([7])
+                    } else {
+                        json!(["x"])
+                    };
+                    created(&req(
+                        &mut s,
+                        "fill",
+                        (&desk, false),
+                        json!({"seen": of_new}),
+                    ));
+                }
+                let forget = json!({"reason": "asked"});
+                created(&req(&mut s, "forget", (&of[0], false), forget));
+                assert_eq!(kept(&s), [1], "{kind}, {table}");
+            }
+        }
+    }
+
+    /// An erasure leaves the column an attribute's earlier type was set
+    /// aside in, which another's write filled before the copy was made, and
+    /// clears the one the copy's own type was.
+    #[test]
+    fn an_erasure_leaves_a_column_set_aside_before_the_copy() {
+        let last = "last: { type: string, optional: true, personal: true, external: mail }";
+        let logs = ", effect: [ { assign: { location: last, expr: inputs.address } } ]";
+        let text = CALLED
+            .replace(
+                "email: { type: string, optional: true }",
+                "email: { type: string, optional: true, personal: true }",
+            )
+            .replace(
+                "      log: {",
+                "      relabel: { kind: internal, from: [LIVE], optional_inputs: [last], description: Gives it an address. }\n      log: {",
+            );
+        let number = text
+            .replace(last, "last: { type: int, optional: true, personal: true }")
+            .replace(logs, "");
+        let lib = Library::load(&[("crm.yaml".into(), number.clone())]).unwrap();
+        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+        let channel = created(&req(
+            &mut s,
+            "make",
+            ("Channel", true),
+            json!({"label": "x"}),
+        ));
+        created(&req(
+            &mut s,
+            "relabel",
+            (&channel, false),
+            json!({"last": 5}),
+        ));
+        published_as(&mut s, "crm", &[&text]);
+        let given = json!({"channel": channel});
+        let contact = created(&req(&mut s, "add", ("Contact", true), given));
+        let given = json!({"contact": contact});
+        let account = created(&req(&mut s, "open", ("Account", true), given));
+        let sent = json!({"address": "ana@x.org", "memo": "rang"});
+        created(&req(&mut s, "relay", (&account, false), sent));
+        published_as(&mut s, "crm", &[&number]);
+        let held = |s: &Store| -> (Option<i64>, Option<String>) {
+            s.conn()
+                .query_row(
+                    "SELECT last__v1, last__v2 FROM t_channel WHERE id = ?1",
+                    [&channel],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap()
+        };
+        assert_eq!(held(&s), (Some(5), Some("ana@x.org".into())));
+        created(&req(
+            &mut s,
+            "forget",
+            (&contact, false),
+            json!({"reason": "asked"}),
+        ));
+        assert_eq!(held(&s), (Some(5), None));
+    }
+
+    /// What an erased object held in an attribute a later version dropped
+    /// leaves the column of each field of a value too, and the intervals of
+    /// a reference (`storage-schema.md` §9 steps 1 and 9).
+    #[test]
+    fn an_erasure_clears_a_dropped_values_fields_and_a_dropped_references_intervals() {
+        let v1 = r#"
+module: crm
+categories: [live, closed]
+values:
+  Home: { description: A home., attributes: { street: { type: string }, town: { type: string, optional: true } } }
+types:
+  Person:
+    description: A person.
+    tracking: record
+    attributes:
+      name: { type: string }
+      home: { type: Home, optional: true, personal: true }
+      phones: { type: "string[]", personal: true }
+      boss: { reference: Person, optional: true, personal: true }
+    states:
+      ON: { category: live, description: On. }
+      OFF: { category: closed, final: true, description: Off. }
+    transitions:
+      join: { kind: initial, to: ON, required_inputs: [name], optional_inputs: [home, phones, boss], description: Joins. }
+      leave: { kind: external, from: [ON], to: OFF, description: Leaves. }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets. }
+"#;
+        let mut v2 = v1.replace(", optional_inputs: [home, phones, boss]", "");
+        for dropped in [
+            "      home: { type: Home, optional: true, personal: true }\n",
+            "      phones: { type: \"string[]\", personal: true }\n",
+            "      boss: { reference: Person, optional: true, personal: true }\n",
+        ] {
+            assert_eq!(v2.matches(dropped).count(), 1);
+            v2 = v2.replace(dropped, "");
+        }
+        let lib = Library::load(&[("crm.yaml".into(), v1.to_string())]).unwrap();
+        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+        let join = |s: &mut Store, inputs| created(&req(s, "join", ("Person", true), inputs));
+        let boss = join(&mut s, json!({"name": "boss"}));
+        let of = ["ana", "bo"].map(|n| {
+            join(
+                &mut s,
+                json!({"name": n, "home": {"street": format!("{n} street")}, "phones": [format!("{n} phone")], "boss": boss}),
+            )
+        });
+        published_as(&mut s, "crm", &[&v2]);
+        let forget = json!({"reason": "asked"});
+        created(&req(&mut s, "forget", (&of[0], false), forget));
+        let bosses = |id: &str| -> i64 {
+            s.conn()
+                .query_row(
+                    "SELECT count(*) FROM of_interval WHERE object_id = ?1 AND value = ?2",
+                    [id, &boss],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!((bosses(&of[0]), bosses(&of[1])), (0, 1));
+        for of in ["street", "phone"] {
+            assert_eq!(stored(&s, &format!("ana {of}")), Vec::<String>::new());
+            assert!(!stored(&s, &format!("bo {of}")).is_empty(), "{of}");
+        }
+    }
+
+    /// A person, of whom a version drops and a later one adds each of four
+    /// attributes, with a rule.
+    const DROPPED: &str = r#"
+module: crm
+categories: [live, closed]
+enumerations: { Tier: [GOLD, SILVER] }
+types:
+  Person:
+    description: A person.
+    tracking: record
+    attributes:
+      name: { type: string }
+      nick: { type: string, optional: true }
+      tier: { type: Tier, optional: true }
+      tags: { type: "string[]", optional: true }
+      boss: { reference: Person, optional: true }
+    states:
+      ON: { category: live, description: On. }
+      OFF: { category: closed, final: true, description: Off. }
+    invariants:
+      rule: { description: A rule., expression: 'RULE' }
+    transitions:
+      join: { kind: initial, to: ON, required_inputs: [name], optional_inputs: [nick, tier, tags, boss], description: Joins. }
+      leave: { kind: external, from: [ON], to: OFF, description: Leaves. }
+"#;
+
+    /// `DROPPED` with its rule and each pair of texts in place, each once.
+    fn dropping(rule: &str, edits: &[(&str, &str)]) -> String {
+        let mut text = DROPPED.replace("RULE", rule);
+        for (from, to) in edits {
+            assert_eq!(text.matches(from).count(), 1, "{from}");
+            text = text.replace(from, to);
+        }
+        text
+    }
+
+    /// `DROPPED` without its four attributes.
+    fn all_dropped() -> String {
+        dropping(
+            "1 == 1",
+            &[
+                ("      nick: { type: string, optional: true }\n", ""),
+                ("      tier: { type: Tier, optional: true }\n", ""),
+                ("      tags: { type: \"string[]\", optional: true }\n", ""),
+                ("      boss: { reference: Person, optional: true }\n", ""),
+                (", optional_inputs: [nick, tier, tags, boss]", ""),
+            ],
+        )
+    }
+
+    /// A store of `DROPPED` with a boss and one who holds each attribute.
+    fn joined() -> (Store, [String; 2]) {
+        let lib = Library::load(&[("crm.yaml".into(), DROPPED.replace("RULE", "1 == 1"))]).unwrap();
+        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+        let boss = created(&req(
+            &mut s,
+            "join",
+            ("Person", true),
+            json!({"name": "boss"}),
+        ));
+        let ana = created(&req(
+            &mut s,
+            "join",
+            ("Person", true),
+            json!({"name": "ana", "nick": "annie", "tier": "GOLD", "tags": ["early"], "boss": boss}),
+        ));
+        (s, [boss, ana])
+    }
+
+    /// An attribute a version adds under a name an earlier one dropped
+    /// starts absent, of the same type or another, a set empty, what its
+    /// objects held set aside for history, its intervals with it, and no
+    /// write of it read (`storage-schema.md` §10). So the version's rules
+    /// are judged of what its objects hold once it is installed (F2).
+    #[test]
+    fn an_attribute_of_a_dropped_ones_name_starts_absent() {
+        let others = [
+            ("nick: { type: string,", "nick: { type: int,"),
+            ("tier: { type: Tier,", "tier: { type: string,"),
+            ("tags: { type: \"string[]\",", "tags: { type: \"int[]\","),
+            ("boss: { reference: Person,", "boss: { type: string,"),
+        ];
+        for (what, text) in [
+            (
+                "as they were",
+                dropping("nick is null and tier is null and boss is null", &[]),
+            ),
+            ("of other types", dropping("nick is null", &others)),
+        ] {
+            let (mut s, [boss, ana]) = joined();
+            let dropped = all_dropped();
+            published_as(&mut s, "crm", &[&dropped, &text]);
+            let w = s.snapshot().unwrap();
+            let now = w.whole(&ana).unwrap().unwrap();
+            let held: Vec<(&str, &Value)> =
+                now.attrs.iter().map(|(a, v)| (a.as_str(), v)).collect();
+            assert_eq!(
+                held,
+                [
+                    ("name", &Value::Text("ana".into())),
+                    ("tags", &Value::Set(Vec::new()))
+                ],
+                "{what}"
+            );
+            let parts = now.held_parts().unwrap();
+            let written: Vec<&str> = parts.writes.keys().map(|k| &**k).collect();
+            assert_eq!(written, ["name"], "{what}");
+            // what is tracked again opens at the publish, absent
+            for (d, spans) in &parts.spans {
+                if &**d != "state" {
+                    assert_eq!(spans.len(), 1, "{what}: {d}");
+                    assert!(spans[0].value.is_absent(), "{what}: {d}");
+                    assert!(spans[0].left_position.is_none(), "{what}: {d}");
+                }
+            }
+            drop(w);
+            assert_eq!(
+                stored(&s, "annie"),
+                ["of_event.payload", "t_person.nick__v1"],
+                "{what}"
+            );
+            assert_eq!(
+                stored(&s, "early"),
+                ["of_event.payload", "t_person__tags__v1.value"],
+                "{what}"
+            );
+            assert!(
+                stored(&s, "GOLD").contains(&"t_person.tier__v1".to_string()),
+                "{what}"
+            );
+            assert!(
+                stored(&s, &boss).contains(&"t_person.boss_id__v1".to_string()),
+                "{what}"
+            );
+            let aside: i64 = s
+                .conn()
+                .query_row(
+                    "SELECT count(*) FROM of_interval WHERE object_id = ?1 AND dimension = 'tier__v1' AND value = 'GOLD'",
+                    [&ana],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(aside, 1, "{what}");
+        }
+        // dropped and added twice, each set aside under its own version
+        let (mut s, [_, ana]) = joined();
+        let whole = dropping("1 == 1", &[]);
+        published_as(&mut s, "crm", &[&all_dropped(), &whole]);
+        let bo = json!({"name": "bo", "nick": "bobby", "tags": ["tardy"]});
+        created(&req(&mut s, "join", ("Person", true), bo));
+        published_as(&mut s, "crm", &[&all_dropped(), &whole]);
+        assert_eq!(
+            [stored(&s, "annie"), stored(&s, "bobby")].map(|c| c[1].clone()),
+            ["t_person.nick__v1", "t_person.nick__v3"]
+        );
+        assert_eq!(
+            [stored(&s, "early"), stored(&s, "tardy")].map(|c| c[1].clone()),
+            ["t_person__tags__v1.value", "t_person__tags__v3.value"]
+        );
+        let w = s.snapshot().unwrap();
+        assert_eq!(w.whole(&ana).unwrap().unwrap().attr("nick"), Value::Absent);
+        // and one renamed into a dropped one's name carries its own value
+        // and its own write
+        let (mut s, [_, ana]) = joined();
+        let mut renamed = dropping(
+            "1 == 1",
+            &[
+                ("      name: { type: string }\n", ""),
+                (
+                    "nick: { type: string, optional: true }",
+                    "nick: { type: string }",
+                ),
+                (
+                    "required_inputs: [name], optional_inputs: [nick, ",
+                    "required_inputs: [nick], optional_inputs: [",
+                ),
+            ],
+        );
+        renamed.push_str("migration:\n  description: A name is a nick.\n  renamed_attributes:\n    Person: { name: nick }\n");
+        let joined_at = {
+            let w = s.snapshot().unwrap();
+            let was = w.whole(&ana).unwrap().unwrap();
+            was.held_parts().unwrap().writes["name"]
+        };
+        published_as(&mut s, "crm", &[&all_dropped(), &renamed]);
+        let w = s.snapshot().unwrap();
+        let now = w.whole(&ana).unwrap().unwrap();
+        assert_eq!(now.attr("nick"), Value::Text("ana".into()));
+        assert_eq!(now.held_parts().unwrap().writes["nick"], joined_at);
+        // a rule every object then breaks is the dry run's to report
+        for (rule, broken) in [("nick is null", false), ("nick is not null", true)] {
+            let (mut s, [_, ana]) = joined();
+            published_as(&mut s, "crm", &[&all_dropped()]);
+            let text = dropping(rule, &[]);
+            let change = created(&req(
+                &mut s,
+                "draft",
+                (crate::model::DECLARATION_CHANGE, true),
+                json!({"source": {"crm": text}, "source_ref": "git:crm@3"}),
+            ));
+            let r = run_on(&s, &change, "crm", &text);
+            assert_eq!(
+                ids(&r, "invariant:Person.rule").contains(&ana),
+                broken,
+                "{rule}: {r:#?}"
+            );
+        }
+    }
+
+    /// Things in stock, with a rule.
+    const STOCK: &str = r#"
+module: shop
+categories: [live, closed]
+types:
+  Stock:
+    description: A stock of things.
+    tracking: quantity
+    attributes:
+      name: { type: string }
+      on_hand: { type: counter }
+      ADDED
+    states:
+      ON: { category: live, description: On. }
+      OFF: { category: closed, final: true, description: Off. }
+    invariants:
+      rule: { description: A rule., expression: 'RULE' }
+    transitions:
+      open: { kind: initial, to: ON, required_inputs: [name], description: Opens one. }
+      put: { kind: internal, from: [ON], inputs: { n: { type: int } }, description: Puts some., effect: [ { assign: { location: on_hand, expr: on_hand + inputs.n } } ] }
+      close: { kind: external, from: [ON], to: OFF, description: Closes it. }
+"#;
+
+    /// A version that adds a set or a counter, or gives one another type,
+    /// finds it empty, or zero, of every object, as it stands once
+    /// installed: its rules are judged so, and an object a mapping writes
+    /// beside it, moved or not, holds it (`flow-format.md` §4.3, F2).
+    #[test]
+    fn a_set_or_a_counter_a_version_adds_is_empty_or_zero() {
+        let held = "held: { type: counter }";
+        let marks = "marks: { type: 'string[]', optional: true }";
+        let stock = |rule: &str, added: &str| STOCK.replace("RULE", rule).replace("ADDED", added);
+        let opened = || {
+            let lib = Library::load(&[(
+                "shop.yaml".into(),
+                STOCK.replace("RULE", "1 == 1").replace("      ADDED\n", ""),
+            )])
+            .unwrap();
+            let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+            let name = json!({"name": "nails"});
+            let id = created(&req(&mut s, "open", ("Stock", true), name));
+            (s, id)
+        };
+        let report = |s: &mut Store, text: &str| {
+            let change = created(&req(
+                s,
+                "draft",
+                (crate::model::DECLARATION_CHANGE, true),
+                json!({"source": {"shop": text}, "source_ref": "git:shop@2"}),
+            ));
+            run_on(s, &change, "shop", text)
+        };
+        for (rule, added, broken) in [
+            ("held > 0", held, true),
+            ("held == 0", held, false),
+            ("held is not null", held, false),
+            ("any(m in marks where m == \"a\")", marks, true),
+            ("\"a\" in marks", marks, true),
+            ("not (\"a\" in marks)", marks, false),
+            ("marks is not null", marks, false),
+        ] {
+            let (mut s, id) = opened();
+            let text = stock(rule, added);
+            let r = report(&mut s, &text);
+            assert_eq!(
+                ids(&r, "invariant:Stock.rule"),
+                if broken { vec![id] } else { Vec::new() },
+                "{rule}: {r:#?}"
+            );
+            assert!(
+                !r.findings
+                    .iter()
+                    .any(|f| f.message.contains("needs a backfill")),
+                "{rule}: {r:#?}"
+            );
+            if !broken {
+                published_as(&mut s, "shop", &[&text]);
+            }
+        }
+        let after = |s: &Store, id: &str| {
+            let w = s.snapshot().unwrap();
+            let o = w.whole(id).unwrap().unwrap();
+            let wrote = w.events_of(id).unwrap().last().unwrap().payload["wrote"].clone();
+            ([o.attr("held"), o.attr("marks")], wrote)
+        };
+        let none = [Value::Int(0), Value::Set(Vec::new())];
+        // beside another attribute a mapping writes, the two written by none
+        let both = format!("{held}\n      {marks}\n      nick: {{ type: string, optional: true }}");
+        let migrated = |m: &str| {
+            let text = stock("1 == 1", &both);
+            format!("{text}migration:\n  description: A change.\n{m}")
+        };
+        let (mut s, id) = opened();
+        let text = migrated("  backfill:\n    Stock: { nick: name }\n");
+        published_as(&mut s, "shop", &[&text]);
+        assert_eq!(after(&s, &id), (none.clone(), json!({"nick": "nails"})));
+        // filled by a backfill, which rewrites nothing; one giving no value
+        // leaves it as it is
+        let (mut s, id) = opened();
+        let text = migrated("  backfill:\n    Stock: { held: '3', marks: '{\"a\"}' }\n");
+        let r = report(&mut s, &text);
+        assert!(
+            !r.findings
+                .iter()
+                .any(|f| f.code.starts_with("backfill_rewrites")),
+            "{r:#?}"
+        );
+        published_as(&mut s, "shop", &[&text]);
+        let full = [Value::Int(3), Value::Set(vec![Value::Text("a".into())])];
+        let wrote = json!({"held": 3, "marks": ["a"]});
+        assert_eq!(after(&s, &id), (full, wrote));
+        let (mut s, id) = opened();
+        let counted = "n: { type: int, optional: true }";
+        let text = stock("1 == 1", &format!("{held}\n      {counted}"))
+            + "migration:\n  description: A change.\n  backfill:\n    Stock: { held: n }\n";
+        published_as(&mut s, "shop", &[&text]);
+        assert_eq!(after(&s, &id).0[0], Value::Int(0));
+        // and one moved into a type that has them
+        let (mut s, id) = opened();
+        let text = stock("1 == 1", &both).replace("Stock", "Bin")
+            + "migration:\n  description: A change.\n  moved_types:\n    Stock: [ { to: Bin } ]\n";
+        published_as(&mut s, "shop", &[&text]);
+        assert_eq!(after(&s, &id).0, none);
+    }
+
+    /// An element a person's value gave a set goes with the person from each
+    /// set of its name, one a version dropped or set aside and the one a
+    /// later version added, which held none of it before.
+    #[test]
+    fn an_erasure_takes_its_element_out_of_a_set_added_again() {
+        let set = "      heard: { type: 'string[]', personal: true }\n";
+        let adds = ", effect: [ { add: { location: heard, expr: inputs.address } } ]";
+        let said = "      said: { type: string, optional: true }\n";
+        let marked = CALLED
+            .replace(
+                "email: { type: string, optional: true }",
+                "email: { type: string, optional: true, personal: true }",
+            )
+            .replace(said, &format!("{said}{set}"))
+            .replace(
+                ", effect: [ { assign: { location: last, expr: inputs.address } } ]",
+                adds,
+            );
+        let hears = "      hear: { kind: internal, from: [LIVE], required_inputs: [heard], description: Hears some. }\n";
+        let marked = marked.replace("      log: {", &format!("{hears}      log: {{"));
+        let dropped = marked.replace(set, "").replace(adds, "").replace(hears, "");
+        let retyped = marked.replace("'string[]'", "'int[]'").replace(adds, "");
+        for (what, between) in [("dropped", dropped), ("retyped", retyped.clone())] {
+            let lib = Library::load(&[("crm.yaml".into(), marked.clone())]).unwrap();
+            let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+            let label = json!({"label": "x"});
+            let channel = created(&req(&mut s, "make", ("Channel", true), label));
+            let people = ["ana", "bo"].map(|who| {
+                let on = json!({"channel": channel});
+                let contact = created(&req(&mut s, "add", ("Contact", true), on));
+                let of = json!({"contact": contact});
+                let account = created(&req(&mut s, "open", ("Account", true), of));
+                (who, contact, account)
+            });
+            let heard = |s: &mut Store| {
+                for (who, _, account) in &people {
+                    let sent = json!({"address": format!("{who}@x.org"), "memo": "rang"});
+                    created(&req(s, "relay", (account, false), sent));
+                }
+            };
+            heard(&mut s);
+            published_as(&mut s, "crm", &[&between, &marked]);
+            heard(&mut s);
+            let held = stored(&s, "ana@x.org");
+            assert_eq!(held, stored(&s, "bo@x.org"), "{what}");
+            let sets = held.iter().filter(|c| c.contains("heard")).count();
+            assert_eq!(sets, 2, "{what}: {held:?}");
+            let reason = json!({"reason": "asked"});
+            created(&req(&mut s, "forget", (&people[0].1, false), reason));
+            assert_eq!(stored(&s, "ana@x.org"), Vec::<String>::new(), "{what}");
+            assert_eq!(stored(&s, "bo@x.org"), held, "{what}");
+            // one the channel gave itself, since set aside too, is its own
+            let own = json!({"heard": ["bo@x.org", "cy@x.org"]});
+            created(&req(&mut s, "hear", (&channel, false), own));
+            published_as(&mut s, "crm", &[&retyped]);
+            let reason = json!({"reason": "asked"});
+            created(&req(&mut s, "forget", (&people[1].1, false), reason));
+            let left = stored(&s, "bo@x.org");
+            assert_eq!(
+                left,
+                ["of_event.payload", "t_channel__heard__v3.value"],
+                "{what}"
+            );
+        }
+    }
+
+    /// An interval of the person's own that a publish opened for a value its
+    /// move gave goes too, its attribute dropped since.
+    #[test]
+    fn an_erasure_takes_an_interval_a_publish_opened_for_a_move() {
+        let desk = r#"
+module: crm
+categories: [live, closed]
+enumerations: { Tier: [GOLD, SILVER] }
+types:
+  Desk:
+    description: A desk.
+    tracking: record
+    attributes:
+      tier: { type: Tier, optional: true, personal: true }
+    states:
+      ON: { category: live, description: On. }
+      OFF: { category: closed, final: true, description: Off. }
+    transitions:
+      make: { kind: initial, to: ON, optional_inputs: [tier], description: Makes one. }
+      shut: { kind: external, from: [ON], to: OFF, description: Shuts it. }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets. }
+"#;
+        let post = desk.replace("Desk", "Post").replace("tier", "grade");
+        let moved = post.clone()
+            + "migration:\n  description: A move.\n  moved_types:\n    Desk: [ { to: Post, attributes: { grade: tier } } ]\n";
+        let dropped = post
+            .replace(
+                "      grade: { type: Tier, optional: true, personal: true }\n",
+                "      label: { type: string, optional: true }\n",
+            )
+            .replace("[grade]", "[label]");
+        let lib = Library::load(&[("crm.yaml".into(), desk.to_string())]).unwrap();
+        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+        let gold = json!({"tier": "GOLD"});
+        let desk = created(&req(&mut s, "make", ("Desk", true), gold));
+        published_as(&mut s, "crm", &[&moved, &dropped]);
+        let held = stored(&s, "GOLD");
+        assert!(held.contains(&"of_interval.value".to_string()), "{held:?}");
+        let reason = json!({"reason": "asked"});
+        created(&req(&mut s, "forget", (&desk, false), reason));
+        let left = stored(&s, "GOLD");
+        assert!(
+            !left.iter().any(|c| c.starts_with("of_interval")),
+            "{left:?}"
+        );
+    }
+
+    /// A value a migration gave an attribute a version added again, or gave
+    /// another type and back, is no copy of what the attribute held before:
+    /// an erasure leaves it, the same or not.
+    #[test]
+    fn an_erasure_leaves_what_a_backfill_gave_an_attribute_added_again() {
+        let marked = CALLED.replace(
+            "email: { type: string, optional: true }",
+            "email: { type: string, optional: true, personal: true }",
+        );
+        let last = "      last: { type: string, optional: true, personal: true, external: mail }\n";
+        let logs = ", effect: [ { assign: { location: last, expr: inputs.address } } ]";
+        let dropped = marked.replace(last, "").replace(logs, "");
+        let retyped = marked
+            .replace(last, "      last: { type: int, optional: true }\n")
+            .replace(logs, "");
+        let filled = marked.clone()
+            + "migration:\n  description: A change.\n  backfill:\n    Channel: { last: label }\n";
+        for (what, between) in [("dropped", dropped), ("retyped", retyped)] {
+            let lib = Library::load(&[("crm.yaml".into(), marked.clone())]).unwrap();
+            let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+            let label = json!({"label": "ana@x.org"});
+            let channel = created(&req(&mut s, "make", ("Channel", true), label));
+            let on = json!({"channel": channel});
+            let contact = created(&req(&mut s, "add", ("Contact", true), on));
+            let of = json!({"contact": contact});
+            let account = created(&req(&mut s, "open", ("Account", true), of));
+            let sent = json!({"address": "ana@x.org", "memo": "rang"});
+            created(&req(&mut s, "relay", (&account, false), sent));
+            published_as(&mut s, "crm", &[&between, &filled]);
+            let reason = json!({"reason": "asked"});
+            created(&req(&mut s, "forget", (&contact, false), reason));
+            let w = s.snapshot().unwrap();
+            let o = w.whole(&channel).unwrap().unwrap();
+            assert_eq!(o.attr("last"), Value::Text("ana@x.org".into()), "{what}");
+            let events = w.events_of(&channel).unwrap();
+            let gave = events
+                .iter()
+                .rev()
+                .find(|e| e.source == "migrated")
+                .unwrap();
+            assert_eq!(gave.payload["wrote"]["last"], json!("ana@x.org"), "{what}");
+        }
+    }
+
+    /// A copy a version dropped went with the row a later one moved, so what
+    /// a column of the type it moved into keeps is another write's.
+    #[test]
+    fn an_erasure_leaves_a_column_of_the_type_its_copy_moved_into() {
+        let marked = CALLED
+            .replace(
+                "email: { type: string, optional: true }",
+                "email: { type: string, optional: true, personal: true }",
+            )
+            .replace(
+                "      log: {",
+                "      relabel: { kind: internal, from: [LIVE], optional_inputs: [last], description: Gives it an address. }\n      log: {",
+            );
+        let mut dropped = marked.clone();
+        for (from, to) in [
+            (
+                "      last: { type: string, optional: true, personal: true, external: mail }\n",
+                "",
+            ),
+            (
+                ", optional_inputs: [last], description: Gives",
+                ", description: Gives",
+            ),
+            (
+                ", effect: [ { assign: { location: last, expr: inputs.address } } ]",
+                "",
+            ),
+        ] {
+            assert_eq!(dropped.matches(from).count(), 1, "{from}");
+            dropped = dropped.replace(from, to);
+        }
+        let line = |t: &str| t.replace("Channel", "Line");
+        let moved = line(&marked)
+            + "migration:\n  description: A move.\n  moved_types:\n    Channel: [ { to: Line } ]\n";
+        let lib = Library::load(&[("crm.yaml".into(), marked.clone())]).unwrap();
+        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+        let label = json!({"label": "x"});
+        let channel = created(&req(&mut s, "make", ("Channel", true), label));
+        let on = json!({"channel": channel});
+        let contact = created(&req(&mut s, "add", ("Contact", true), on));
+        let of = json!({"contact": contact});
+        let account = created(&req(&mut s, "open", ("Account", true), of));
+        let sent = json!({"address": "ana@x.org", "memo": "rang"});
+        created(&req(&mut s, "relay", (&account, false), sent));
+        published_as(&mut s, "crm", &[&dropped, &moved]);
+        let own = json!({"last": "bo@x.org"});
+        created(&req(&mut s, "relabel", (&channel, false), own));
+        published_as(&mut s, "crm", &[&line(&dropped)]);
+        let reason = json!({"reason": "asked"});
+        created(&req(&mut s, "forget", (&contact, false), reason));
+        assert_eq!(stored(&s, "ana@x.org"), Vec::<String>::new());
+        assert!(stored(&s, "bo@x.org").contains(&"t_line.last".to_string()));
+    }
+
+    /// What an event passed on goes with the erased wherever the attribute
+    /// was personal under any version the object's history was written
+    /// under, the event's own or not (ADR-0146 decision 2).
+    #[test]
+    fn an_erasure_takes_what_another_versions_mark_makes_personal() {
+        let marked = CALLED.replace(
+            "email: { type: string, optional: true }",
+            "email: { type: string, optional: true, personal: true }",
+        );
+        // marked by a version since gone, after it was passed on or before
+        let unmarked = CALLED.to_string();
+        for (first, versions) in [
+            (&unmarked, vec![(&marked, Some("hint")), (&unmarked, None)]),
+            (&marked, vec![(&unmarked, Some("ping"))]),
+        ] {
+            let lib = Library::load(&[("crm.yaml".into(), first.clone())]).unwrap();
+            let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+            let label = json!({"label": "x"});
+            let channel = created(&req(&mut s, "make", ("Channel", true), label));
+            let on = json!({"channel": channel});
+            let contact = created(&req(&mut s, "add", ("Contact", true), on));
+            let of = json!({"contact": contact});
+            let account = created(&req(&mut s, "open", ("Account", true), of));
+            let sent = json!({"address": "ana@x.org", "memo": "rang"});
+            created(&req(&mut s, "relay", (&account, false), sent));
+            created(&req(&mut s, "ping", (&contact, false), json!({})));
+            for (text, does) in versions {
+                published_as(&mut s, "crm", &[text]);
+                if let Some(x) = does {
+                    let words = if x == "hint" {
+                        json!({"words": "hello"})
+                    } else {
+                        json!({})
+                    };
+                    created(&req(&mut s, x, (&contact, false), words));
+                }
+            }
+            let copy = |s: &Store| stored(s, "ana@x.org").contains(&"t_channel.last".to_string());
+            assert!(copy(&s));
+            let reason = json!({"reason": "asked"});
+            created(&req(&mut s, "forget", (&contact, false), reason));
+            assert!(!copy(&s), "{:?}", stored(&s, "ana@x.org"));
+        }
+    }
+
+    /// A copy of a reference or of a value that another object's columns
+    /// keep for history goes too, from each column it is in.
+    #[test]
+    fn an_erasure_clears_a_reference_and_a_value_another_object_kept() {
+        let v1 = r#"
+module: crm
+categories: [live, closed]
+values:
+  Home: { description: A home., attributes: { street: { type: string }, town: { type: string, optional: true } } }
+types:
+  Person:
+    description: A person.
+    tracking: record
+    attributes:
+      desk: { reference: Desk }
+      home: { type: Home, optional: true, personal: true }
+      boss: { reference: Person, optional: true, personal: true }
+    states:
+      ON: { category: live, description: On. }
+      OFF: { category: closed, final: true, description: Off. }
+    transitions:
+      join: { kind: initial, to: ON, required_inputs: [desk], optional_inputs: [home, boss], description: Joins. }
+      leave: { kind: external, from: [ON], to: OFF, description: Leaves. }
+      tell: { kind: internal, from: [ON], description: Tells its desk., effect: [ { call: { target: desk, transition: note, inputs: { place: home, lead: boss } } } ] }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets. }
+  Desk:
+    description: A desk.
+    tracking: record
+    attributes:
+      label: { type: string, optional: true }
+      place: { type: Home, optional: true, personal: true }
+      lead: { reference: Person, optional: true, personal: true }
+    states:
+      ON: { category: live, description: On. }
+      OFF: { category: closed, final: true, description: Off. }
+    transitions:
+      make: { kind: initial, to: ON, description: Makes one. }
+      shut: { kind: external, from: [ON], to: OFF, description: Shuts it. }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets. }
+      note: { kind: internal, from: [ON], optional_inputs: [place, lead], only_via: [Person.tell], description: Notes them. }
+"#;
+        let mut v2 = v1.to_string();
+        for gone in [
+            "      home: { type: Home, optional: true, personal: true }\n",
+            "      boss: { reference: Person, optional: true, personal: true }\n",
+            ", optional_inputs: [home, boss]",
+            "      tell: { kind: internal, from: [ON], description: Tells its desk., effect: [ { call: { target: desk, transition: note, inputs: { place: home, lead: boss } } } ] }\n",
+            "      place: { type: Home, optional: true, personal: true }\n",
+            "      lead: { reference: Person, optional: true, personal: true }\n",
+            "      note: { kind: internal, from: [ON], optional_inputs: [place, lead], only_via: [Person.tell], description: Notes them. }\n",
+        ] {
+            assert_eq!(v2.matches(gone).count(), 1, "{gone}");
+            v2 = v2.replace(gone, "");
+        }
+        let lib = Library::load(&[("crm.yaml".into(), v1.to_string())]).unwrap();
+        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+        let people = ["ana", "bo"].map(|who| {
+            let desk = created(&req(&mut s, "make", ("Desk", true), json!({})));
+            let on = json!({"desk": desk});
+            let boss = created(&req(&mut s, "join", ("Person", true), on));
+            let given =
+                json!({"desk": desk, "home": {"street": format!("{who} street")}, "boss": boss});
+            let person = created(&req(&mut s, "join", ("Person", true), given));
+            created(&req(&mut s, "tell", (&person, false), json!({})));
+            (person, boss)
+        });
+        published_as(&mut s, "crm", &[&v2]);
+        let kept = |s: &Store, who: usize| {
+            let held = stored(s, ["ana street", "bo street"][who]);
+            let lead = stored(s, &people[who].1);
+            (
+                held.contains(&"t_desk.place__street".to_string()),
+                lead.contains(&"t_desk.lead_id".to_string()),
+            )
+        };
+        assert_eq!((kept(&s, 0), kept(&s, 1)), ((true, true), (true, true)));
+        let reason = json!({"reason": "asked"});
+        created(&req(&mut s, "forget", (&people[0].0, false), reason));
+        assert_eq!((kept(&s, 0), kept(&s, 1)), ((false, false), (true, true)));
+        assert_eq!(stored(&s, "ana street"), Vec::<String>::new());
+    }
+
+    /// An erasure blanks the intervals of what was personal, by each name
+    /// they have stood under: a version that moved the object renamed none
+    /// of its own, whatever it renamed of the type it moved into.
+    #[test]
+    fn an_erasure_leaves_an_interval_a_moves_version_renamed_another_into() {
+        let v1 = r#"
+module: crm
+categories: [live, closed]
+enumerations: { Tier: [GOLD, SILVER] }
+types:
+  Desk:
+    description: A desk.
+    tracking: record
+    attributes:
+      tier: { type: Tier, optional: true, personal: true }
+      grade: { type: Tier, optional: true }
+    states:
+      ON: { category: live, description: On. }
+      OFF: { category: closed, final: true, description: Off. }
+    transitions:
+      make: { kind: initial, to: ON, optional_inputs: [tier, grade], description: Makes one. }
+      shut: { kind: external, from: [ON], to: OFF, description: Shuts it. }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets. }
+  Post:
+    description: A post.
+    tracking: record
+    attributes:
+      tier: { type: Tier, optional: true }
+    states:
+      ON: { category: live, description: On. }
+      OFF: { category: closed, final: true, description: Off. }
+    transitions:
+      make: { kind: initial, to: ON, optional_inputs: [tier], description: Makes one. }
+      shut: { kind: external, from: [ON], to: OFF, description: Shuts it. }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets. }
+"#;
+        let i = v1.find("  Desk:").unwrap();
+        let j = v1.find("  Post:").unwrap();
+        let v2 = format!("{}{}", &v1[..i], &v1[j..])
+            .replace("      tier: {", "      grade: {")
+            .replace("optional_inputs: [tier]", "optional_inputs: [grade]")
+            + "migration:\n  description: A desk is a post.\n  renamed_attributes:\n    Post: { tier: grade }\n  moved_types:\n    Desk: [ { to: Post } ]\n";
+        let lib = Library::load(&[("crm.yaml".into(), v1.to_string())]).unwrap();
+        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+        let both = json!({"tier": "GOLD", "grade": "SILVER"});
+        let desk = created(&req(&mut s, "make", ("Desk", true), both));
+        published_as(&mut s, "crm", &[&v2]);
+        let reason = json!({"reason": "asked"});
+        created(&req(&mut s, "forget", (&desk, false), reason));
+        assert!(
+            !stored(&s, "GOLD")
+                .iter()
+                .any(|c| c.starts_with("of_interval"))
+        );
+        assert!(stored(&s, "SILVER").contains(&"of_interval.value".to_string()));
+    }
+
+    /// A reference a version stops timing, its other end made a single one,
+    /// and a later one times again opens an interval there, the time between
+    /// untracked (`DESIGN.md` §7).
+    #[test]
+    fn a_member_tracked_again_opens_its_interval() {
+        let many = r#"
+module: crm
+categories: [live, closed]
+types:
+  Person:
+    description: A person.
+    tracking: record
+    attributes:
+      desk: { reference: Desk, optional: true, opposite: people }
+    states:
+      ON: { category: live, description: On. }
+      OFF: { category: closed, final: true, description: Off. }
+    transitions:
+      join: { kind: initial, to: ON, optional_inputs: [desk], description: Joins. }
+      leave: { kind: external, from: [ON], to: OFF, description: Leaves. }
+  Desk:
+    description: A desk.
+    tracking: record
+    attributes:
+      people: { reference: "Person[]", opposite: desk }
+    states:
+      ON: { category: live, description: On. }
+      OFF: { category: closed, final: true, description: Off. }
+    transitions:
+      make: { kind: initial, to: ON, description: Makes one. }
+      shut: { kind: external, from: [ON], to: OFF, description: Shuts it. }
+"#;
+        let one = many
+            .replace("opposite: people }", "opposite: people, stored: true }")
+            .replace(
+                "reference: \"Person[]\", opposite",
+                "reference: Person, optional: true, opposite",
+            );
+        let lib = Library::load(&[("crm.yaml".into(), many.to_string())]).unwrap();
+        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+        let desk = created(&req(&mut s, "make", ("Desk", true), json!({})));
+        let sits = json!({"desk": desk});
+        let person = created(&req(&mut s, "join", ("Person", true), sits));
+        published_as(&mut s, "crm", &[&one]);
+        published_as(&mut s, "crm", &[many]);
+        let w = s.snapshot().unwrap();
+        let o = w.whole(&person).unwrap().unwrap();
+        let spans = &w.parts(o).unwrap().spans["desk"];
+        let open: Vec<bool> = spans.iter().map(|x| x.left_position.is_none()).collect();
+        assert_eq!(open, [false, true], "{spans:?}");
+    }
+
+    /// The elements a person's value gave a set on another object go with
+    /// the person, from the set and from each event that wrote it with them,
+    /// and every other person's stay, whichever is erased and whatever a
+    /// version since named, moved, dropped or retyped (`storage-schema.md`
+    /// §9 step 12). One another write took out, or the set given whole,
+    /// since, is that write's, as is one the set held before.
+    #[test]
+    fn an_erasure_takes_its_own_elements_out_of_another_objects_set() {
+        let unmarked = CALLED
+            .replace(
+                "      said: { type: string, optional: true }\n",
+                "      said: { type: string, optional: true }\n      heard: { type: 'string[]', personal: true }\n",
+            )
+            .replace(
+                "effect: [ { assign: { location: last, expr: inputs.address } } ]",
+                "effect: [ { add: { location: heard, expr: inputs.address } } ]",
+            )
+            .replace(
+                "      log: {",
+                "      hear: { kind: internal, from: [LIVE], inputs: { who: { type: string } }, description: Hears one., effect: [ { add: { location: heard, expr: inputs.who } } ] }\n      unhear: { kind: internal, from: [LIVE], inputs: { who: { type: string } }, description: Forgets one., effect: [ { remove: { location: heard, expr: inputs.who } } ] }\n      hear_all: { kind: internal, from: [LIVE], inputs: { all: { type: 'string[]' } }, description: Hears each., effect: [ { assign: { location: heard, expr: inputs.all } } ] }\n      mend: { kind: internal, from: [LIVE], corrects: [heard], required_inputs: [heard], inputs: { reason: { type: string, personal: true } }, description: Mends what it heard. }\n      hear_over: { kind: internal, from: [LIVE], inputs: { all: { type: 'string[]' } }, description: Hears each., effect: [ { foreach: { item: one, array: inputs.all, limit: 5, steps: [ { assign: { location: heard, expr: inputs.all } } ] } } ] }\n      hear_some: { kind: internal, from: [LIVE], optional_inputs: [others], inputs: { who: { type: string } }, description: Hears some., effect: [ { assign: { location: heard, expr: inputs.others } }, { add: { location: heard, expr: inputs.who } } ] }\n      log: {",
+            )
+            .replace(
+                "      heard: {",
+                "      others: { type: 'string[]', optional: true, personal: true }\n      heard: {",
+            );
+        let marked = unmarked.replace(
+            "email: { type: string, optional: true }",
+            "email: { type: string, optional: true, personal: true }",
+        );
+        let migrated =
+            |text: String, m: &str| format!("{text}migration:\n  description: A change.\n{m}");
+        let known = marked.replace("heard", "known");
+        let line = |t: &str| t.replace("Channel", "Line");
+        let steps = [
+            ", effect: [ { add: { location: heard, expr: inputs.address } } ]",
+            ", effect: [ { add: { location: heard, expr: inputs.who } } ]",
+            ", effect: [ { remove: { location: heard, expr: inputs.who } } ]",
+            ", effect: [ { assign: { location: heard, expr: inputs.all } } ]",
+            ", effect: [ { foreach: { item: one, array: inputs.all, limit: 5, steps: [ { assign: { location: heard, expr: inputs.all } } ] } } ]",
+            ", effect: [ { assign: { location: heard, expr: inputs.others } }, { add: { location: heard, expr: inputs.who } } ]",
+        ];
+        let mends = "corrects: [heard], required_inputs: [heard], ";
+        let inert = steps.iter().fold(marked.clone(), |t, st| {
+            assert_eq!(t.matches(st).count(), 1, "{st}");
+            t.replace(st, "")
+        });
+        let dropped = inert
+            .replace("      heard: { type: 'string[]', personal: true }\n", "")
+            .replace(mends, "");
+        let retyped = inert.replace("heard: { type: 'string[]'", "heard: { type: 'int[]'");
+        type Does<'a> = &'a [(&'a str, Json)];
+        let none: Does<'_> = &[];
+        // each case's name, what the channel's own requests do first and
+        // since, the versions published, and where the other's element is
+        // held: the set's name, or the table it is kept in; whether the
+        // erased's own stays too, another write's
+        for (what, first, since, texts, held, stays) in [
+            ("as it was", none, none, vec![], "heard", false),
+            (
+                "heard before",
+                &[("hear", json!({"who": "ana@x.org"}))],
+                none,
+                vec![],
+                "heard",
+                true,
+            ),
+            (
+                "taken out and heard again",
+                none,
+                &[
+                    ("unhear", json!({"who": "ana@x.org"})),
+                    ("hear", json!({"who": "ana@x.org"})),
+                ],
+                vec![],
+                "heard",
+                true,
+            ),
+            (
+                "another taken out",
+                &[("hear", json!({"who": "cy@x.org"}))],
+                &[("unhear", json!({"who": "cy@x.org"}))],
+                vec![],
+                "heard",
+                false,
+            ),
+            (
+                "given whole since",
+                none,
+                &[(
+                    "hear_all",
+                    json!({"all": ["ana@x.org", "bo@x.org", "cy@x.org"]}),
+                )],
+                vec![],
+                "heard",
+                true,
+            ),
+            (
+                "given whole in a loop since",
+                none,
+                &[(
+                    "hear_over",
+                    json!({"all": ["ana@x.org", "bo@x.org", "cy@x.org"]}),
+                )],
+                vec![],
+                "heard",
+                true,
+            ),
+            (
+                "given whole since by its own input",
+                none,
+                &[(
+                    "mend",
+                    json!({"heard": ["ana@x.org", "bo@x.org", "cy@x.org"], "reason": "wrong"}),
+                )],
+                vec![],
+                "heard",
+                true,
+            ),
+            (
+                "given whole since by an input left out",
+                none,
+                &[("hear_some", json!({"who": "cy@x.org"}))],
+                vec![],
+                "heard",
+                false,
+            ),
+            (
+                "corrected to leave it out",
+                none,
+                &[("mend", json!({"heard": ["bo@x.org"], "reason": "wrong"}))],
+                vec![],
+                "heard",
+                false,
+            ),
+            (
+                "corrected, then corrected again",
+                none,
+                &[
+                    (
+                        "mend",
+                        json!({"heard": ["bo@x.org", "cy@x.org"], "reason": "wrong"}),
+                    ),
+                    ("mend", json!({"heard": ["bo@x.org"], "reason": "again"})),
+                ],
+                vec![],
+                "heard",
+                false,
+            ),
+            (
+                "renamed",
+                none,
+                &[("hear", json!({"who": "cy@x.org"}))],
+                vec![migrated(
+                    known.clone(),
+                    "  renamed_attributes:\n    Channel: { heard: known }\n",
+                )],
+                "known",
+                false,
+            ),
+            (
+                "moved",
+                none,
+                &[("hear", json!({"who": "cy@x.org"}))],
+                vec![migrated(
+                    line(&marked),
+                    "  moved_types:\n    Channel: [ { to: Line } ]\n",
+                )],
+                "heard",
+                false,
+            ),
+            (
+                "moved by another name",
+                none,
+                &[("hear", json!({"who": "cy@x.org"}))],
+                vec![migrated(
+                    line(&known),
+                    "  moved_types:\n    Channel: [ { to: Line, attributes: { known: heard } } ]\n",
+                )],
+                "known",
+                false,
+            ),
+            (
+                "dropped",
+                none,
+                none,
+                vec![dropped],
+                "t_channel__heard.value",
+                false,
+            ),
+            (
+                "retyped",
+                none,
+                none,
+                vec![retyped],
+                "t_channel__heard__v1.value",
+                false,
+            ),
+            (
+                "retyped once the holder moved",
+                none,
+                none,
+                vec![
+                    migrated(
+                        line(&marked),
+                        "  moved_types:\n    Channel: [ { to: Line } ]\n",
+                    ),
+                    line(&inert.replace("heard: { type: 'string[]'", "heard: { type: 'int[]'")),
+                ],
+                "t_line__heard__v2.value",
+                false,
+            ),
+            (
+                "moved without it",
+                none,
+                none,
+                vec![migrated(
+                    line(&inert)
+                        .replace("      heard: { type: 'string[]', personal: true }\n", "")
+                        .replace(mends, ""),
+                    "  moved_types:\n    Channel: [ { to: Line } ]\n",
+                )],
+                "of_event.payload",
+                false,
+            ),
+        ] {
+            // the one erased asked for first, or last, and before or after
+            // the publish that marks the address
+            for (order, completes) in [
+                (["ana", "bo"], false),
+                (["bo", "ana"], false),
+                (["ana", "bo"], true),
+                (["bo", "ana"], true),
+            ] {
+                let what = format!("{what}, {order:?}, {completes}");
+                let base = if completes { &unmarked } else { &marked };
+                let lib = Library::load(&[("crm.yaml".into(), base.clone())]).unwrap();
+                let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+                let channel = created(&req(
+                    &mut s,
+                    "make",
+                    ("Channel", true),
+                    json!({"label": "x"}),
+                ));
+                let does = |s: &mut Store, steps: Does<'_>| {
+                    for (step, inputs) in steps {
+                        created(&req(s, step, (&channel, false), inputs.clone()));
+                    }
+                };
+                does(&mut s, first);
+                let mut ana = None;
+                for who in order {
+                    let contact = created(&req(
+                        &mut s,
+                        "add",
+                        ("Contact", true),
+                        json!({"channel": channel}),
+                    ));
+                    let account = created(&req(
+                        &mut s,
+                        "open",
+                        ("Account", true),
+                        json!({"contact": contact}),
+                    ));
+                    let sent = json!({"address": format!("{who}@x.org"), "memo": "rang"});
+                    created(&req(&mut s, "relay", (&account, false), sent));
+                    if who == "ana" {
+                        ana = Some(contact);
+                    }
+                }
+                let ana = ana.unwrap();
+                let forget = |s: &mut Store| {
+                    created(&req(s, "forget", (&ana, false), json!({"reason": "asked"})));
+                };
+                let mut texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+                if completes {
+                    forget(&mut s);
+                    if texts.is_empty() {
+                        texts.push(&marked);
+                    }
+                    // what was heard whole is its own once it is published
+                    does(&mut s, if held == "heard" { since } else { none });
+                }
+                published_as(&mut s, "crm", &texts);
+                if !completes {
+                    does(&mut s, since);
+                    forget(&mut s);
+                }
+                let of = |text: &str| stored(&s, text);
+                let bo = of("bo@x.org");
+                if held.contains('.') {
+                    assert_eq!(of("ana@x.org"), Vec::<String>::new(), "{what}");
+                    assert!(bo.contains(&held.to_string()), "{what}: {bo:?}");
+                    continue;
+                }
+                let w = s.snapshot().unwrap();
+                let o = w.whole(&channel).unwrap().unwrap();
+                let Some(Value::Set(items)) = o.attrs.get(held) else {
+                    panic!("{what}: {:?}", o.attrs);
+                };
+                let has = |v: &str| items.contains(&Value::Text(v.into()));
+                assert!(has("bo@x.org"), "{what}: {items:?}");
+                assert_eq!(has("ana@x.org"), stays, "{what}: {items:?}");
+                if !stays {
+                    assert_eq!(of("ana@x.org"), Vec::<String>::new(), "{what}");
+                }
+                drop(w);
+                // a rename's events fold by both names
+                if held == "heard" {
+                    crate::store::assert_log_folds(&s, &channel);
+                }
+            }
+        }
+    }
+
+    /// A list a call gives a set whole is the caller's throughout, what the
+    /// set held before among it: erasing the caller leaves none of it, and
+    /// erasing one whose list it replaced leaves it as it is (D755).
+    #[test]
+    fn an_erasure_takes_a_set_a_call_gave_whole() {
+        let list = "{ type: 'string[]', personal: true }";
+        let text = CALLED
+            .replace(
+                "      said: { type: string, optional: true }\n",
+                &format!("      said: {{ type: string, optional: true }}\n      heard: {list}\n"),
+            )
+            .replace(
+                "      ping: {",
+                &format!("      tell: {{ kind: internal, from: [ACTIVE], inputs: {{ all: {list} }}, description: Tells them., effect: [ {{ call: {{ target: channel, transition: hear_all, inputs: {{ all: inputs.all }} }} }} ] }}\n      ping: {{"),
+            )
+            .replace(
+                "      log: {",
+                "      hear_all: { kind: internal, from: [LIVE], inputs: { all: { type: 'string[]' } }, only_via: [Contact.tell], description: Hears them., effect: [ { assign: { location: heard, expr: inputs.all } } ] }\n      log: {",
+            );
+        for (erased, left) in [(0, vec!["one", "three"]), (1, vec![])] {
+            let lib = Library::load(&[("crm.yaml".into(), text.clone())])
+                .unwrap_or_else(|e| panic!("{e:#?}"));
+            let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+            let channel = created(&req(
+                &mut s,
+                "make",
+                ("Channel", true),
+                json!({"label": "x"}),
+            ));
+            let of = [["one", "two"], ["one", "three"]].map(|all| {
+                let given = json!({"channel": channel});
+                let contact = created(&req(&mut s, "add", ("Contact", true), given));
+                created(&req(&mut s, "tell", (&contact, false), json!({"all": all})));
+                contact
+            });
+            let forget = json!({"reason": "asked"});
+            created(&req(&mut s, "forget", (&of[erased], false), forget));
+            let w = s.snapshot().unwrap();
+            let heard = crate::wire::encode(&w.whole(&channel).unwrap().unwrap().attr("heard"));
+            assert_eq!(heard, json!(left), "{erased}");
+        }
+    }
+
+    /// A list a loop gives a personal set an entry at a time is personal as
+    /// one assigned whole is (`declaration-syntax.md` §10, check 10): an
+    /// erasure takes it from the person's own events, and from the set of an
+    /// object a call passed it to, leaving another person's, at any depth of
+    /// loop.
+    #[test]
+    fn an_erasure_reaches_a_list_a_loop_writes_from() {
+        let list = "{ type: 'string[]', personal: true }";
+        let hears = |effect: &str| {
+            CALLED
+                .replace(
+                    "      name: { type: string, optional: true, personal: true }\n",
+                    &format!("      name: {{ type: string, optional: true, personal: true }}\n      phones: {list}\n"),
+                )
+                .replace(
+                    "      said: { type: string, optional: true }\n",
+                    &format!("      said: {{ type: string, optional: true }}\n      heard: {list}\n"),
+                )
+                .replace(
+                    "      ping: {",
+                    "      name_each: { kind: internal, from: [ACTIVE], inputs: { topics: { type: 'string[]' }, who: { type: string } }, description: Names it., effect: [ { foreach: { item: t, array: inputs.topics, limit: 5, steps: [ { assign: { location: name, expr: inputs.who } } ] } } ] }\n      call_on: { kind: internal, from: [ACTIVE], inputs: { numbers: { type: 'string[]' } }, description: Takes numbers., effect: [ { foreach: { item: n, array: inputs.numbers, limit: 5, steps: [ { add: { location: phones, expr: n } } ] } } ] }\n      tell: { kind: internal, from: [ACTIVE], description: Tells them all., effect: [ { call: { target: channel, transition: hear_all, inputs: { all: phones } } } ] }\n      ping: {",
+                )
+                .replace(
+                    "      log: {",
+                    &format!("      hear_all: {{ kind: internal, from: [LIVE], inputs: {{ all: {{ type: 'string[]' }} }}, only_via: [Contact.tell], description: Hears each., effect: [ {effect} ] }}\n      log: {{"),
+                )
+        };
+        let add = "{ add: { location: heard, expr: one } }";
+        let over = |array: &str, inner: &str, item: &str| {
+            format!(
+                "{{ foreach: {{ item: {item}, array: {array}, limit: 5, steps: [ {inner} ] }} }}"
+            )
+        };
+        for (what, effect) in [
+            ("a loop", over("inputs.all", add, "one")),
+            (
+                "a loop in a loop over a range",
+                format!(
+                    "{{ foreach: {{ item: i, range: 2, limit: 2, steps: [ {} ] }} }}",
+                    over("inputs.all", add, "one")
+                ),
+            ),
+        ] {
+            let lib = Library::load(&[("crm.yaml".into(), hears(&effect))])
+                .unwrap_or_else(|e| panic!("{what}: {e:#?}"));
+            let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+            let channel = created(&req(
+                &mut s,
+                "make",
+                ("Channel", true),
+                json!({"label": "x"}),
+            ));
+            let of = ["ana", "bo"].map(|who| {
+                let contact = created(&req(
+                    &mut s,
+                    "add",
+                    ("Contact", true),
+                    json!({"channel": channel}),
+                ));
+                let numbers = json!({"numbers": [format!("{who} one"), format!("{who} two")]});
+                created(&req(&mut s, "call_on", (&contact, false), numbers));
+                // what it loops over and never writes is no personal value
+                let named = json!({"topics": [format!("{who} topic")], "who": who});
+                created(&req(&mut s, "name_each", (&contact, false), named));
+                created(&req(&mut s, "tell", (&contact, false), json!({})));
+                contact
+            });
+            assert!(!stored(&s, "ana one").is_empty(), "{what}");
+            created(&req(
+                &mut s,
+                "forget",
+                (&of[0], false),
+                json!({"reason": "asked"}),
+            ));
+            assert_eq!(stored(&s, "ana one"), Vec::<String>::new(), "{what}");
+            assert_eq!(stored(&s, "ana two"), Vec::<String>::new(), "{what}");
+            assert_eq!(stored(&s, "ana topic"), ["of_event.payload"], "{what}");
+            let w = s.snapshot().unwrap();
+            let heard = w.whole(&channel).unwrap().unwrap().attrs["heard"].clone();
+            assert_eq!(
+                heard,
+                Value::Set(vec![
+                    Value::Text("bo one".into()),
+                    Value::Text("bo two".into())
+                ]),
+                "{what}"
+            );
         }
     }
 

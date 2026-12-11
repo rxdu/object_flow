@@ -20,7 +20,7 @@ use crate::db::{Behavior, Connection, OptionalExtension, Transaction, params};
 use crate::eval::NotRun;
 use crate::model::{Attribute, DECLARATION_CHANGE, Declared, Library, OPERATOR, Remedy, Type};
 use crate::publish::PublishReport;
-use crate::request::{failing_invariants, invariant_reads, resolve_actor};
+use crate::request::{failing_invariants, resolve_actor};
 use crate::value::{
     Decimal, Value, date_text, minor_unit, parse_date, parse_timestamp, timestamp_text,
 };
@@ -524,6 +524,15 @@ pub struct Change {
     /// Interval spans an erasure's walk down redacted on another object: the
     /// object, the dimension and the span's entry (§9 step 12).
     pub redacted_spans: Vec<(String, String, i64)>,
+    /// The elements of a set an erasure redacts in an event's write of it,
+    /// by the event's position and the attribute (§9 step 12).
+    pub redacted_elements: Vec<(i64, String, Vec<serde_json::Value>)>,
+    /// What a correction's event recorded as replaced: the whole value, or
+    /// elements of a set.
+    pub redacted_replaced: Vec<(i64, String, Option<Vec<serde_json::Value>>)>,
+    /// What an erasure clears of what the store keeps of a value beside its
+    /// object's attributes.
+    pub redacted_kept: Vec<crate::request::Kept>,
     /// The legacy entries an import attaches, each to its object, with the
     /// ordinal the import gave it (ADR-0163).
     pub legacy: Vec<(String, crate::world::LegacyEntry)>,
@@ -1240,6 +1249,155 @@ fn event_of(
     })
 }
 
+/// The name a column, an interval's dimension or a set's table held before a
+/// type change set it aside, and the version that declared it so.
+fn set_aside(c: &str) -> (String, Option<i64>) {
+    match c.rsplit_once("__v") {
+        Some((base, v)) => match v.parse::<i64>() {
+            Ok(v) => (base.to_string(), Some(v)),
+            Err(_) => (c.to_string(), None),
+        },
+        None => (c.to_string(), None),
+    }
+}
+
+/// The columns of a type's table its version declares none of, which an
+/// earlier one's dropped or set-aside attributes keep (§10).
+fn kept_columns(tx: &Connection, lib: &Library, t: &Type) -> Stored<Vec<String>> {
+    let own = table_parts(lib, t, false).columns;
+    let mut info = tx.prepare(&format!("PRAGMA table_info({})", quote(&table(&t.name))))?;
+    let rows = info.query_map([], |r| r.get::<_, String>(1))?;
+    let mut kept = Vec::new();
+    for row in rows {
+        let c = row?;
+        if !own.iter().any(|(n, _)| *n == c) {
+            kept.push(c);
+        }
+    }
+    Ok(kept)
+}
+
+/// The tables of a type's sets its version declares none of, each with the
+/// set's name and the version it was set aside from.
+fn kept_tables(tx: &Connection, t: &Type) -> Stored<Vec<(String, String, Option<i64>)>> {
+    let name = table(&t.name);
+    let mut q = tx.prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE ?1 ESCAPE '\\'",
+    )?;
+    let pattern = format!("{}\\_\\_%", name.replace('_', "\\_"));
+    let rows = q.query_map([pattern], |r| r.get::<_, String>(0))?;
+    let prefix = format!("{name}__");
+    let mut kept = Vec::new();
+    for row in rows {
+        let side = row?;
+        let Some(rest) = side.strip_prefix(&prefix) else {
+            continue;
+        };
+        let (attribute, version) = set_aside(rest);
+        if version.is_some() || t.attribute(&attribute).is_none() {
+            kept.push((side, attribute, version));
+        }
+    }
+    Ok(kept)
+}
+
+/// Whether a column holds an attribute, one of its value's fields among them.
+fn holds_column(name: &str, a: &Attribute, col: &str) -> bool {
+    column(name, a) == col
+        || name == col
+        || matches!(a.declared, Declared::Value(_)) && col.starts_with(&field_column(name, ""))
+}
+
+/// A scalar of the wire as a column of text holds it.
+fn text_of(v: &serde_json::Value) -> String {
+    v.as_str().map_or_else(|| v.to_string(), str::to_string)
+}
+
+/// The dimensions of an object's intervals a type change set aside.
+const ASIDE_DIMENSIONS: &str = "SELECT DISTINCT dimension FROM of_interval \
+     WHERE object_id = ?1 AND dimension LIKE '%\\_\\_v%' ESCAPE '\\'";
+
+/// What the store keeps of a value beside its object's attributes, cleared
+/// with it (§9 steps 9 and 12): the intervals it opened, and the columns and
+/// the sets' tables a version dropped or set aside while they held it.
+fn redact_kept(tx: &Connection, lib: &Library, k: &crate::request::Kept) -> Stored<()> {
+    use crate::request::Kept;
+    match k {
+        Kept::Intervals {
+            id,
+            names,
+            entered,
+            value,
+        } => {
+            let mut dims: Vec<String> = names.iter().cloned().collect();
+            // and those set aside under any of them
+            let mut q = tx.prepare(ASIDE_DIMENSIONS)?;
+            for row in q.query_map([id], |r| r.get::<_, String>(0))? {
+                let d = row?;
+                if names.contains(&set_aside(&d).0) {
+                    dims.push(d);
+                }
+            }
+            let clear = "UPDATE of_interval SET value = NULL \
+                         WHERE object_id = ?1 AND dimension = ?2 AND entered_position = ?3";
+            for at in entered {
+                for d in &dims {
+                    match value {
+                        None => tx.execute(clear, params![id, d, at])?,
+                        Some(v) => tx.execute(
+                            &format!("{clear} AND value = ?4"),
+                            params![id, d, at, text_of(v)],
+                        )?,
+                    };
+                }
+            }
+        }
+        Kept::Column {
+            id,
+            type_,
+            name,
+            aside,
+            elements,
+        } => {
+            let Some(t) = lib.type_(type_) else {
+                return Ok(());
+            };
+            let Some(elements) = elements else {
+                for c in kept_columns(tx, lib, t)? {
+                    let (base, version) = set_aside(&c);
+                    let of = base == *name
+                        || base == format!("{name}_id")
+                        || base.starts_with(&field_column(name, ""));
+                    if of && version == *aside {
+                        let set = format!(
+                            "UPDATE {} SET {} = NULL WHERE id = ?1",
+                            table(&t.name),
+                            quote(&c)
+                        );
+                        tx.execute(&set, [id])?;
+                    }
+                }
+                return Ok(());
+            };
+            for (side, _, _) in kept_tables(tx, t)?
+                .iter()
+                .filter(|(_, set, version)| set == name && version == aside)
+            {
+                for x in elements {
+                    tx.execute(
+                        &format!(
+                            "DELETE FROM {} WHERE object_id = ?1 AND value = ?2",
+                            quote(side)
+                        ),
+                        params![id, to_sql(x)?],
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// What a version kept for history on an erased object, cleared where it
 /// was personal under the version it belongs to (ADR-0146 decision 2,
 /// `storage-schema.md` §10): a column a later version dropped, kept under
@@ -1265,7 +1423,7 @@ fn clear_kept(
             l.type_(&t.name).is_some_and(|lt| {
                 lt.attributes
                     .iter()
-                    .any(|(n, a)| a.personal && (column(n, a) == col || n == col))
+                    .any(|(n, a)| a.personal && holds_column(n, a, col))
             })
         };
         match version {
@@ -1274,31 +1432,8 @@ fn clear_kept(
             None => earlier.values().any(under),
         }
     };
-    let split = |c: &str| match c.rsplit_once("__v") {
-        Some((base, v)) => match v.parse::<i64>() {
-            Ok(v) => (base.to_string(), Some(v)),
-            Err(_) => (c.to_string(), None),
-        },
-        None => (c.to_string(), None),
-    };
-    let own: Vec<String> = table_parts(lib, t, false)
-        .columns
-        .iter()
-        .map(|(c, _)| c.clone())
-        .collect();
-    let mut kept = Vec::new();
-    {
-        let mut info = tx.prepare(&format!("PRAGMA table_info({})", quote(&name)))?;
-        let rows = info.query_map([], |r| r.get::<_, String>(1))?;
-        for row in rows {
-            let c = row?;
-            if !own.contains(&c) {
-                kept.push(c);
-            }
-        }
-    }
-    for c in kept {
-        let (base, version) = split(&c);
+    for c in kept_columns(tx, lib, t)? {
+        let (base, version) = set_aside(&c);
         if personal(&base, version) {
             tx.execute(
                 &format!("UPDATE {name} SET {} = NULL WHERE id = ?1", quote(&c)),
@@ -1309,16 +1444,14 @@ fn clear_kept(
     // the intervals set aside with a type change
     let mut dims = Vec::new();
     {
-        let mut q = tx.prepare(
-            "SELECT DISTINCT dimension FROM of_interval WHERE object_id = ?1 AND dimension LIKE '%\\_\\_v%' ESCAPE '\\'",
-        )?;
+        let mut q = tx.prepare(ASIDE_DIMENSIONS)?;
         let rows = q.query_map([&o.id], |r| r.get::<_, String>(0))?;
         for row in rows {
             dims.push(row?);
         }
     }
     for d in dims {
-        let (base, version) = split(&d);
+        let (base, version) = set_aside(&d);
         if version.is_some() && personal(&base, version) {
             tx.execute(
                 "UPDATE of_interval SET value = NULL WHERE object_id = ?1 AND dimension = ?2",
@@ -1327,25 +1460,8 @@ fn clear_kept(
         }
     }
     // a personal set's side table, dropped or set aside
-    let mut sides = Vec::new();
-    {
-        let mut q = tx.prepare(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE ?1 ESCAPE '\\'",
-        )?;
-        let pattern = format!("{}\\_\\_%", name.replace('_', "\\_"));
-        let rows = q.query_map([pattern], |r| r.get::<_, String>(0))?;
-        for row in rows {
-            sides.push(row?);
-        }
-    }
-    let prefix = format!("{name}__");
-    for side in sides {
-        let Some(rest) = side.strip_prefix(&prefix) else {
-            continue;
-        };
-        let (attribute, version) = split(rest);
-        let current = version.is_none() && t.attribute(&attribute).is_some();
-        if !current && personal(&attribute, version) {
+    for (side, attribute, version) in kept_tables(tx, t)? {
+        if personal(&attribute, version) {
             tx.execute(
                 &format!("DELETE FROM {} WHERE object_id = ?1", quote(&side)),
                 [&o.id],
@@ -1362,9 +1478,13 @@ fn clear_kept(
 type Redaction = (Object, Vec<(String, String)>, String);
 
 /// What a publish's redaction reaches on another object: the names it
-/// redacts there, and each copy an attribute of it holds, with the event
-/// that wrote it.
-type Reached = (BTreeSet<String>, Vec<(String, i64)>);
+/// redacts there, each copy an attribute of it holds, with the event that
+/// wrote it, and each set of it, with the elements that flowed into it.
+type Reached = (
+    BTreeSet<String>,
+    Vec<(String, i64)>,
+    Vec<(String, Vec<serde_json::Value>)>,
+);
 
 /// Whether the change marks personal anything the installed version did
 /// not: an attribute of a type, or an input of a transition by its own rules
@@ -2048,6 +2168,7 @@ fn rebuild(tx: &Transaction<'_>, lib: &Library, t: &Type, relaxed: bool) -> Stor
 fn change_tables<'n>(
     tx: &Transaction<'_>,
     old: &Library,
+    earlier: &BTreeMap<i64, Library>,
     new: &'n Library,
     publish_position: i64,
     now: i64,
@@ -2070,6 +2191,9 @@ fn change_tables<'n>(
             continue;
         };
         let name = table(tn);
+        for n in crate::publish::added_again(earlier, ot, t) {
+            set_aside_dropped(tx, old, earlier, ot, n, publish_position, now)?;
+        }
         // a rename carries its write index under the new name, so
         // `changed_since` and an erasure read who last wrote it (D530),
         // whatever the attribute: a column's, a stored set's, and a
@@ -2158,32 +2282,7 @@ fn change_tables<'n>(
             if crate::publish::carries(m, a, na) {
                 continue;
             }
-            // its intervals set aside under the name its column takes,
-            // the open one closed at the publish event, and retracted
-            // there, since no export reads a set-aside row (the audit's
-            // durability V7b, ADR-0205 decision 9)
-            tx.execute(
-                &format!(
-                    "INSERT OR IGNORE INTO of_interval_retraction \
-                     (position, object_id, dimension, entered_position, entered_at) \
-                     SELECT ?2, object_id, dimension, entered_position, entered_at FROM of_interval \
-                     WHERE dimension = ?1 AND object_id IN (SELECT id FROM {name})"
-                ),
-                params![n, publish_position],
-            )?;
-            tx.execute(
-                &format!(
-                    "UPDATE of_interval SET dimension = ?2, \
-                     left_position = coalesce(left_position, ?3), left_at = coalesce(left_at, ?4) \
-                     WHERE dimension = ?1 AND object_id IN (SELECT id FROM {name})"
-                ),
-                params![
-                    n,
-                    format!("{n}__v{}", old.version),
-                    publish_position,
-                    timestamp_text(now)
-                ],
-            )?;
+            set_aside_intervals(tx, &name, n, old.version, publish_position, now)?;
             if a.stored_set() {
                 tx.execute_batch(&format!(
                     "ALTER TABLE {} RENAME TO {};",
@@ -2202,6 +2301,104 @@ fn change_tables<'n>(
         rebuild(tx, new, t, true)?;
     }
     Ok(changed)
+}
+
+/// An attribute's intervals set aside, under the name its column takes of
+/// the last version that declared it, the open one closed at the publish
+/// event, and retracted there, since no export reads a set-aside row (the
+/// audit's durability V7b, ADR-0205 decision 9).
+fn set_aside_intervals(
+    tx: &Transaction<'_>,
+    name: &str,
+    attribute: &str,
+    version: i64,
+    publish_position: i64,
+    now: i64,
+) -> Stored<()> {
+    tx.execute(
+        &format!(
+            "INSERT OR IGNORE INTO of_interval_retraction \
+             (position, object_id, dimension, entered_position, entered_at) \
+             SELECT ?2, object_id, dimension, entered_position, entered_at FROM of_interval \
+             WHERE dimension = ?1 AND object_id IN (SELECT id FROM {name})"
+        ),
+        params![attribute, publish_position],
+    )?;
+    tx.execute(
+        &format!(
+            "UPDATE of_interval SET dimension = ?2, \
+             left_position = coalesce(left_position, ?3), left_at = coalesce(left_at, ?4) \
+             WHERE dimension = ?1 AND object_id IN (SELECT id FROM {name})"
+        ),
+        params![
+            attribute,
+            format!("{attribute}__v{version}"),
+            publish_position,
+            timestamp_text(now)
+        ],
+    )?;
+    Ok(())
+}
+
+/// What the store keeps of an attribute a version dropped, set aside where a
+/// later one gives its name to an attribute of its own, whose values start
+/// absent (§10): its columns, its set's table and its intervals, each under
+/// the last version that declared it, and its write index cleared.
+fn set_aside_dropped(
+    tx: &Transaction<'_>,
+    old: &Library,
+    earlier: &BTreeMap<i64, Library>,
+    ot: &Type,
+    attribute: &str,
+    publish_position: i64,
+    now: i64,
+) -> Stored<()> {
+    let name = table(&ot.name);
+    // the last version whose attribute of the name is as asked
+    let last = |is: &dyn Fn(&Attribute) -> bool| {
+        earlier
+            .iter()
+            .rev()
+            .find(|(_, l)| {
+                l.type_(&ot.name)
+                    .and_then(|t| t.attribute(attribute))
+                    .is_some_and(is)
+            })
+            .map(|(v, _)| *v)
+    };
+    for c in kept_columns(tx, old, ot)? {
+        let (_, None) = set_aside(&c) else { continue };
+        if let Some(v) = last(&|a| holds_column(attribute, a, &c)) {
+            tx.execute_batch(&format!(
+                "ALTER TABLE {name} RENAME COLUMN {} TO {};",
+                quote(&c),
+                quote(&format!("{c}__v{v}"))
+            ))?;
+        }
+    }
+    for (side, set, version) in kept_tables(tx, ot)? {
+        if set == attribute
+            && version.is_none()
+            && let Some(v) = last(&Attribute::stored_set)
+        {
+            tx.execute_batch(&format!(
+                "ALTER TABLE {} RENAME TO {};",
+                quote(&side),
+                quote(&format!("{side}__v{v}"))
+            ))?;
+        }
+    }
+    if let Some(v) = last(&|_| true) {
+        set_aside_intervals(tx, &name, attribute, v, publish_position, now)?;
+    }
+    tx.execute(
+        &format!(
+            "DELETE FROM of_attribute_write WHERE attribute = ?1 \
+             AND object_id IN (SELECT id FROM {name})"
+        ),
+        [attribute],
+    )?;
+    Ok(())
 }
 
 /// Whether a test planted 0.12.0's defect, which sent a derived end's
@@ -2370,7 +2567,7 @@ pub(crate) fn tables_on_empty_copy(
                     .transaction_with_behavior(Behavior::Immediate)
                     .map_err(|e| unreadable(e.into()))?;
                 for tn in batch {
-                    if let Err(e) = both_phases(&tx, old, new, world.now, tn) {
+                    if let Err(e) = both_phases(&tx, old, world.earlier, new, world.now, tn) {
                         return Ok(refused(tn, e));
                     }
                 }
@@ -2454,7 +2651,7 @@ pub(crate) fn tables_on_empty_copy(
                     Err(e) => return Ok(not_run(e.to_string())),
                 };
                 for tn in batch {
-                    if let Err(e) = both_phases(&tx, old, new, world.now, tn) {
+                    if let Err(e) = both_phases(&tx, old, world.earlier, new, world.now, tn) {
                         return Ok(refused(tn, e));
                     }
                 }
@@ -2488,11 +2685,13 @@ pub(crate) fn tables_on_empty_copy(
 fn both_phases(
     tx: &Transaction<'_>,
     old: &Library,
+    earlier: &BTreeMap<i64, Library>,
     new: &Library,
     now: i64,
     tn: &str,
 ) -> Stored<()> {
-    for t in change_tables(tx, old, new, 0, now, Some(&BTreeSet::from([tn])))? {
+    let only = BTreeSet::from([tn]);
+    for t in change_tables(tx, old, earlier, new, 0, now, Some(&only))? {
         rebuild(tx, new, t, false)?;
     }
     Ok(())
@@ -5275,7 +5474,7 @@ impl Store {
         let publish_position = alloc.position();
         alloc.txn();
         let m = &new.migration;
-        let changed = change_tables(&tx, &old, new, publish_position, now, None)?;
+        let changed = change_tables(&tx, &old, &earlier, new, publish_position, now, None)?;
         // the publish event, then one migration per object whose row the
         // mappings change or an admission reaches, in ascending id order
         let mut change_obj = change.clone();
@@ -5476,10 +5675,12 @@ impl Store {
                 })
                 .collect();
             for d in &tracked_now {
+                // none yet, or one closed where a version stopped tracking it
                 if x.parts_mut()?
                     .spans
                     .get(d.as_str())
-                    .is_none_or(Vec::is_empty)
+                    .and_then(|spans| spans.last())
+                    .is_none_or(|sp| sp.left_position.is_some())
                 {
                     let at = if migrates && backfilled(d) {
                         position
@@ -5521,11 +5722,17 @@ impl Store {
                 // what its mappings wrote (ADR-0209 decision 1)
                 // a member of an enumeration renamed written by none of them,
                 // its stored name unchanged (ADR-0247 decision 1)
-                let was_attrs: BTreeMap<String, Value> = was
+                let mut was_attrs: BTreeMap<String, Value> = was
                     .attrs
                     .iter()
                     .map(|(a, v)| (a.clone(), crate::publish::renamed_member(m, v.clone())))
                     .collect();
+                // nor a set or a counter the version adds, empty or zero
+                for (a, spec) in &t.attributes {
+                    if let Some(v) = crate::world::never_absent(spec) {
+                        was_attrs.entry(a.clone()).or_insert(v);
+                    }
+                }
                 let wrote = crate::world::wrote_between(&was_attrs, &x.attrs);
                 let mut payload = serde_json::json!({
                     "mappings": codes,
@@ -5764,6 +5971,13 @@ impl Store {
                     reached.1.push((a.clone(), *flowed));
                 }
             }
+            for (id, a, gone) in &taint.thinned {
+                if *id != x.id {
+                    let reached = others.entry(id.clone()).or_default();
+                    reached.0.insert(a.clone());
+                    reached.2.push((a.clone(), gone.clone()));
+                }
+            }
             drop(then);
             if newly.is_empty() && inputs_redacted.is_empty() {
                 continue;
@@ -5774,6 +5988,9 @@ impl Store {
             change_set.redacted_inputs.extend(taint.inputs);
             change_set.redacted_entries.extend(taint.entries);
             change_set.redacted_writes.extend(taint.writes);
+            change_set.redacted_elements.extend(taint.elements);
+            change_set.redacted_replaced.extend(taint.replaced);
+            change_set.redacted_kept.extend(taint.kept);
             let position = alloc.position();
             positions.push(position);
             let was = x.attrs.clone();
@@ -5787,23 +6004,6 @@ impl Store {
                     .flatten()
                 {
                     sp.value = Value::Absent;
-                }
-            }
-            // every object held as the install holds it, shared, never copied
-            // for each erased object (ADR-0222)
-            let mut after = World::new(new, now);
-            for o in objects.values() {
-                after.insert_shared(o.clone())?;
-            }
-            after.insert(x.clone())?;
-            for n in failing_invariants(&after, &x).map_err(StoreError::from)? {
-                if !x.parts_mut()?.admissions.contains(&n)
-                    && invariant_reads(t, &n).iter().any(|r| newly.contains(r))
-                {
-                    x.parts_mut()?.admissions.insert(n.clone());
-                    change_set
-                        .admitted
-                        .push((x.id.clone(), n, position, String::new()));
                 }
             }
             let state = x.state.clone();
@@ -5847,6 +6047,16 @@ impl Store {
                     if held("inputs") {
                         change_set.redacted_inputs.push((e.position, name.clone()));
                     }
+                    // and the interval it opened, left under that name by a
+                    // move (§9 step 9)
+                    change_set
+                        .redacted_kept
+                        .push(crate::request::Kept::Intervals {
+                            id: x.id.clone(),
+                            names: then.names_since(under, &was_type, &moves, &name),
+                            entered: vec![e.position],
+                            value: None,
+                        });
                 }
             }
             change_set.redacted.push((x.id.clone(), newly));
@@ -5858,7 +6068,7 @@ impl Store {
         // publish completes would (`DESIGN.md` §8, ADR-0299)
         if !others.is_empty() {
             let w = World::new(new, now).reading_from(&tx);
-            for (id, (named, cleared)) in others {
+            for (id, (named, cleared, thinned)) in others {
                 if redacted_ids.contains(&id) {
                     continue;
                 }
@@ -5883,13 +6093,12 @@ impl Store {
                 // each copy by the name this publish gives it, where it
                 // moves the object, and gone from the event that carries it
                 let mut named = named;
-                let mut copies: Vec<(String, i64)> = Vec::new();
                 let held = w.get(&id).map_err(StoreError::from)?;
-                for (a, flowed) in &cleared {
+                let mut now_named = |a: &str| -> Vec<String> {
                     let Some(held) = held.filter(|h| h.type_ != p.type_) else {
-                        copies.push((a.clone(), *flowed));
-                        continue;
+                        return vec![a.to_string()];
                     };
+                    let mut out = Vec::new();
                     let left = old.type_(&held.type_);
                     for (k, _) in new
                         .type_(&p.type_)
@@ -5902,11 +6111,19 @@ impl Store {
                                 named.remove(a);
                                 named.insert(k.clone());
                             }
-                            copies.push((k.clone(), *flowed));
+                            out.push(k.clone());
                         }
                     }
-                }
-                let cleared = copies;
+                    out
+                };
+                let cleared: Vec<(String, i64)> = cleared
+                    .iter()
+                    .flat_map(|(a, flowed)| now_named(a).into_iter().map(|k| (k, *flowed)))
+                    .collect();
+                let thinned: Vec<(String, Vec<serde_json::Value>)> = thinned
+                    .iter()
+                    .flat_map(|(a, gone)| now_named(a).into_iter().map(|k| (k, gone.clone())))
+                    .collect();
                 for (_, _, e) in change_set
                     .writes
                     .iter_mut()
@@ -5920,18 +6137,15 @@ impl Store {
                             *v = serde_json::Value::Null;
                         }
                     }
+                    for (a, gone) in &thinned {
+                        if let Some(held) = e.payload["wrote"].get_mut(a) {
+                            without(held, gone);
+                        }
+                    }
                 }
                 if !p.held_parts().map_err(StoreError::from)?.erased {
                     for (a, flowed) in &cleared {
-                        let stored_set = new
-                            .type_(&p.type_)
-                            .and_then(|pt| pt.attribute(a))
-                            .is_some_and(|s| s.stored_set());
-                        if stored_set {
-                            p.attrs.insert(a.clone(), Value::Set(Vec::new()));
-                        } else {
-                            p.attrs.remove(a);
-                        }
+                        p.attrs.remove(a);
                         // an external identifier it held, which `lookup` no
                         // longer finds it by (`DESIGN.md` §10)
                         if let Some(source) = new
@@ -5960,6 +6174,14 @@ impl Store {
                                 .push((id.clone(), a.clone(), *flowed));
                         }
                     }
+                    for (a, gone) in &thinned {
+                        if let Some(Value::Set(items)) = p.attrs.get_mut(a) {
+                            items.retain(|x| !gone.contains(&crate::wire::encode(x)));
+                        }
+                    }
+                    for k in change_set.redacted_kept.iter().filter(|k| k.of() == id) {
+                        k.blank(&mut p).map_err(StoreError::from)?;
+                    }
                 }
                 let position = alloc.position();
                 positions.push(position);
@@ -5983,6 +6205,42 @@ impl Store {
                     ..event
                 };
                 change_set.writes.push((p, false, event));
+            }
+        }
+        // and each invariant a redaction leaves violated, of any object,
+        // admitted on it, as the erasure it completes would (D527): every
+        // other held, or was admitted, as the mappings left it, but an
+        // observation's, which binds what is written alone
+        let redacting = |(o, _, e): &(Object, bool, Event)| {
+            (e.transition == "redact").then(|| (o.id.clone(), e.position))
+        };
+        let redacts: BTreeMap<String, i64> =
+            change_set.writes.iter().filter_map(redacting).collect();
+        if let Some(first) = redacts.values().copied().min() {
+            let mut after = World::new(new, now).reading_from(&tx);
+            for o in objects.values() {
+                after.insert_shared(o.clone())?;
+            }
+            for (o, _, _) in &change_set.writes {
+                after.insert(o.clone())?;
+            }
+            for id in objects.keys() {
+                let Some(o) = after.get(id).map_err(StoreError::from)? else {
+                    continue;
+                };
+                let position = redacts.get(id).copied();
+                let observed = new
+                    .type_(&o.type_)
+                    .is_none_or(|t| t.observation_on.is_some());
+                if observed && position.is_none() {
+                    continue;
+                }
+                let standing = &after.parts(o).map_err(StoreError::from)?.admissions;
+                let failing = failing_invariants(&after, o).map_err(StoreError::from)?;
+                for n in failing.into_iter().filter(|n| !standing.contains(n)) {
+                    let at = position.unwrap_or(first);
+                    change_set.admitted.push((id.clone(), n, at, String::new()));
+                }
             }
         }
         // the other open changes, which the publish supersedes, and the
@@ -7956,6 +8214,16 @@ fn replaced_at(
     true
 }
 
+/// A set's elements taken out of a list that holds them: whether one was.
+fn without(v: &mut serde_json::Value, gone: &[serde_json::Value]) -> bool {
+    let Some(held) = v.as_array_mut() else {
+        return false;
+    };
+    let before = held.len();
+    held.retain(|x| !gone.contains(x));
+    held.len() != before
+}
+
 fn write(
     tx: &Connection,
     lib: &Library,
@@ -8033,12 +8301,14 @@ fn write(
                 )));
             };
             let old_name = table(from);
-            for (n, _) in ft.attributes.iter().filter(|(_, a)| a.stored_set()) {
+            let sets = ft.attributes.iter().filter(|(_, a)| a.stored_set());
+            let mut sides: Vec<String> = sets.map(|(n, _)| format!("{old_name}__{n}")).collect();
+            // and those an earlier version dropped or set aside, as its
+            // row's columns kept so go with the row
+            sides.extend(kept_tables(tx, ft)?.into_iter().map(|(side, _, _)| side));
+            for side in sides {
                 tx.execute(
-                    &format!(
-                        "DELETE FROM {} WHERE object_id = ?1",
-                        quote(&format!("{old_name}__{n}"))
-                    ),
+                    &format!("DELETE FROM {} WHERE object_id = ?1", quote(&side)),
                     params![o.id],
                 )?;
             }
@@ -8743,6 +9013,25 @@ fn write(
             .push((list.clone(), *n, field.clone()));
         single.entry(*position).or_default();
     }
+    // and each element of a set an event wrote, taken out of it
+    let mut in_sets: BTreeMap<i64, Vec<(String, &[serde_json::Value])>> = BTreeMap::new();
+    for (position, set, gone) in &change.redacted_elements {
+        in_sets
+            .entry(*position)
+            .or_default()
+            .push((set.replace('"', ""), gone));
+        single.entry(*position).or_default();
+    }
+    // and what a correction recorded as replaced
+    type Parts<'a> = Vec<(String, Option<&'a [serde_json::Value]>)>;
+    let mut replaced: BTreeMap<i64, Parts<'_>> = BTreeMap::new();
+    for (position, name, gone) in &change.redacted_replaced {
+        replaced
+            .entry(*position)
+            .or_default()
+            .push((name.replace('"', ""), gone.as_deref()));
+        single.entry(*position).or_default();
+    }
     let positions: Vec<i64> = single.keys().copied().collect();
     for chunk in positions.chunks(SPAN_ROWS) {
         rewrite_json(
@@ -8777,6 +9066,27 @@ fn write(
                         c.insert("replaced".to_string(), serde_json::Value::Null);
                         c.insert("value".to_string(), serde_json::Value::Null);
                         nulled = true;
+                    }
+                }
+                for (set, gone) in in_sets.get(at).into_iter().flatten() {
+                    for path in [
+                        &["wrote", set.as_str()][..],
+                        &["corrected", set, "replaced"],
+                        &["corrected", set, "value"],
+                    ] {
+                        nulled |= at_path(payload, path).is_some_and(|v| without(v, gone));
+                    }
+                }
+                for (name, gone) in replaced.get(at).into_iter().flatten() {
+                    let Some(v) = at_path(payload, &["corrected", name, "replaced"]) else {
+                        continue;
+                    };
+                    match gone {
+                        Some(gone) => nulled |= without(v, gone),
+                        None => {
+                            *v = serde_json::Value::Null;
+                            nulled = true;
+                        }
                     }
                 }
                 for (list, n, field) in in_entries.get(at).into_iter().flatten() {
@@ -8829,6 +9139,9 @@ fn write(
             "UPDATE of_interval SET value = NULL WHERE object_id = ?1 AND dimension = ?2 AND entered_position = ?3",
             params![id, dimension, entered],
         )?;
+    }
+    for k in &change.redacted_kept {
+        redact_kept(tx, lib, k)?;
     }
     for (source, value, id) in &change.external_removed {
         tx.execute(

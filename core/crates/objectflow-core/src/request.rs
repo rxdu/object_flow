@@ -899,6 +899,9 @@ struct Ctx<'w> {
     /// personal attributes, a label's `note`, and a proposal's `inputs` with
     /// each input name it redacted there.
     erased: BTreeMap<String, BTreeSet<String>>,
+    /// Every other object an erasure took a copy from, with the attributes
+    /// that held it.
+    reached: BTreeMap<String, BTreeSet<String>>,
     /// Each erased actor's identity, with its object's id, which replaces
     /// it wherever the store keeps it (ADR-0192 decision 4).
     renamed: Vec<(String, String)>,
@@ -925,6 +928,12 @@ struct Ctx<'w> {
     /// The interval spans an erasure redacts: the object, the dimension, and
     /// the position the span was entered at.
     redacted_spans: Vec<(String, String, i64)>,
+    /// The elements of sets they reached, in an event's write and on another
+    /// object, and what the store keeps of each copy beside its attributes.
+    redacted_elements: Vec<(i64, String, Vec<Json>)>,
+    redacted_replaced: Vec<(i64, String, Option<Vec<Json>>)>,
+    thinned: Vec<(String, String, Vec<Json>)>,
+    redacted_kept: Vec<Kept>,
     /// The external identifiers it writes, and those it no longer holds:
     /// source, value and object, with the attribute of a written one.
     external: Vec<(String, String, String, String)>,
@@ -1235,6 +1244,7 @@ fn decide_or_stop(
         asserted: None,
         admits: BTreeSet::new(),
         erased: BTreeMap::new(),
+        reached: BTreeMap::new(),
         renamed: Vec::new(),
         in_group: false,
         redacted_inputs: Vec::new(),
@@ -1245,6 +1255,10 @@ fn decide_or_stop(
         redacted_writes: Vec::new(),
         effect_read: std::cell::RefCell::new(Reading::default()),
         redacted_spans: Vec::new(),
+        redacted_elements: Vec::new(),
+        redacted_replaced: Vec::new(),
+        thinned: Vec::new(),
+        redacted_kept: Vec::new(),
         context: req.context.clone(),
         events: Vec::new(),
         created: BTreeSet::new(),
@@ -1350,7 +1364,7 @@ fn decide_or_stop(
                     a.rsplit_once('.')
                         .is_some_and(|(t, inv)| inv == n && ctx.work.lib.is_a(&obj.type_, t))
                 })
-                || erasure_broke(&ctx, obj, &n);
+                || erasure_broke(&ctx, obj, &n)?;
             if named { &mut admit } else { &mut refusing }.push(n);
         }
         if !refusing.is_empty() {
@@ -1474,6 +1488,9 @@ fn decide_or_stop(
             external: ctx.external,
             external_removed: ctx.external_removed,
             redacted_spans: ctx.redacted_spans,
+            redacted_elements: ctx.redacted_elements,
+            redacted_replaced: ctx.redacted_replaced,
+            redacted_kept: ctx.redacted_kept,
             renamed_actors: ctx.renamed,
             ..Change::default()
         }),
@@ -2533,10 +2550,8 @@ fn take_unwound(
             for (a, spec) in &t.attributes {
                 // a set is never absent: created empty unless given, a derived
                 // end excepted, which its opposite computes (flow-format.md §4.3)
-                if spec.stored_set() {
-                    o.attrs.insert(a.clone(), Value::Set(Vec::new()));
-                } else if matches!(&spec.declared, Declared::Scalar(s) if s == "counter") {
-                    o.attrs.insert(a.clone(), Value::Int(0));
+                if let Some(v) = crate::world::never_absent(spec) {
+                    o.attrs.insert(a.clone(), v);
                 }
             }
             ctx.work.insert(o.clone())?;
@@ -2634,18 +2649,16 @@ fn take_unwound(
         let entries_since = ctx.redacted_entries.len();
         // what the erased object holds that is personal, the source of
         // every value the walks follow
-        let own_versions: BTreeSet<i64> = own.iter().map(|e| e.declaration_version).collect();
-        let holding: BTreeSet<String> = t
-            .attributes
+        let versions: BTreeSet<i64> = own.iter().map(|e| e.declaration_version).collect();
+        let held_under: BTreeMap<i64, BTreeSet<String>> = versions
             .iter()
-            .filter(|(a, spec)| {
-                spec.personal
-                    || own_versions
-                        .iter()
-                        .any(|v| ctx.work.personal_under(*v, &o.type_, &moves, a))
+            .map(|v| {
+                let held = ctx.work.personal_of(*v, &versions, &o.type_, &moves);
+                (*v, held)
             })
-            .map(|(a, _)| a.clone())
             .collect();
+        let mut taint = Taint::default();
+        let mut intervals: BTreeMap<BTreeSet<String>, Vec<i64>> = BTreeMap::new();
         // each input personal under the transition its event recorded,
         // redacted there alone, since an input personal in one transition
         // may not be in another (storage-schema.md §9 step 8)
@@ -2695,6 +2708,19 @@ fn take_unwound(
                         || declared.attribute(name).is_some_and(|a| a.personal))
                 {
                     ctx.redacted_writes.push((e.position, name.clone()));
+                }
+            }
+            // and the intervals it opened of each, whatever a version since
+            // named it or kept it as (§9 step 9)
+            for name in ctx.work.library_at(under).tracked(declared) {
+                if e.payload["wrote"].get(&name).is_some()
+                    && (renamed.contains_key(&name)
+                        || declared.attribute(&name).is_some_and(|a| a.personal))
+                {
+                    let names = ctx.work.names_since(under, &o.type_, &moves, &name);
+                    let opened = intervals.entry(names).or_default();
+                    opened.push(e.position);
+                    opened.extend(e.cause.filter(|_| e.source == "migrated"));
                 }
             }
             let Some(ex) = tv
@@ -2760,19 +2786,22 @@ fn take_unwound(
             // and what flowed down from it into other objects (§9 step 12),
             // its step read as its version declared it, so what it holds is
             // named as that version named it
-            let held_then: BTreeSet<String> = holding
-                .iter()
-                .map(|a| {
-                    ctx.work
-                        .named_under(e.declaration_version, &o.type_, &moves, a)
-                })
-                .collect();
-            let mut taint = Taint::default();
-            walk_down(&ctx.work, &mut taint, e, &tainted, &held_then)?;
+            let held_then = &held_under[&e.declaration_version];
+            walk_down(&ctx.work, &mut taint, e, &tainted, held_then)?;
             // and the callers that passed one on (§9 step 3)
             caller_taint(&ctx.work, &mut taint, e, tainted)?;
-            ctx.taken(taint);
         }
+        ctx.taken(taint);
+        ctx.redacted_kept.extend(
+            intervals
+                .into_iter()
+                .map(|(names, entered)| Kept::Intervals {
+                    id: o.id.clone(),
+                    names,
+                    entered,
+                    value: None,
+                }),
+        );
         // every other object whose value it redacted gets an event
         // (DESIGN.md §8)
         redact_others(ctx, alloc, &o.id, redacted_since, entries_since)?;
@@ -3148,6 +3177,93 @@ pub(crate) struct Taint {
     pub(crate) entries: Vec<(i64, String, usize, String)>,
     pub(crate) writes: Vec<(i64, String)>,
     pub(crate) cleared: Vec<(String, String, i64)>,
+    /// Each set an event wrote, with the elements that flowed into it.
+    pub(crate) elements: Vec<(i64, String, Vec<Json>)>,
+    /// Each attribute whose correction recorded the value it replaced, or
+    /// the elements of it, that flowed in.
+    pub(crate) replaced: Vec<(i64, String, Option<Vec<Json>>)>,
+    /// Each object's set still holding some, with the ones it holds.
+    pub(crate) thinned: Vec<(String, String, Vec<Json>)>,
+    /// What the store keeps of each copy beside the object's attributes.
+    pub(crate) kept: Vec<Kept>,
+    /// The events of each object a walk read whole, read once.
+    logs: BTreeMap<String, std::rc::Rc<Vec<Event>>>,
+}
+
+impl Taint {
+    /// An object's events, in position order.
+    fn log_of(&mut self, work: &World<'_>, id: &str) -> Result<std::rc::Rc<Vec<Event>>, NotRun> {
+        if let Some(log) = self.logs.get(id) {
+            return Ok(log.clone());
+        }
+        let log = std::rc::Rc::new(work.events_of(id)?);
+        self.logs.insert(id.to_string(), log.clone());
+        Ok(log)
+    }
+}
+
+/// What the store keeps of a value an event wrote beside the object's
+/// attributes, which an erasure clears with it (`storage-schema.md` §9 steps
+/// 1 and 9, §10).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kept {
+    /// The intervals the event opened.
+    Intervals {
+        id: String,
+        /// Every name the attribute's intervals have stood under.
+        names: BTreeSet<String>,
+        /// The positions they were entered at.
+        entered: Vec<i64>,
+        /// What they hold of it, since a correction may have replaced
+        /// one's value; none clears each whatever it holds.
+        value: Option<Json>,
+    },
+    /// The column, or the set's side table, a version dropped or set aside
+    /// while it held the value.
+    Column {
+        id: String,
+        /// The object's type, whose table it is of.
+        type_: String,
+        /// The attribute it was of.
+        name: String,
+        /// The version it was set aside from, none where dropped.
+        aside: Option<i64>,
+        /// The elements the event gave a set, in place of the whole.
+        elements: Option<Vec<Value>>,
+    },
+}
+
+impl Kept {
+    /// The object whose it is.
+    pub(crate) fn of(&self) -> &str {
+        match self {
+            Kept::Intervals { id, .. } | Kept::Column { id, .. } => id,
+        }
+    }
+
+    /// Its intervals in what an object read holds, each blanked.
+    pub(crate) fn blank(&self, p: &mut Object) -> Result<(), NotRun> {
+        let Kept::Intervals {
+            names,
+            entered,
+            value,
+            ..
+        } = self
+        else {
+            return Ok(());
+        };
+        let spans = &mut p.parts_mut()?.spans;
+        for n in names {
+            for sp in spans.get_mut(n.as_str()).into_iter().flatten() {
+                if entered.contains(&sp.entered_position)
+                    && value.as_ref().is_none_or(|v| wire::encode(&sp.value) == *v)
+                {
+                    sp.value = Value::Absent;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Ctx<'_> {
@@ -3157,7 +3273,11 @@ impl Ctx<'_> {
         self.redacted_inputs.extend(taint.inputs);
         self.redacted_entries.extend(taint.entries);
         self.redacted_writes.extend(taint.writes);
+        self.redacted_elements.extend(taint.elements);
+        self.redacted_replaced.extend(taint.replaced);
+        self.redacted_kept.extend(taint.kept);
         self.cleared.extend(taint.cleared);
+        self.thinned.extend(taint.thinned);
     }
 }
 
@@ -3252,7 +3372,8 @@ pub(crate) fn caller_taint(
 /// personal or not, since a copy there is none of the limits `DESIGN.md` §8
 /// lists; each personal attribute such an input writes cleared on the object
 /// while the object still holds what flowed in, its last write being that
-/// event; and so on down.
+/// event, or, of a set, the elements that event gave it and another has not
+/// taken out; what the store keeps of it beside the row; and so on down.
 pub(crate) fn walk_down(
     work: &World<'_>,
     out: &mut Taint,
@@ -3304,22 +3425,43 @@ pub(crate) fn walk_down(
                 passed.insert(tk.input.clone());
             }
         }
-        // each attribute the installed version declares, by the name `under`
-        // gave it, so the row and the write index, which hold installed
-        // names, are read by what the step wrote
         let migrations = if work.earlier.is_empty() {
             Vec::new()
         } else {
             work.migrations_of(&p.id)?
         };
         let moves = moves_in(&migrations);
-        let installed: BTreeMap<String, String> = work
-            .lib
-            .type_(&p.type_)
-            .into_iter()
-            .flat_map(|t| t.attributes.iter())
-            .map(|(a, _)| (work.named_under(under, &p.type_, &moves, a), a.clone()))
-            .collect();
+        // the attribute a version declared whose value one named as another
+        // names it holds
+        let source = |version: i64, at: i64, name: &str| {
+            work.source_between(version, at, &p.type_, &moves, name)
+        };
+        // whether another of the object's events wrote the attribute since,
+        // before the position given
+        let rewritten = |log: &[Event], at: i64, name: &str, until: i64| {
+            log.iter().any(|e| {
+                (f.position + 1..until).contains(&e.position)
+                    && e.source != "migrated"
+                    && source(written_under(e), at, name)
+                        .is_some_and(|n| e.payload["wrote"].get(&n).is_some())
+            })
+        };
+        // whether a version since could correct what the event wrote
+        let correctable = (under..=work.lib.version).any(|k| {
+            work.type_at(k, &type_then(&moves, &p.type_, k))
+                .is_some_and(|t| t.transitions.iter().any(|(_, x)| !x.corrects.is_empty()))
+        });
+        // the intervals a copy opened, of an attribute that has them
+        let intervals = |version: i64, a: &str, entered: Vec<i64>, v: &Json| {
+            let t = work.type_at(version, &type_then(&moves, &p.type_, version))?;
+            let tracked = work.library_at(version).tracked(t);
+            tracked.iter().any(|d| d == a).then(|| Kept::Intervals {
+                id: p.id.clone(),
+                names: work.names_since(version, &p.type_, &moves, a),
+                entered,
+                value: Some(v.clone()),
+            })
+        };
         let recorded = f.payload["inputs"].as_object();
         let mut next_inputs = BTreeSet::new();
         let mut next_holding = BTreeSet::new();
@@ -3332,14 +3474,60 @@ pub(crate) fn walk_down(
                 if !pt.attribute(&a).is_some_and(|s| s.personal) {
                     continue;
                 }
+                if pt
+                    .attribute(&a)
+                    .is_some_and(crate::model::Attribute::stored_set)
+                {
+                    elements_down(work, out, &f, (&p, pt, px), &a, &moves)?;
+                    next_holding.insert(a);
+                    continue;
+                }
                 // the copy the event recorded, under the name it wrote,
                 // which a later version may have renamed or dropped
                 // (ADR-0209 decision 2)
                 let wrote = f.payload["wrote"].get(&a).filter(|v| !v.is_null());
                 if let Some(v) = wrote {
                     out.writes.push((f.position, a.clone()));
+                    out.kept.extend(intervals(under, &a, vec![f.position], v));
+                    // the column a version dropped or set aside while it
+                    // held it
+                    for end in work.ends_of(under, &p.type_, &moves, &a) {
+                        let (Some(k), Some((name, aside))) = (end.until, end.kept) else {
+                            continue;
+                        };
+                        let log = out.log_of(work, &p.id)?;
+                        let left = log
+                            .iter()
+                            .find(|e| e.position > f.position && written_under(e) >= k)
+                            .map_or(i64::MAX, |e| e.position);
+                        if !rewritten(&log, k - 1, &end.name, left) {
+                            out.kept.push(Kept::Column {
+                                id: p.id.clone(),
+                                type_: p.type_.clone(),
+                                name,
+                                aside,
+                                elements: None,
+                            });
+                        }
+                    }
+                    // and a correction's record of it as what it replaced
+                    if correctable {
+                        let log = out.log_of(work, &p.id)?;
+                        for e in log.iter().filter(|e| e.position > f.position) {
+                            let at = written_under(e);
+                            for (n, c) in e.payload["corrected"].as_object().into_iter().flatten() {
+                                if c["replaced"] == *v
+                                    && source(under, at, n).as_ref() == Some(&a)
+                                    && !rewritten(&log, at, n, e.position)
+                                {
+                                    out.replaced.push((e.position, n.clone(), None));
+                                }
+                            }
+                        }
+                    }
                     // and the copy a migration since wrote of it, carrying
-                    // it under the name its version gave it
+                    // it under the name its version gave it, with the
+                    // interval it or its publish opened
                     for m in migrations.iter().filter(|m| m.position > f.position) {
                         for (k, _) in m.payload["wrote"]
                             .as_object()
@@ -3348,18 +3536,44 @@ pub(crate) fn walk_down(
                             .filter(|(_, held)| *held == v)
                         {
                             let at = written_under(m);
-                            if work.named_between(under, at, &p.type_, &moves, k) == a {
-                                out.writes.push((m.position, k.clone()));
+                            if source(under, at, k).as_ref() != Some(&a)
+                                || rewritten(&out.log_of(work, &p.id)?, at, k, m.position)
+                            {
+                                continue;
                             }
+                            out.writes.push((m.position, k.clone()));
+                            let opened = vec![m.position, m.cause.unwrap_or(m.position)];
+                            out.kept.extend(intervals(at, k, opened, v));
                         }
                     }
                 }
-                if let Some(now) = installed.get(&a) {
-                    // held where its write wrote it last, or where a move,
-                    // which the write index does not follow, carried it
-                    let held = match p.held_parts()?.writes.get(now.as_str()) {
-                        Some(at) => *at == f.position,
-                        None => wrote.is_some_and(|v| wire::encode(&p.attr(now)) == *v),
+                // and each attribute of the installed version holding it
+                let installed = work.lib.version;
+                let attributes = work.lib.type_(&p.type_).map(|t| &t.attributes);
+                for (now, _) in attributes.into_iter().flatten() {
+                    if source(under, installed, now).as_ref() != Some(&a) {
+                        continue;
+                    }
+                    // held where its write wrote it last, as the write index
+                    // says, or as what it wrote says where a move since gave
+                    // the attribute it by another name, which the index does
+                    // not follow
+                    let given = moves.iter().rev().find(|m| {
+                        source(m.declaration_version, installed, now)
+                            != source(written_under(m), installed, now)
+                    });
+                    let indexed = p
+                        .held_parts()?
+                        .writes
+                        .get(now.as_str())
+                        .filter(|at| given.is_none_or(|m| **at > m.position));
+                    let held = match (indexed, wrote) {
+                        (Some(at), _) => *at == f.position,
+                        (None, Some(v)) => {
+                            wire::encode(&p.attr(now)) == *v
+                                && !rewritten(&out.log_of(work, &p.id)?, installed, now, i64::MAX)
+                        }
+                        (None, None) => false,
                     };
                     if held {
                         out.cleared.push((p.id.clone(), now.clone(), f.position));
@@ -3373,6 +3587,124 @@ pub(crate) fn walk_down(
         }
     }
     Ok(())
+}
+
+/// The elements a caused event's step gave a set, redacted in its own write
+/// of the set and in each later event's that still held them, and taken out
+/// of the set where the object holds them yet, every other element left as
+/// it is: the set's own where the step gave it whole, and otherwise those it
+/// did not hold before. One is held until an event leaves it out, or gives
+/// the set whole.
+fn elements_down(
+    work: &World<'_>,
+    out: &mut Taint,
+    f: &Event,
+    (p, pt, px): (&Object, &Type, &Transition),
+    a: &str,
+    moves: &[Event],
+) -> Result<(), NotRun> {
+    let under = written_under(f);
+    let source =
+        |version: i64, at: i64, name: &str| work.source_between(version, at, &p.type_, moves, name);
+    let Some(after) = f.payload["wrote"][a].as_array() else {
+        return Ok(());
+    };
+    let log = out.log_of(work, &p.id)?;
+    let whole = gives_whole(px, f, a);
+    let before = log
+        .iter()
+        .rev()
+        .filter(|e| !whole && e.position < f.position)
+        .find_map(|e| {
+            let n = source(written_under(e), under, a)?;
+            e.payload["wrote"][n.as_str()].as_array()
+        });
+    let given: Vec<Json> = after
+        .iter()
+        .filter(|x| before.is_none_or(|b| !b.contains(x)))
+        .cloned()
+        .collect();
+    out.elements
+        .push((f.position, a.to_string(), given.clone()));
+    for end in work.ends_of(under, &p.type_, moves, a) {
+        // followed under each version that held it there
+        let last = end.until.map_or(work.lib.version, |k| k - 1);
+        let mut left = given.clone();
+        for e in log.iter().filter(|e| e.position > f.position) {
+            let at = written_under(e);
+            if at > last || left.is_empty() {
+                break;
+            }
+            let Some(n) = source(at, last, &end.name) else {
+                continue;
+            };
+            // a correction's record of the set it replaced
+            if e.payload["corrected"].get(&n).is_some() {
+                out.replaced
+                    .push((e.position, n.clone(), Some(left.clone())));
+            }
+            let Some(wrote) = e.payload["wrote"].get(&n) else {
+                continue;
+            };
+            let gave = work
+                .type_at(at, &type_then(moves, &p.type_, at))
+                .filter(|_| e.source != "migrated")
+                .and_then(|t| t.transition(&e.transition));
+            if gave.is_some_and(|x| gives_whole(x, e, &n)) {
+                left.clear();
+            } else if let Some(held) = wrote.as_array() {
+                left.retain(|x| held.contains(x));
+                out.elements.push((e.position, n, left.clone()));
+            }
+        }
+        if left.is_empty() {
+            continue;
+        }
+        if end.until.is_none() {
+            if let Value::Set(items) = p.attr(&end.name) {
+                left.retain(|x| items.iter().any(|i| wire::encode(i) == *x));
+                out.thinned.push((p.id.clone(), end.name, left));
+            }
+        } else if let (Some((name, aside)), Some(spec)) = (end.kept, pt.attribute(a)) {
+            // the table a version dropped or set aside
+            let lib = work.library_at(under);
+            let elements = left
+                .iter()
+                .map(|x| wire::decode(x, &spec.declared, false, lib))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| {
+                    NotRun::Unreadable(format!("an element {}'s set held: {}", p.id, e.0))
+                })?;
+            out.kept.push(Kept::Column {
+                id: p.id.clone(),
+                type_: p.type_.clone(),
+                name,
+                aside,
+                elements: Some(elements),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Whether an event's transition gave a set whole, as an input of its own or
+/// assigned, rather than an element at a time: by a step whose every input
+/// the event recorded, since one left out writes nothing.
+fn gives_whole(x: &Transition, e: &Event, set: &str) -> bool {
+    fn assigns(steps: &[Step], sent: &impl Fn(&str) -> bool, set: &str) -> bool {
+        steps.iter().any(|st| match st {
+            Step::Assign { location, expr } if location == set => {
+                let mut read = BTreeSet::new();
+                expr.inputs_read(&mut read);
+                read.iter().all(|n| sent(n))
+            }
+            Step::Foreach { steps, .. } => assigns(steps, sent, set),
+            _ => false,
+        })
+    }
+    let sent = |n: &str| e.payload["inputs"].get(n).is_some();
+    let mut own = x.required_inputs.iter().chain(&x.optional_inputs);
+    assigns(&x.effect, &sent, set) || own.any(|n| n == set) && sent(set)
 }
 
 /// Whether an expression carries a tainted value: it reads a tainted input,
@@ -3435,21 +3767,6 @@ fn reads_through(e: &Expr, r: &str, attributes: &BTreeSet<String>) -> bool {
 /// The attributes an input writes: itself where it is an attribute's input,
 /// and each location an effect step assigns or adds it to.
 fn attributes_written(t: &Type, x: &Transition, input: &str) -> BTreeSet<String> {
-    fn walk(steps: &[Step], input: &str, out: &mut BTreeSet<String>) {
-        for st in steps {
-            match st {
-                Step::Assign { location, expr } | Step::Add { location, expr } => {
-                    let mut read = BTreeSet::new();
-                    expr.inputs_read(&mut read);
-                    if read.contains(input) {
-                        out.insert(location.clone());
-                    }
-                }
-                Step::Foreach { steps, .. } => walk(steps, input, out),
-                _ => {}
-            }
-        }
-    }
     let mut out = BTreeSet::new();
     if x.required_inputs
         .iter()
@@ -3459,8 +3776,61 @@ fn attributes_written(t: &Type, x: &Transition, input: &str) -> BTreeSet<String>
     {
         out.insert(input.to_string());
     }
-    walk(&x.effect, input, &mut out);
+    out.extend(locations_given(&x.effect, input).cloned());
     out
+}
+
+/// The locations an effect's steps assign or add an input to, through a
+/// loop's item too.
+fn locations_given<'s>(steps: &'s [Step], input: &str) -> impl Iterator<Item = &'s String> {
+    writes_from(steps)
+        .into_iter()
+        .filter(move |(_, exprs)| {
+            let mut read = BTreeSet::new();
+            for e in exprs {
+                e.inputs_read(&mut read);
+            }
+            read.contains(input)
+        })
+        .map(|(location, _)| location)
+}
+
+/// Each location an effect's steps assign or add to, a loop's steps
+/// included, with the expressions its value comes from, as `steps_taking`
+/// gives an input's.
+fn writes_from(steps: &[Step]) -> Vec<(&String, Vec<&Expr>)> {
+    let mut out = Vec::new();
+    for st in steps {
+        match st {
+            Step::Assign { location, expr } | Step::Add { location, expr } => {
+                out.push((location, vec![expr]));
+            }
+            Step::Foreach {
+                item, array, steps, ..
+            } => out.extend(
+                writes_from(steps)
+                    .into_iter()
+                    .map(|(l, exprs)| (l, looped(exprs, item, array.as_ref()))),
+            ),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The expressions a value in a loop comes from: the loop's array too, where
+/// one of them reads its item, whose element it is.
+fn looped<'s>(mut exprs: Vec<&'s Expr>, item: &String, array: Option<&'s Expr>) -> Vec<&'s Expr> {
+    let mut read = BTreeSet::new();
+    for e in &exprs {
+        names_read(e, &mut read);
+    }
+    if read.contains(item)
+        && let Some(a) = array
+    {
+        exprs.push(a);
+    }
+    exprs
 }
 
 /// A `redact` event on every object other than the erased one whose value
@@ -3494,9 +3864,16 @@ fn redact_others(
         }
     }
     let cleared = std::mem::take(&mut ctx.cleared);
-    for (id, a, _) in &cleared {
+    let thinned = std::mem::take(&mut ctx.thinned);
+    for (id, a) in cleared
+        .iter()
+        .map(|(id, a, _)| (id, a))
+        .chain(thinned.iter().map(|(id, a, _)| (id, a)))
+    {
         if id != erased {
             names.entry(id.clone()).or_default().insert(a.clone());
+            let reached = ctx.reached.entry(id.clone()).or_default();
+            reached.insert(a.clone());
         }
     }
     for (id, redacted) in names {
@@ -3514,22 +3891,11 @@ fn redact_others(
         if erased_before && ctx.erased.contains_key(&id) {
             continue;
         }
-        let stored_set = |a: &str| {
-            ctx.work
-                .lib
-                .type_(&p.type_)
-                .and_then(|t| t.attribute(a))
-                .is_some_and(|s| s.stored_set())
-        };
         for (_, a, flowed) in cleared
             .iter()
             .filter(|(o, _, _)| *o == id && !erased_before)
         {
-            if stored_set(a) {
-                p.attrs.insert(a.clone(), Value::Set(Vec::new()));
-            } else {
-                p.attrs.remove(a);
-            }
+            p.attrs.remove(a);
             // an external identifier it held, which `lookup` no longer finds
             // it by (`DESIGN.md` §10)
             if let Some(source) = ctx
@@ -3557,6 +3923,21 @@ fn redact_others(
                     sp.value = Value::Absent;
                     ctx.redacted_spans.push((id.clone(), a.clone(), *flowed));
                 }
+            }
+        }
+        for (_, a, gone) in thinned
+            .iter()
+            .filter(|(o, _, _)| *o == id && !erased_before)
+        {
+            if let Some(Value::Set(items)) = p.attrs.get_mut(a) {
+                items.retain(|x| !gone.contains(&wire::encode(x)));
+            }
+        }
+        for k in ctx.redacted_kept.iter().filter(|k| k.of() == id) {
+            k.blank(&mut p)?;
+            if let Kept::Intervals { names, .. } = k {
+                let reached = ctx.reached.entry(id.clone()).or_default();
+                reached.extend(names.iter().cloned());
             }
         }
         let position = alloc.position();
@@ -3606,17 +3987,8 @@ fn steps_taking<'s>(
             Step::Foreach {
                 item, array, steps, ..
             } => {
-                for (n, mut exprs) in steps_taking(lib, steps, transition, type_) {
-                    let mut read = BTreeSet::new();
-                    for e in &exprs {
-                        names_read(e, &mut read);
-                    }
-                    if read.contains(item)
-                        && let Some(a) = array
-                    {
-                        exprs.push(a);
-                    }
-                    out.push((n, exprs));
+                for (n, exprs) in steps_taking(lib, steps, transition, type_) {
+                    out.push((n, looped(exprs, item, array.as_ref())));
                 }
             }
             _ => {}
@@ -4149,18 +4521,8 @@ pub(crate) fn declared_under(
 /// Whether an input is personal by its own transition alone: marked so, or
 /// written by its effect into a personal attribute (check 10).
 pub(crate) fn personal_by_own(t: &Type, x: &Transition, name: &str) -> bool {
-    fn writes(steps: &[Step], t: &Type, name: &str) -> bool {
-        steps.iter().any(|st| match st {
-            Step::Assign { location, expr } | Step::Add { location, expr } => {
-                let mut read = BTreeSet::new();
-                expr.inputs_read(&mut read);
-                read.contains(name) && t.attribute(location).is_some_and(|a| a.personal)
-            }
-            Step::Foreach { steps, .. } => writes(steps, t, name),
-            _ => false,
-        })
-    }
-    x.inputs.iter().any(|(n, i)| n == name && i.personal) || writes(&x.effect, t, name)
+    x.inputs.iter().any(|(n, i)| n == name && i.personal)
+        || locations_given(&x.effect, name).any(|l| t.attribute(l).is_some_and(|a| a.personal))
 }
 
 /// A correction of a tracked member: its current interval relabelled with
@@ -4630,7 +4992,8 @@ fn reaching_calls<'l>(
             |a: &str| personal.contains(a) || erased.attribute(a).is_some_and(|a| a.personal);
         marked(arg)
             || erased.transition(callee).is_some_and(|x| {
-                personal_by_own(erased, x, arg) || written_into(&x.effect, arg, &marked)
+                personal_by_own(erased, x, arg)
+                    || locations_given(&x.effect, arg).any(|l| marked(l))
             })
             || installed.is_some_and(|t| {
                 t.transition(callee)
@@ -4713,19 +5076,6 @@ fn name_then(
         Vec::new()
     };
     Ok(work.named_between(version, from, &o.type_, &moves, a))
-}
-
-/// Whether an effect writes an input into an attribute `marked` holds.
-fn written_into(steps: &[Step], input: &str, marked: &dyn Fn(&str) -> bool) -> bool {
-    steps.iter().any(|st| match st {
-        Step::Assign { location, expr } | Step::Add { location, expr } => {
-            let mut read = BTreeSet::new();
-            expr.inputs_read(&mut read);
-            read.contains(input) && marked(location)
-        }
-        Step::Foreach { steps, .. } => written_into(steps, input, marked),
-        _ => false,
-    })
 }
 
 /// Whether an expression reads a name, bare or at the head of a path.
@@ -6376,30 +6726,40 @@ pub fn group_walks() -> u64 {
 }
 
 /// Whether an invariant fails on an object because this request erased what
-/// it reads: the object's own attribute, or, one hop away, an object a
-/// reference it reads names (§4.13, ADR-0147). `Ctx::erased` also holds the
-/// labels and proposals an erasure redacted, which no reference names: a
-/// reference names a type a module declares or imports (`flow-format.md`
-/// §4.3), and no module declares the built-in `Proposal`.
-fn erasure_broke(ctx: &Ctx<'_>, obj: &Object, n: &str) -> bool {
+/// it reads: an attribute of the object's own, or a copy it held; or, of a
+/// declared one, another object, through whatever references, aggregates and
+/// derived attributes its evaluation reads it by (`DESIGN.md` §8, ADR-0147).
+/// `Ctx::erased` also holds the labels and proposals an erasure redacted.
+fn erasure_broke(ctx: &Ctx<'_>, obj: &Object, n: &str) -> Result<bool, NotRun> {
     let Some(t) = ctx.work.lib.type_(&obj.type_) else {
-        return false;
+        return Ok(false);
     };
     let read = invariant_reads(t, n);
-    if ctx
-        .erased
-        .get(&obj.id)
-        .is_some_and(|e| e.iter().any(|a| read.contains(a)))
-    {
-        return true;
+    let mut own = [&ctx.erased, &ctx.reached]
+        .into_iter()
+        .filter_map(|took| took.get(&obj.id));
+    if own.any(|took| !took.is_disjoint(&read)) {
+        return Ok(true);
     }
-    read.iter()
-        .any(|r| matches!(obj.attr(r), Value::Object(other) if ctx.erased.contains_key(&other)))
+    let Some((_, e)) = t.invariants.iter().find(|(name, _)| name == n) else {
+        return Ok(false);
+    };
+    if ctx.erased.is_empty() {
+        return Ok(false);
+    }
+    let reading = std::cell::RefCell::new(Reading::default());
+    Evaluator::new(&ctx.work, Some(t), Some(&obj.id))
+        .over_others()
+        .with_reading(&reading, n)
+        .eval(e)?;
+    let read = reading.into_inner().objects;
+    let mut others = ctx.erased.keys().chain(ctx.reached.keys());
+    Ok(others.any(|id| *id != obj.id && read.contains_key(id)))
 }
 
 /// The attributes an invariant reads, generated ones included: an
 /// attribute's uniqueness, a state's requirement.
-pub(crate) fn invariant_reads(t: &Type, n: &str) -> BTreeSet<String> {
+fn invariant_reads(t: &Type, n: &str) -> BTreeSet<String> {
     if n == IDENTITY_TAKEN {
         return t
             .actor_identity()
@@ -6418,10 +6778,31 @@ pub(crate) fn invariant_reads(t: &Type, n: &str) -> BTreeSet<String> {
             .unwrap_or_default();
     }
     let mut read = BTreeSet::new();
-    if let Some((_, e)) = t.invariants.iter().find(|(name, _)| name == n) {
-        names_read(e, &mut read);
+    let invariant = t.invariants.iter().find(|(name, _)| name == n);
+    let mut reading: Vec<&Expr> = invariant.map(|(_, e)| e).into_iter().collect();
+    while let Some(e) = reading.pop() {
+        let mut names = BTreeSet::new();
+        names_read(e, &mut names);
+        members_of_this(e, &mut names);
+        // and what each derived attribute it reads does
+        names.retain(|name| !read.contains(name));
+        let derived = t.derived.iter().filter(|(d, _)| names.contains(d));
+        reading.extend(derived.map(|(_, e)| e));
+        read.extend(names);
     }
     read
+}
+
+/// The members an expression reads of `this`.
+fn members_of_this(e: &Expr, out: &mut BTreeSet<String>) {
+    if let Expr::Path(base, m) = e
+        && matches!(&**base, Expr::Name(n) if n == "this")
+    {
+        out.insert(m.clone());
+    }
+    for c in e.children() {
+        members_of_this(c, out);
+    }
 }
 
 /// A write whose right-hand side is an unsupplied optional input is skipped

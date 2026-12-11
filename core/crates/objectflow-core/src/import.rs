@@ -1096,8 +1096,8 @@ fn decide(
             obj.state = p.state.clone();
             if let Some(t) = lib.type_(&o.type_) {
                 for (a, spec) in &t.attributes {
-                    if spec.stored_set() && !obj.attrs.contains_key(a) {
-                        obj.attrs.insert(a.clone(), Value::Set(Vec::new()));
+                    if let Some(v) = crate::world::never_absent(spec) {
+                        obj.attrs.entry(a.clone()).or_insert(v);
                     }
                 }
             }

@@ -1604,10 +1604,24 @@ def personal_inputs(kinds, tn, x):
     out = {n for n, spec in (x.get("inputs") or {}).items() if (spec or {}).get("personal")}
     out |= {n for n in list(x.get("required_inputs") or []) + list(x.get("optional_inputs") or [])
             if (attrs.get(n) or {}).get("personal")}
-    for st, kind, _path, _depth in walk(x.get("effect")):
+    for st, kind, path, _depth in walk(x.get("effect")):
         if kind in ("assign", "add") and (attrs.get(st[kind]["location"]) or {}).get("personal"):
-            out |= set(input_reads(str(st[kind]["expr"]))) & taken(x)
+            for text in sources_of(x, path, st[kind]["expr"]):
+                out |= set(input_reads(text)) & taken(x)
     return out
+
+
+def sources_of(x, path, expr):
+    """An expression of an effect's step, and each array a loop around the step takes the item it reads from, whose
+    value it carries too (the model's check 10)."""
+    texts, loops, steps = [str(expr)], [], x.get("effect") or []
+    for i in path[0:-1:3]:
+        loops.append(steps[i]["foreach"])
+        steps = loops[-1]["steps"]
+    for body in reversed(loops):
+        if "array" in body and any(body["item"] in reads(t) for t in texts):
+            texts.append(str(body["array"]))
+    return texts
 
 
 def personal_errors(doc, library):
@@ -1653,7 +1667,8 @@ def personal_errors(doc, library):
         return None
 
     def passes(tn, x):
-        """Each argument a transition passes, as (expression, its loops' items, target type, transition, input, where)."""
+        """Each argument a transition passes, as (expression, its loops' items, target type, transition, input, where),
+        and each loop's array it takes an item of, as one more."""
         t = kinds.get(tn) or {}
         out = []
         for st, kind, path, _depth in walk(x.get("effect")):
@@ -1662,7 +1677,8 @@ def personal_errors(doc, library):
                 env = binders(kinds, tn, x, path)
                 k = call_target(kinds, t, tn, x, body, env) if kind == "call" else body.get("type")
                 for j, e in (body.get("inputs") or {}).items():
-                    out.append((e, env, k, body.get("transition"), j, ("effect",) + path))
+                    for text in sources_of(x, path, e):
+                        out.append((text, env, k, body.get("transition"), j, ("effect",) + path))
         return out
 
     def cascades(tn, xn):
@@ -1687,8 +1703,8 @@ def personal_errors(doc, library):
         attrs = t.get("attributes") or {}
         if j in list(x.get("required_inputs") or []) + list(x.get("optional_inputs") or []) and j in attrs:
             return f"writes it to {k}.{j}, which is not personal"
-        for st, kind, _path, _depth in walk(x.get("effect")):
-            if kind in ("assign", "add") and j in input_reads(str(st[kind]["expr"])) \
+        for st, kind, path, _depth in walk(x.get("effect")):
+            if kind in ("assign", "add") and any(j in input_reads(e) for e in sources_of(x, path, st[kind]["expr"])) \
                     and st[kind]["location"] in attrs and not personal(k, st[kind]["location"]):
                 return f"writes it to {k}.{st[kind]['location']}, which is not personal"
         for e, _env, k2, ct2, j2, _where in passes(k, x) + cascades(k, ct) + follows(k, ct):
@@ -1707,7 +1723,9 @@ def personal_errors(doc, library):
             for st, kind, path, _depth in walk(x.get("effect")):
                 loc = st[kind].get("location") if kind in ("assign", "add") else None
                 if loc in attrs and not personal(tn, loc):
-                    carried = why(tn, x, st[kind]["expr"], binders(kinds, tn, x, path), inputs)
+                    env = binders(kinds, tn, x, path)
+                    carried = next(filter(None, (why(tn, x, e, env, inputs) for e in sources_of(x, path, st[kind]["expr"]))),
+                                   None)
                     if carried:
                         out.append((base + ("effect",) + path, "names",
                                     f"{tn}.{xn} writes {carried} to '{loc}', which is not personal; a personal value "
@@ -2856,7 +2874,7 @@ def migration_pair_errors(prev, doc, library, before=None, installed=False, move
         for a in sorted(added):
             spec = t["attributes"][a]
             kind = str(spec.get("reference", spec.get("type", "")))
-            if optional(spec) or spec.get("identifier") or kind.endswith("[]"):
+            if optional(spec) or spec.get("identifier") or kind.endswith("[]") or kind == "counter":
                 continue
             if spec.get("aggregation") == "composite":
                 notes.append((here + ("attributes", a), "migration", f"{tn}.{a} is a new required part: a publish over live objects of {tn} is refused, so declare it optional or a set"))
@@ -12780,7 +12798,7 @@ def personal_plants(people):
     derivation of its own as a function's argument, which the typed walker passes over, a marked
     input, an input written to a personal attribute as well, one through a path, one through a derivation, a test of
     its presence, an observation's personal field, a call's argument, one passed on by a second call, a creation's into
-    an attribute input, a cascade's, and a backfill's; personal values reaching only personal attributes are not; and
+    an attribute input, a cascade's, a backfill's, and one a loop takes an item of; personal values reaching only personal attributes are not; and
     one passed to an input the transition reached holds personal itself is reported once, where that one writes it."""
     def p(text, old, new):
         assert text.count(old) == 1, old
@@ -12811,6 +12829,15 @@ def personal_plants(people):
     aliased = p(PERSONAL_CRM, "      label: { type: string, optional: true }\n",
                 "      label: { type: string, optional: true }\n      alias: { type: string, optional: true }\n") \
         + "migration:\n  description: Customers gain an alias.\n  backfill:\n    Customer: { alias: name }\n"
+    listed = p(PERSONAL_CRM, "      label: { type: string, optional: true }\n",
+               "      label: { type: string, optional: true }\n      aliases: { type: 'string[]', personal: true }\n"
+               "      marks: { type: 'string[]' }\n")
+
+    def loop(array, inner):
+        return f"{{ foreach: {{ item: one, array: {array}, limit: 5, steps: [ {inner} ] }} }}"
+    HEAR = ("      hear:   { kind: internal, from: [ACTIVE], inputs: { all: { type: 'string[]' } }, effect: [ { foreach: "
+            "{ item: one, array: inputs.all, limit: 5, steps: [ ")
+    HEARD = "{ call: { target: customer, transition: hear, inputs: { all: customer.aliases } } }"
     cases = [
         ("an own personal attribute", "crm.yaml", step(PERSONAL_CRM, LEAVE, ["{ assign: { location: label, expr: name } }"]),
          [leaks("Customer.leave writes the personal Customer.name to 'label', which is not personal")]),
@@ -12863,6 +12890,23 @@ def personal_plants(people):
          step(p(PERSONAL_CRM, TAG, TAG.replace("{ type: string }", "{ type: string, personal: true }")), CLOSE,
               ["{ call: { target: customer, transition: tag, inputs: { text: customer.name } } }"]),
          [leaks("Customer.tag writes the personal input 'text' to 'label', which is not personal")]),
+        ("a loop's item", "crm.yaml", step(listed, LEAVE, [loop("aliases", "{ add: { location: marks, expr: one } }")]),
+         [leaks("Customer.leave writes the personal Customer.aliases to 'marks', which is not personal")]),
+        ("a loop's item passed on", "crm.yaml",
+         step(listed, CLOSE, [loop("customer.aliases", "{ call: { target: customer, transition: tag, inputs: { text: one } } }")]),
+         [leaks("Visit.close passes the personal Customer.aliases to Customer.tag's input 'text', which writes it to "
+                "Customer.label, which is not personal")]),
+        ("a list a loop adds to a personal set as well", "crm.yaml", p(listed, TAG, HEAR + "{ add: { location: aliases, "
+         "expr: one } }, { add: { location: marks, expr: one } } ] } } ] }\n" + TAG),
+         [leaks("Customer.hear writes the personal input 'all' to 'marks', which is not personal")]),
+        ("a list passed on to a loop", "crm.yaml",
+         step(p(listed, TAG, HEAR + "{ add: { location: marks, expr: one } } ] } } ] }\n" + TAG), CLOSE, [HEARD]),
+         [leaks("Visit.close passes the personal Customer.aliases to Customer.hear's input 'all', which writes it to "
+                "Customer.marks, which is not personal")]),
+        ("a list passed on to a loop that adds it to a personal set", "crm.yaml",
+         step(p(listed, TAG, HEAR + "{ add: { location: aliases, expr: one } } ] } } ] }\n" + TAG), CLOSE, [HEARD]), []),
+        ("a loop's item beside a literal", "crm.yaml",
+         step(listed, LEAVE, [loop("aliases", "{ add: { location: marks, expr: '\"one\"' } }")]), []),
     ]
     ok = True
     for name, f, text, want in cases:

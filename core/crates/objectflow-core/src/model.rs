@@ -1500,6 +1500,26 @@ impl Migration {
             })
     }
 
+    /// The attribute of the type an object left whose value one of the type
+    /// it moved to holds: what its entry gives it by a name, a copy's too;
+    /// its own where the entry gives it nothing; and none where it gives it
+    /// otherwise.
+    pub fn came_from<'m>(&'m self, from: &str, to: &str, attribute: &'m str) -> Option<&'m str> {
+        let given = self
+            .moved_types
+            .iter()
+            .filter(|(left, _)| left == from)
+            .flat_map(|(_, entries)| entries)
+            .filter(|e| e.to == to)
+            .flat_map(|e| &e.attributes)
+            .find(|(a, _)| a == attribute);
+        match given {
+            Some((_, Expr::Name(source))) => Some(source),
+            Some(_) => None,
+            None => Some(attribute),
+        }
+    }
+
     fn extend(&mut self, other: Migration) {
         self.removed_states.extend(other.removed_states);
         self.removed_members.extend(other.removed_members);
@@ -3428,6 +3448,16 @@ impl Library {
                     || crate::publish::carries(&self.migration, was, now)
             });
         (given || !carried).then_some(source)
+    }
+
+    /// The name an attribute of a type had before this version renamed it, a
+    /// base's renames among them; its own where it renamed it from none.
+    pub(crate) fn renamed_from<'n>(&'n self, type_: &str, attribute: &'n str) -> &'n str {
+        self.migration
+            .renamed_attributes
+            .iter()
+            .find(|(t, _, to)| self.is_a(type_, t) && to == attribute)
+            .map_or(attribute, |(_, from, _)| from)
     }
 
     /// Whether a type is the one wanted, or extends it.

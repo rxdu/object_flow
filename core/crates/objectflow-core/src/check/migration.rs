@@ -1156,7 +1156,7 @@ pub fn migration_pair_errors(
                 Some(r) => py_str(r),
                 None => str_or(spec, "type", ""),
             };
-            if optional(spec) || flag(spec, "identifier") || k.ends_with("[]") {
+            if optional(spec) || flag(spec, "identifier") || k.ends_with("[]") || k == "counter" {
                 continue;
             }
             if super::doc::text(spec, "aggregation") == Some("composite") {

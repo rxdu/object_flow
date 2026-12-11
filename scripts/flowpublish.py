@@ -827,8 +827,7 @@ def moves(store, sim, kinds, retired, m, found, reads):
             x.aside.update({(store.version + 1, a): v for a, v in o.attrs.items()
                             if a not in attrs and a not in {str(g) for g in given.values()}})
             froms = {a: str(given[a]).strip() if a in given else a for a in attrs}
-            x.carried = {a: at for a, src in froms.items()
-                         if (at := x.writes.get(src, x.carried.get(src))) is not None}
+            x.carried = {a: (x.last_wrote(src), store.position) for a, src in froms.items()}
             x.type, x.state, x.attrs = to, state, attrs
             # its state's intervals read as the target's, so a state that keeps its name keeps its interval
             for row in x.spans.get("state", ()):
@@ -913,6 +912,7 @@ def impact(store, new, found, actor, change_id, ran=None, reads=None):
     not_applicable(store, m, found, reads)
     moved_attribute_notices(store, kinds, retired, m, found, reads)
     # moves first, each moved object an object of its target for every mapping after (ADR-0229)
+    unwritten = set()     # each object and the sets and counters the mappings find it holding none of
     moving = moves(store, sim, kinds, retired, m, found, reads)
     removed_types(store, retired, m, found)
     for oid, o in sim.objects.items():
@@ -929,6 +929,14 @@ def impact(store, new, found, actor, change_id, ran=None, reads=None):
                 for row in rows:
                     if "value" in row:
                         row["value"] = renamed_member(m, row["value"])
+        # an attribute of a name an earlier version of the type dropped starts absent, what its objects held kept for
+        # history; of a type an object left by a move, the intervals it held under the name stay its own (ADR-0229)
+        once = {a for was in getattr(store, "history", {}).values() for a in (was.get(o.type) or {}).get("attributes") or {}}
+        for a in (set(nt.get("attributes") or {}) - set(ot.get("attributes") or {})) & once if oid not in moving else ():
+            if a in o.attrs:
+                o.aside[(store.version + 1, a)] = o.attrs.pop(a)
+            o.spans.pop(a, None)
+            o.writes.pop(a, None)
         # renames first, which write nothing of their own and carry the attribute's history
         for tn, maps in m["renamed_attributes"].items():
             if is_a(kinds, o.type, tn) and oid not in moving:
@@ -956,6 +964,11 @@ def impact(store, new, found, actor, change_id, ran=None, reads=None):
                     o.aside[(store.version + 1, a)] = o.attrs[a]
                 o.attrs.pop(a, None)
                 o.spans.pop(a, None)
+        # a set it holds none of is empty, and a counter zero, as its row is made, neither ever absent
+        for a, spec in (nt.get("attributes") or {}).items():
+            if a not in o.attrs and flowrun.never_absent(spec) is not None:
+                o.attrs[a] = flowrun.never_absent(spec)
+                unwritten.add((oid, a))
         # an observation is born final, and no migration reaches one
         if o.type in new.observations:
             continue
@@ -1019,14 +1032,17 @@ def impact(store, new, found, actor, change_id, ran=None, reads=None):
                     found.add("fatal", f"mapping:backfill:{tn}.{attr}",
                               f"the backfill of {tn}.{attr} writes what it cannot hold: {why}", oid)
                     continue
+                if v is flowrun.ABSENT and flowrun.never_absent(spec) is not None:
+                    v = flowrun.never_absent(spec)
                 if o.attrs.get(attr, flowrun.ABSENT) != v:
                     found.add("notice", f"mapping:backfill:{tn}.{attr}", f"the backfill of {tn}.{attr} writes these objects",
                               oid)
                     # one replacing a value the object holds, as the mappings before it left it, a set empty or not, is
                     # a rewrite, named apart from a fill, as the core's (ADR-0231)
-                    if o.attrs.get(attr, flowrun.ABSENT) is not flowrun.ABSENT:
+                    if (oid, attr) not in unwritten and o.attrs.get(attr, flowrun.ABSENT) is not flowrun.ABSENT:
                         found.add("notice", f"backfill_rewrites:{tn}.{attr}",
                                   f"the backfill of {tn}.{attr} replaces a value these objects hold", oid)
+                    unwritten.discard((oid, attr))
                     if v is flowrun.ABSENT:
                         o.attrs.pop(attr, None)
                     else:
@@ -1457,8 +1473,8 @@ def install(store, installed, report, change_id, identity, kind):
         for d in tracked_now:
             spans = x.spans.setdefault(d, [])
             open_span = spans[-1] if spans and spans[-1]["left_at"] is ABSENT else None
-            if open_span is None and not spans:
-                # a member newly tracked opens where a backfill writes it, and else at the publish event
+            if open_span is None:
+                # a member newly tracked, or tracked again, opens where a backfill writes it, and else at the publish event
                 backfilled = any(c_.startswith("mapping:backfill:") and c_.endswith(f".{d}") for c_ in codes)
                 at = position if migrates and backfilled else publish
                 spans.append(flowrun.span_row(at, opened(x, d, value(d), store.now, kind, new_version)))
@@ -1495,8 +1511,7 @@ def install(store, installed, report, change_id, identity, kind):
             event(oid, x.type, "migrate", was.state, x.state, old_version, payload, publish)
             x.version += 1
         store.objects[oid] = x
-    # on each object already erased, what the version newly marks personal redacted, the absence admitting every
-    # invariant it leaves violated, as the erasure it completes would have (DESIGN.md §8, D527)
+    # on each object already erased, what the version newly marks personal redacted
     judge = flowrun.Runner(kinds, sim.enums)
     renamed = [(tn, frm, to) for tn, maps in new.migration["renamed_attributes"].items()
                for frm, to in (maps or {}).items()]
@@ -1535,10 +1550,8 @@ def install(store, installed, report, change_id, identity, kind):
             continue
         newly.append((x, set(redacted), fresh))
         redacted += sorted(inputs - set(redacted))
-        admitted_now = [n for n in judge.failing_invariants(sim, x) if n not in x.admissions]
-        x.admissions.update(admitted_now)
         event(oid, x.type, "redact", x.state, x.state, new_version, {"redacted": redacted}, publish)
-        store.events[-1].update({"redacted": True, "overrides": bool(admitted_now)})
+        store.events[-1]["redacted"] = True
         x.version += 1
     store.kinds, store.enums = kinds, sim.enums
     store.decl, store.version, store.source = sim.decl, new_version, dict(new.source)
@@ -1557,26 +1570,46 @@ def install(store, installed, report, change_id, identity, kind):
         was, now = (((ks.get(t) or {}).get("attributes") or {}).get(a) for ks, t in ((old_kinds, tn), (kinds, e.get("to"))))
         return a not in e["attributes"] and was is not None and now is not None and (
             declared_as(was) == declared_as(now) or carries(new.migration, was, now))
+    given = [(tn, e, {a: str(x).strip() for a, x in (e.get("attributes") or {}).items()})
+             for tn, entries in (new.migration.get("moved_types") or {}).items() for e in entries or ()]
     store.moved = {**getattr(store, "moved", {}), new_version: [
-        (tn, e.get("to"), {a: x for a, x in ((a, str(x).strip()) for a, x in (e.get("attributes") or {}).items())
-                           if not copied(tn, e, x)})
-        for tn, entries in (new.migration.get("moved_types") or {}).items() for e in entries or ()]}
+        (tn, e.get("to"), {a: x for a, x in gives.items() if not copied(tn, e, x)}) for tn, e, gives in given]}
+    # every one of them, which what another object holds of an erased value is read by
+    store.given = {**getattr(store, "given", {}), new_version: [(tn, e.get("to"), gives) for tn, e, gives in given]}
     # and what flowed between their events and other objects', as an erasure under the new marking would reach it, each
     # other object it reaches recording one `redact` event (DESIGN.md §8, ADR-0299)
-    redacted, cleared, ctx = {}, {}, SimpleNamespace(work=store)
+    redacted, cleared, ctx = {}, {}, SimpleNamespace(work=store, reached={})
     for x, names, fresh in newly:
         own = [e for e in store.events if e["object"] == x.id and e["position"] < publish]
-        for by, into in zip(judge.flowed_from(ctx, x, own, names, fresh), (redacted, cleared)):
-            for oid, reached in by.items():
-                into.setdefault(oid, set()).update(reached)
+        reached, held = judge.flowed_from(
+            ctx, own, lambda e, x=x, names=names: {judge.name_then(store, x, e["declaration_version"], a) for a in names},
+            fresh)
+        for oid, ns in reached.items():
+            redacted.setdefault(oid, set()).update(ns)
+        for oid, gone in held.items():
+            into = cleared.setdefault(oid, {})
+            for a, els in gone.items():
+                into[a] = els if els is None else into.get(a, set()) | els
     for oid in sorted((set(redacted) | set(cleared)) - {x.id for x, _names, _fresh in newly}):
         p = store.objects[oid]
         if not p.erased:
-            judge.clear(p, cleared.get(oid, ()))
+            judge.clear(p, cleared.get(oid, {}))
         event(oid, p.type, "redact", p.state, p.state, new_version,
-              {"redacted": sorted(redacted.get(oid, set()) | cleared.get(oid, set()))}, publish)
+              {"redacted": sorted(redacted.get(oid, set()) | set(cleared.get(oid, {})))}, publish)
         store.events[-1]["redacted"] = True
         p.version += 1
+    # and each invariant a redaction leaves violated, of any object, admitted on it, as the erasure it completes would
+    # have (DESIGN.md §8, D527): every other held, or was admitted, as the mappings left it, but an observation's, which
+    # binds what is written alone
+    redacts = {e["object"]: e for e in store.events if e["position"] > publish and e["redacted"]}
+    for o in store.objects.values() if redacts else ():
+        if (kinds.get(o.type) or {}).get("_observation_on") and o.id not in redacts:
+            continue
+        broken = set(judge.failing_invariants(store, o)) - o.admissions
+        if broken:
+            o.admissions |= broken
+            at = redacts.get(o.id) or min(redacts.values(), key=lambda e: e["position"])
+            at["overrides"] = True
     # the other open changes, superseded, and the pending proposals the version breaks, invalidated
     for oid in affected.get("superseded") or []:
         o = store.objects[oid]
