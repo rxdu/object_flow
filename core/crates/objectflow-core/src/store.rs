@@ -1357,6 +1357,33 @@ fn clear_kept(
 
 /// An erased object's legacy entries, each left with the fields its kind
 /// keeps, every other replaced by absence (`storage-schema.md` §9 step 6).
+/// An erased object a publish redacts: the object as it migrated, each
+/// newly personal attribute's name now and before, and the type it was.
+type Redaction = (Object, Vec<(String, String)>, String);
+
+/// What a publish's redaction reaches on another object: the names it
+/// redacts there, and each copy an attribute of it holds, with the event
+/// that wrote it.
+type Reached = (BTreeSet<String>, Vec<(String, i64)>);
+
+/// Whether the change marks personal anything the installed version did
+/// not: an attribute of a type, or an input of a transition by its own rules
+/// (`publish-and-import.md` §1, ADR-0299).
+fn marks_newly(old: &Library, new: &Library) -> bool {
+    new.types.iter().any(|(tn, t)| {
+        let ot = old.type_(tn);
+        t.attributes.iter().any(|(n, a)| {
+            a.personal
+                && !ot
+                    .and_then(|ot| ot.attribute(n))
+                    .is_some_and(|oa| oa.personal)
+        }) || t
+            .transitions
+            .iter()
+            .any(|(xn, _)| !newly_personal_inputs(ot, t, xn).is_empty())
+    })
+}
+
 /// The inputs of a type's transition the change newly marks personal:
 /// personal by the transition under the new version, marked so or written
 /// into a personal attribute of its own, and not under the installed one
@@ -5346,7 +5373,10 @@ impl Store {
         in_order.sort_by_key(|o| o.order);
         // each erased object's newly personal attributes, redacted after
         // every migration (publish-and-import.md §1 step 5)
-        let mut redactions: Vec<(Object, Vec<(String, String)>)> = Vec::new();
+        let mut redactions: Vec<Redaction> = Vec::new();
+        // whether the change marks personal anything the installed version
+        // did not, which an erased object's events may hold (ADR-0299)
+        let marks = marks_newly(&old, new);
         for o in in_order {
             let Some(t) = new.type_(&o.type_) else {
                 continue;
@@ -5554,21 +5584,22 @@ impl Store {
                         .is_some_and(|oa| !oa.personal)
                 })
                 .collect();
-            // and an input the change newly marks personal (ADR-0299)
-            let inputs_newly = erased
-                && t.transitions
-                    .iter()
-                    .any(|(xn, _)| !newly_personal_inputs(old_t, t, xn).is_empty());
             // redacted once every object has migrated, as publish-and-import.md
-            // §1 step 5 orders them
-            if !newly.is_empty() || inputs_newly {
-                redactions.push((x, newly));
+            // §1 step 5 orders them; one holding no newly personal attribute
+            // walked too where the change marks anything newly, an input or
+            // another object's attribute an event of it passed a value into
+            if !newly.is_empty() || (erased && marks) {
+                redactions.push((x, newly, was.type_.clone()));
             }
         }
         // the earlier versions with the installed one, which a walk along
         // the log reads an event written under it by, made once
         let mut with_installed: Option<BTreeMap<i64, Library>> = None;
-        for (mut x, named) in redactions {
+        // each other object the walks reach: what it redacted, and each copy
+        // an attribute of it holds, with the event that wrote it
+        let mut others: BTreeMap<String, Reached> = BTreeMap::new();
+        let mut redacted_ids: BTreeSet<String> = BTreeSet::new();
+        for (mut x, named, was_type) in redactions {
             let Some(t) = new.type_(&x.type_) else {
                 continue;
             };
@@ -5588,18 +5619,66 @@ impl Store {
             });
             let mut taint = crate::request::Taint::default();
             let mut inputs_redacted: BTreeSet<String> = BTreeSet::new();
+            let old_t = old.type_(&was_type);
             for e in own.iter().filter(|e| e.position < publish_position) {
                 let type_ = crate::request::type_then(&own, &x.type_, e.declaration_version);
                 let attrs: BTreeSet<String> = named
                     .iter()
                     .map(|(_, was)| then.named_under(e.declaration_version, &type_, was))
                     .collect();
-                let fresh = newly_personal_inputs(old.type_(&x.type_), t, &e.transition);
+                let fresh = newly_personal_inputs(old_t, t, &e.transition);
+                // a list an each took: each field the change newly marks
+                // personal, of each entry, or the list whole where the
+                // change takes it as another input it holds personal
+                let then_lib = then.library_at(e.declaration_version);
+                let then_x = then_lib
+                    .type_(&type_)
+                    .and_then(|tt| tt.transition(&e.transition));
+                // a list judged by its entries is redacted by them alone, as
+                // the erasure judges it
+                let mut by_entries: BTreeSet<String> = BTreeSet::new();
+                for (list, held) in e.payload["inputs"].as_object().into_iter().flatten() {
+                    let judged = |lib: &Library, lt: &Type| {
+                        crate::request::entry_fields_personal(
+                            then_lib,
+                            then_x,
+                            lib,
+                            lt,
+                            &e.transition,
+                            list,
+                            held,
+                        )
+                    };
+                    use crate::request::EntryRedaction as Judged;
+                    match (judged(new, t), old_t.map(|ot| judged(&old, ot))) {
+                        (Judged::Fields(now), was) => {
+                            by_entries.insert(list.clone());
+                            let before = match was {
+                                Some(Judged::Fields(f)) => f,
+                                _ => Vec::new(),
+                            };
+                            for (n, f) in now.into_iter().filter(|nf| !before.contains(nf)) {
+                                taint.entries.push((e.position, list.clone(), n, f));
+                                inputs_redacted.insert(list.clone());
+                            }
+                        }
+                        (Judged::Input, _) => {}
+                        (Judged::Whole, Some(Judged::Whole)) => {
+                            by_entries.insert(list.clone());
+                        }
+                        (Judged::Whole, _) => {
+                            by_entries.insert(list.clone());
+                            taint.inputs.push((e.position, list.clone()));
+                            inputs_redacted.insert(list.clone());
+                        }
+                    }
+                }
                 let tainted: BTreeSet<String> = e.payload["inputs"]
                     .as_object()
                     .into_iter()
                     .flatten()
                     .map(|(k, _)| k)
+                    .filter(|k| !by_entries.contains(*k))
                     .filter(|k| attrs.contains(*k) || fresh.contains(*k))
                     .cloned()
                     .collect();
@@ -5607,15 +5686,9 @@ impl Store {
                     taint.inputs.push((e.position, k.clone()));
                     inputs_redacted.insert(k.clone());
                 }
-                let holding: BTreeSet<String> = attrs
-                    .iter()
-                    .filter(|a| {
-                        e.payload["wrote"]
-                            .get(a.as_str())
-                            .is_some_and(|v| !v.is_null())
-                    })
-                    .cloned()
-                    .collect();
+                // every newly personal attribute, as the erasure walks with
+                // all it erased, whichever event wrote it
+                let holding = attrs;
                 if tainted.is_empty() && holding.is_empty() {
                     continue;
                 }
@@ -5624,10 +5697,30 @@ impl Store {
                 crate::request::caller_taint(&then, &mut taint, e, tainted)
                     .map_err(StoreError::from)?;
             }
+            for (position, n) in taint.inputs.iter().cloned().chain(
+                taint
+                    .entries
+                    .iter()
+                    .map(|(p, list, _, _)| (*p, list.clone())),
+            ) {
+                if let Some(ev) = then.event_at(position).map_err(StoreError::from)?
+                    && ev.object_id != x.id
+                {
+                    others.entry(ev.object_id.clone()).or_default().0.insert(n);
+                }
+            }
+            for (id, a, flowed) in &taint.cleared {
+                if *id != x.id {
+                    let reached = others.entry(id.clone()).or_default();
+                    reached.0.insert(a.clone());
+                    reached.1.push((a.clone(), *flowed));
+                }
+            }
             drop(then);
             if newly.is_empty() && inputs_redacted.is_empty() {
                 continue;
             }
+            redacted_ids.insert(x.id.clone());
             let mut names: Vec<String> = newly.clone();
             names.extend(inputs_redacted.into_iter().filter(|k| !newly.contains(k)));
             change_set.redacted_inputs.extend(taint.inputs);
@@ -5710,6 +5803,85 @@ impl Store {
             }
             change_set.redacted.push((x.id.clone(), newly));
             change_set.writes.push((x, false, event));
+        }
+        // every other object whose events the redaction reaches records a
+        // `redact` event naming what it redacted, and a copy an attribute of
+        // it holds is cleared, but on one erased before, as the erasure the
+        // publish completes would (`DESIGN.md` §8, ADR-0299)
+        if !others.is_empty() {
+            let w = World::new(new, now).reading_from(&tx);
+            for (id, (named, cleared)) in others {
+                if redacted_ids.contains(&id) {
+                    continue;
+                }
+                // as this publish last wrote it, or as the store holds it
+                let latest = change_set
+                    .writes
+                    .iter()
+                    .rev()
+                    .find(|(o, _, _)| o.id == id)
+                    .map(|(o, _, _)| o.clone());
+                let mut p = match latest {
+                    Some(o) => o,
+                    None => {
+                        let Some(held) = w.get(&id).map_err(StoreError::from)? else {
+                            continue;
+                        };
+                        w.parts(held).map_err(StoreError::from)?;
+                        held.clone()
+                    }
+                };
+                let was = p.attrs.clone();
+                if !p.held_parts().map_err(StoreError::from)?.erased {
+                    for (a, flowed) in &cleared {
+                        let stored_set = new
+                            .type_(&p.type_)
+                            .and_then(|pt| pt.attribute(a))
+                            .is_some_and(|s| s.stored_set());
+                        if stored_set {
+                            p.attrs.insert(a.clone(), Value::Set(Vec::new()));
+                        } else {
+                            p.attrs.remove(a);
+                        }
+                        change_set.redacted_writes.push((*flowed, a.clone()));
+                        for sp in p
+                            .parts_mut()?
+                            .spans
+                            .get_mut(a.as_str())
+                            .into_iter()
+                            .flatten()
+                            .filter(|sp| sp.entered_position == *flowed)
+                        {
+                            sp.value = Value::Absent;
+                            change_set
+                                .redacted_spans
+                                .push((id.clone(), a.clone(), *flowed));
+                        }
+                    }
+                }
+                let position = alloc.position();
+                positions.push(position);
+                let state = p.state.clone();
+                let wrote = crate::world::wrote_between(&was, &p.attrs);
+                let event = event_of(
+                    &mut p,
+                    None,
+                    Some(state),
+                    "redact",
+                    position,
+                    now,
+                    who,
+                    "erased",
+                    new.version,
+                    new.version,
+                    crate::world::with_wrote(serde_json::json!({ "redacted": named }), wrote),
+                )?;
+                let event = Event {
+                    cause: Some(publish_position),
+                    ..event
+                };
+                change_set.writes.push((p, false, event));
+            }
         }
         // the other open changes, which the publish supersedes, and the
         // pending proposals it invalidates

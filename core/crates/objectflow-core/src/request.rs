@@ -3725,7 +3725,7 @@ pub(crate) fn entry_field_personal(
 
 /// How an erasure redacts what an event recorded under a name that may be a
 /// list an each takes (ADR-0290 decision 3).
-enum EntryRedaction {
+pub(crate) enum EntryRedaction {
     /// No list the event's own version took, or no array recorded: the
     /// input's own rules judge it whole, as any input.
     Input,
@@ -3744,7 +3744,7 @@ enum EntryRedaction {
 /// the installed one (`now`, its type's transition named `xn`):
 /// its entries' fields only where the event's own version took `list` as a
 /// list an each takes and the value is an array (ADR-0290 decision 3).
-fn entry_fields_personal(
+pub(crate) fn entry_fields_personal(
     then: &Library,
     then_x: Option<&Transition>,
     now: &Library,

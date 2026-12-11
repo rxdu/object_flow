@@ -10522,8 +10522,10 @@ types:
     /// A publish newly marking an attribute or an input personal reaches,
     /// on an object already erased, what an erasure under the new marking
     /// would: the object's own events, its caller's event, whose inputs
-    /// passed the value on, and the event it caused, which took it
-    /// (`publish-and-import.md` §1, ADR-0299 decision 5, D735, D741).
+    /// passed the value on, and the event it caused, which took it into an
+    /// attribute personal there, which it clears; every other object it
+    /// reaches records a `redact` event (`publish-and-import.md` §1,
+    /// `DESIGN.md` §8, ADR-0299 decision 5, D735, D741).
     #[test]
     fn a_publish_redacts_a_newly_personal_value_in_its_callers_events() {
         const CRM: &str = r#"
@@ -10570,19 +10572,36 @@ types:
         description: Is reached, and logs the address on its channel.
         effect:
           - call: { target: channel, transition: log, inputs: { address: inputs.email } }
+      ping: { kind: internal, from: [ACTIVE], description: Logs its address again., effect: [ { call: { target: channel, transition: log, inputs: { address: email } } } ] }
+      tag: { kind: internal, from: [ACTIVE], description: Tags it., effect: [ { create: { type: Tag, transition: add, inputs: { contact: this }, each: tags, limit: 10 } } ] }
       forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them. }
   Channel:
     description: A channel.
     tracking: record
     attributes:
       label: { type: string }
+      last: { type: string, optional: true, personal: true }
     states:
       LIVE: { category: live, description: Live. }
       SHUT: { category: closed, final: true, description: Shut. }
     transitions:
       make: { kind: initial, to: LIVE, required_inputs: [label], description: Makes one. }
       shut: { kind: external, from: [LIVE], to: SHUT, description: Shuts it. }
-      log: { kind: internal, from: [LIVE], inputs: { address: { type: string } }, only_via: [Contact.reach], description: Logs an address. }
+      log: { kind: internal, from: [LIVE], inputs: { address: { type: string } }, only_via: [Contact.reach, Contact.ping], description: Logs an address., effect: [ { assign: { location: last, expr: inputs.address } } ] }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets it. }
+  Tag:
+    description: A tag on a contact.
+    tracking: record
+    attributes:
+      contact: { reference: Contact }
+      text: { type: string, optional: true }
+    states:
+      ON: { category: live, description: On. }
+      OFF: { category: closed, final: true, description: Off. }
+    transitions:
+      add: { kind: initial, to: ON, required_inputs: [contact], optional_inputs: [text], only_via: [Contact.tag], description: Adds one. }
+      drop: { kind: external, from: [ON], to: OFF, description: Drops it. }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets it. }
 "#;
         let v2 = CRM
             .replace(
@@ -10592,6 +10611,10 @@ types:
             .replace(
                 "inputs: { note: { type: string } }",
                 "inputs: { note: { type: string, personal: true } }",
+            )
+            .replace(
+                "      text: { type: string, optional: true }\n",
+                "      text: { type: string, optional: true, personal: true }\n",
             );
         let lib = Library::load(&[("crm.yaml".into(), CRM.into())]).unwrap();
         let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
@@ -10619,17 +10642,37 @@ types:
             (&account, false),
             json!({"address": "ana@example.org", "memo": "rang"}),
         ));
+        // the address again, from the attribute, by an event that wrote none,
+        // and a tag an each made from a list
+        created(&req(&mut s, "ping", (&contact, false), json!({})));
+        created(&req(
+            &mut s,
+            "tag",
+            (&contact, false),
+            json!({"tags": [{"text": "vip"}]}),
+        ));
         created(&req(
             &mut s,
             "forget",
             (&contact, false),
             json!({"reason": "asked"}),
         ));
+        let tagged = |s: &Store| {
+            s.history(&contact)
+                .unwrap()
+                .iter()
+                .find(|e| e.transition == "tag")
+                .unwrap()
+                .payload["inputs"]["tags"][0]
+                .clone()
+        };
+        assert_eq!(tagged(&s), json!({"text": "vip"}));
         // erased while neither was personal, the copies stand
         assert!(!copies(&s, &contact, "email").is_empty());
         assert!(!copies(&s, &contact, "note").is_empty());
         assert!(!copies(&s, &account, "address").is_empty());
         assert!(!copies(&s, &channel, "address").is_empty());
+        assert!(!copies(&s, &channel, "last").is_empty());
         published_as(&mut s, "crm", &[&v2]);
         for (id, name) in [
             (&contact, "email"),
@@ -10637,14 +10680,33 @@ types:
             (&account, "address"),
             (&account, "memo"),
             (&channel, "address"),
+            (&channel, "last"),
         ] {
             assert_eq!(copies(&s, id, name), vec![], "{name}");
+        }
+        // the list's field the version marks personal, in the contact's event
+        assert_eq!(tagged(&s), json!({"text": null}));
+        // the channel's copy, personal there, is cleared, and every other
+        // object the redaction reached records it
+        let w = s.snapshot().unwrap();
+        assert!(w.whole(&channel).unwrap().unwrap().attr("last").is_absent());
+        drop(w);
+        for (id, names) in [
+            (&account, json!(["address", "memo"])),
+            (&channel, json!(["address", "last"])),
+        ] {
+            let history = s.history(id).unwrap();
+            let redact = history.last().unwrap();
+            assert_eq!(
+                (redact.transition.as_str(), &redact.payload["redacted"]),
+                ("redact", &names)
+            );
         }
         let history = s.history(&contact).unwrap();
         let redact = history.last().unwrap();
         assert_eq!(
             (redact.transition.as_str(), &redact.payload["redacted"]),
-            ("redact", &json!(["email", "note"]))
+            ("redact", &json!(["email", "note", "tags"]))
         );
         crate::store::assert_log_folds(&s, &contact);
         crate::store::assert_log_folds(&s, &account);

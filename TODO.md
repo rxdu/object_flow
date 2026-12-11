@@ -175,8 +175,6 @@ The port of the first consumer's production data is a designed path (ADR-0015, D
 
 The register at [`docs/design/defects.md`](docs/design/defects.md) holds 744 entries and five cosmetics, 742 closed and 2 open, and records for each what was decided and by which ADR. Two entries are refusals rather than resolutions: dynamic attribute writes and grouped aggregation, both declined by decision and recorded in the edge-case catalogue.
 
-- [ ] **A publish's redaction gives no `redact` event to the other objects whose events it clears** (D741, `store.rs`, `install`). An erasure records an event on every object whose value it redacts, a value in one of its events included (`DESIGN.md` §8), and the publish completing it records one on the erased object alone, though it now clears a caller's or a caused event's copy on another object. Read from the code and the test of D741, whose account and channel fold to their rows with no such event; whether they should have one, as the erasure gives them, is a question for the author.
-
 ## The procurement review
 
 Two agents new to ObjectFlow built a procurement flow from the documentation and the samples, and an application against the core's service, on 2026-10-10; every finding was checked ([`procurement-cold-draft.md`](docs/design/procurement-cold-draft.md)).
