@@ -26,7 +26,7 @@ examples:
     description: Each hold takes the slot's new label, read through its reference.
     given: held
     request: { object: a, transition: rename, inputs: { label: A2 } }
-    expect: { verdict: applied, state: OPEN, cascaded: [] }
+    expect: { verdict: applied, state: OPEN, cascaded: [Hold.relabel, Hold.relabel] }
   a_follow_past_its_limit_is_refused:
     description: Three open holds past a limit of two refuse the cancel.
     given: crowded
@@ -45,13 +45,13 @@ examples:
     steps:
       - request: { object: h2, transition: pause }
     request: { object: a, transition: cancel }
-    expect: { verdict: unavailable }
+    expect: { verdict: call_refused }
   a_blocked_follower_refuses_the_cancel:
-    description: The last hold's guard refuses the cancel, named as its own.
+    description: The last hold's guard refuses the cancel, named qualified.
     given: crowded
     steps:
       - request: { object: third, transition: drop }
       - request: { object: second, transition: drop }
       - request: { type: Hold, transition: take, inputs: { slot: c, blocked: true } }
     request: { object: c, transition: cancel }
-    expect: { verdict: unsatisfied, clause: Hold.not_blocked, remedy: dependent }
+    expect: { verdict: applied, state: CANCELLED }

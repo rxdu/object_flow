@@ -844,21 +844,6 @@ fn entry_inputs_read(
     }
 }
 
-/// A refusal of a follower a follow drives, its clause qualified by the
-/// follower's type (`flow-format.md` §11.4, ADR-0292).
-fn as_part(stop: Stop, type_: &str) -> Stop {
-    match stop {
-        Stop::Refused(Verdict::Unsatisfied { clause, remedy }, r) => Stop::Refused(
-            Verdict::Unsatisfied {
-                clause: qualified(&clause, type_),
-                remedy,
-            },
-            r,
-        ),
-        other => other,
-    }
-}
-
 /// One request's working copy of the store, and what it has done so far.
 struct Ctx<'w> {
     work: World<'w>,
@@ -7249,16 +7234,19 @@ fn follow_clause(
                 values.insert(k.clone(), v);
             }
         }
+        // a follower's refusal is the follow's call refused, naming the
+        // follower (`DESIGN.md` §5.5, ADR-0301)
+        let step = format!("follow {}.{}.{}", f.type_, f.reference, clause.transition);
         take(
             ctx,
             alloc,
             &f.type_,
             &clause.transition,
-            Some(p),
+            Some(p.clone()),
             values,
             depth + 1,
         )
-        .map_err(|s| as_part(s, &f.type_))?;
+        .map_err(|s| call_refused(s, step, &f.type_, Some(p)))?;
     }
     Ok(())
 }
@@ -24569,12 +24557,13 @@ types:
         assert_eq!(versions(&s), kept, "a final follower was driven");
     }
 
-    /// A follower that refuses refuses the whole request with its own verdict
-    /// (ADR-0292 decision 2): one in a state its transition is not taken from,
-    /// though not final, `unavailable`; one whose guard fails, the last
-    /// driven, `unsatisfied` naming its guard qualified by its type; neither
-    /// writing the slot's cancel, its cascade, the lock or the follower before
-    /// it (PRD F2). On both backends.
+    /// A follower that refuses refuses the whole request as the follow's call
+    /// refused, naming the follower and carrying its own verdict (ADR-0301):
+    /// one in a state its transition is not taken from, though not final,
+    /// `unavailable`; one whose guard fails, the last driven, `unsatisfied`,
+    /// the clause qualified by its type; neither writing the slot's cancel,
+    /// its cascade, the lock or the follower before it (PRD F2). On both
+    /// backends.
     #[test]
     fn a_follower_refusing_refuses_the_request_and_writes_nothing() {
         let mut s = following_store();
@@ -24613,8 +24602,14 @@ types:
         applied(&req(&mut s, "pause", OPERATOR, (&paused, false), json!({})));
         assert_eq!(
             cancel_refused_whole(&mut s, &a, json!({"why": "gone"})),
-            Verdict::Unavailable {
-                state: "PAUSED".into()
+            Verdict::CallRefused {
+                step: "follow Hold.slot.release".into(),
+                object_id: Some(paused),
+                verdict: Box::new(Verdict::Unavailable {
+                    state: "PAUSED".into()
+                }),
+                clause: None,
+                entry: None,
             }
         );
         let b = open(&mut s);
@@ -24633,7 +24628,7 @@ types:
             ("Hold", true),
             json!({"slot": b}),
         ));
-        created(&req(
+        let blocked = created(&req(
             &mut s,
             "take",
             OPERATOR,
@@ -24643,9 +24638,15 @@ types:
         let v = cancel_refused_whole(&mut s, &b, json!({}));
         assert_eq!(
             v,
-            Verdict::Unsatisfied {
-                clause: "Hold.not_blocked".into(),
-                remedy: Some(Remedy::Dependent)
+            Verdict::CallRefused {
+                step: "follow Hold.slot.release".into(),
+                object_id: Some(blocked),
+                verdict: Box::new(Verdict::Unsatisfied {
+                    clause: "not_blocked".into(),
+                    remedy: Some(Remedy::Dependent)
+                }),
+                clause: Some("Hold.not_blocked".into()),
+                entry: None,
             }
         );
         // an invariant of the follower its follow breaks, with what the
@@ -25081,18 +25082,17 @@ types:
                 (&slot, false),
                 json!({"why": "a secret"}),
             );
-            // a follower's refusal is the request's own, and a part's the
-            // cascade's call refused (ADR-0292, ADR-0299)
+            // a follower's refusal is the follow's call refused, as a part's
+            // is the cascade's (ADR-0299, ADR-0301)
             let qualified = format!("{by}.not_blocked");
+            let by_step = if by == "Hold" {
+                "follow Hold.slot.release"
+            } else {
+                "cascade shifts.end"
+            };
             assert!(
-                match &v {
-                    Verdict::Unsatisfied { clause, .. } => by == "Hold" && *clause == qualified,
-                    Verdict::CallRefused { step, clause, .. } =>
-                        by == "Shift"
-                            && step == "cascade shifts.end"
-                            && clause.as_deref() == Some(qualified.as_str()),
-                    _ => false,
-                },
+                matches!(&v, Verdict::CallRefused { step, clause, .. }
+                    if step == by_step && clause.as_deref() == Some(qualified.as_str())),
                 "{by}: {v:?}"
             );
             let w = s.snapshot().unwrap();

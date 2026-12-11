@@ -17714,7 +17714,7 @@
     62,
     "fatal",
     "names",
-    "photo_missing is not a guard of ServiceJob.finish, a generated guard, or a guard of a follower a follow of it drives, written <Type>.<condition>"
+    "photo_missing is not a guard of ServiceJob.finish or a generated guard, each written bare"
    ],
    [
     "service.yaml",
@@ -33815,7 +33815,7 @@
     21,
     "fatal",
     "names",
-    "Thing.a_positive_limit is a guard of Thing.begin, which Thing.finish reaches by a call, a creation or a cascade, so the request is refused as call_refused, with the clause Thing.a_positive_limit"
+    "Thing.a_positive_limit is a guard of Thing.begin, which Thing.finish reaches by a call, a creation, a cascade or a follow, so the request is refused as call_refused, with the clause Thing.a_positive_limit"
    ],
    [
     "things.yaml",
@@ -33855,7 +33855,7 @@
     21,
     "fatal",
     "names",
-    "a_positive_limit is a guard of Thing.begin, which Thing.finish reaches by a call, a creation or a cascade, so the request is refused as call_refused, with the clause Thing.a_positive_limit"
+    "a_positive_limit is a guard of Thing.begin, which Thing.finish reaches by a call, a creation, a cascade or a follow, so the request is refused as call_refused, with the clause Thing.a_positive_limit"
    ],
    [
     "things.yaml",
@@ -33895,7 +33895,7 @@
     21,
     "fatal",
     "names",
-    "Thing.a_positive_limit is a guard of Thing.open_limited, which Thing.spawn reaches by a call, a creation or a cascade, so the request is refused as call_refused, with the clause Thing.a_positive_limit"
+    "Thing.a_positive_limit is a guard of Thing.open_limited, which Thing.spawn reaches by a call, a creation, a cascade or a follow, so the request is refused as call_refused, with the clause Thing.a_positive_limit"
    ],
    [
     "things.yaml",
@@ -33935,7 +33935,7 @@
     21,
     "fatal",
     "names",
-    "Thing.a_positive_limit is a guard of Thing.begin, which Other.go reaches by a call, a creation or a cascade, so the request is refused as call_refused, with the clause Thing.a_positive_limit"
+    "Thing.a_positive_limit is a guard of Thing.begin, which Other.go reaches by a call, a creation, a cascade or a follow, so the request is refused as call_refused, with the clause Thing.a_positive_limit"
    ],
    [
     "things.yaml",
@@ -33975,7 +33975,7 @@
     21,
     "fatal",
     "names",
-    "Piece.piece_ready is not a guard of Other.go, a generated guard, or a guard of a follower a follow of it drives, written <Type>.<condition>"
+    "Piece.piece_ready is not a guard of Other.go or a generated guard, each written bare"
    ],
    [
     "things.yaml",
@@ -34055,7 +34055,7 @@
     21,
     "fatal",
     "names",
-    "piece_ready is a guard of Piece.stop, which Whole.close reaches by a call, a creation or a cascade, so the request is refused as call_refused, with the clause Piece.piece_ready"
+    "piece_ready is a guard of Piece.stop, which Whole.close reaches by a call, a creation, a cascade or a follow, so the request is refused as call_refused, with the clause Piece.piece_ready"
    ],
    [
     "things.yaml",
@@ -34163,7 +34163,7 @@
     21,
     "fatal",
     "names",
-    "Piece.piece_ready is a guard of Piece.stop, which Whole.close reaches by a call, a creation or a cascade, so the request is refused as call_refused, with the clause Piece.piece_ready"
+    "Piece.piece_ready is a guard of Piece.stop, which Whole.close reaches by a call, a creation, a cascade or a follow, so the request is refused as call_refused, with the clause Piece.piece_ready"
    ],
    [
     "things.yaml",
@@ -34203,7 +34203,7 @@
     21,
     "fatal",
     "names",
-    "Bit.bit_ready is a guard of Bit.stop, which Whole.close reaches by a call, a creation or a cascade, so the request is refused as call_refused, with the clause Bit.bit_ready"
+    "Bit.bit_ready is a guard of Bit.stop, which Whole.close reaches by a call, a creation, a cascade or a follow, so the request is refused as call_refused, with the clause Bit.bit_ready"
    ],
    [
     "things.yaml",
@@ -37921,7 +37921,7 @@
    ],
    [
     "holds.examples.yaml",
-    "556976d9a579be9f"
+    "c364356c84c6a0b8"
    ]
   ],
   "previous": {},
@@ -37967,7 +37967,7 @@
   "could_violate": {}
  },
  {
-  "label": "follows_plants: its examples run by the reference runner",
+  "label": "follows_plants: a follower's guard as unsatisfied",
   "files": [
    [
     "hub.yaml",
@@ -37979,7 +37979,44 @@
    ],
    [
     "holds.examples.yaml",
-    "e31941d797e1d892"
+    "911028a32484f0e7"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.examples.yaml",
+    57,
+    "fatal",
+    "names",
+    "Hold.not_blocked is a guard of Hold.release, which Slot.cancel reaches by a call, a creation, a cascade or a follow, so the request is refused as call_refused, with the clause Hold.not_blocked"
+   ],
+   [
+    "hub.yaml",
+    10,
+    "notice",
+    "unbounded_reach",
+    "Slot.shifts's cascade on cancel takes at most 10 of it, and no invariant of Slot holds it to 10: past 10, each is refused over_limit, and an object holding more can never take it; declare one such as count(x in shifts) <= 10 (ADR-0201)"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "follows_plants: a follower's guard as unsatisfied",
+  "files": [
+   [
+    "hub.yaml",
+    "aae64b427bb7fd1b"
+   ],
+   [
+    "holds.yaml",
+    "2f72b537bda09cd4"
+   ],
+   [
+    "holds.examples.yaml",
+    "5be7e1d5066ddbfe"
    ]
   ],
   "previous": {},
@@ -38032,7 +38069,7 @@
   "could_violate": {}
  },
  {
-  "label": "follows_plants: its examples run by the reference runner",
+  "label": "follows_plants: a follower's guard as unsatisfied",
   "files": [
    [
     "hub.yaml",
@@ -38044,7 +38081,7 @@
    ],
    [
     "holds.examples.yaml",
-    "3bf20024a0911f2f"
+    "5b142e6ea5fec6c3"
    ]
   ],
   "previous": {},
@@ -38097,7 +38134,7 @@
   "could_violate": {}
  },
  {
-  "label": "follows_plants: its examples run by the reference runner",
+  "label": "follows_plants: a follower's guard as unsatisfied",
   "files": [
    [
     "hub.yaml",
@@ -38109,7 +38146,7 @@
    ],
    [
     "holds.examples.yaml",
-    "82c7855750209802"
+    "336ebb218113857c"
    ]
   ],
   "previous": {},
@@ -38169,7 +38206,7 @@
   "could_violate": {}
  },
  {
-  "label": "follows_plants: its examples run by the reference runner",
+  "label": "follows_plants: a follower's guard as unsatisfied",
   "files": [
    [
     "hub.yaml",
@@ -38181,7 +38218,7 @@
    ],
    [
     "holds.examples.yaml",
-    "54a7c783b3e52cfb"
+    "852db1d40caeccce"
    ]
   ],
   "previous": {},
@@ -38234,7 +38271,7 @@
   "could_violate": {}
  },
  {
-  "label": "follows_plants: its examples run by the reference runner",
+  "label": "follows_plants: a follower's guard as unsatisfied",
   "files": [
    [
     "hub.yaml",
@@ -38246,7 +38283,7 @@
    ],
    [
     "holds.examples.yaml",
-    "30122a51afd44914"
+    "00d4a2a83b846b33"
    ]
   ],
   "previous": {},
@@ -38263,7 +38300,7 @@
     42,
     "fatal",
     "example",
-    "a_paused_follower_refuses_the_cancel: expected the request to apply, and it is refused as unavailable  unreachable_from_here it is in PAUSED"
+    "a_paused_follower_refuses_the_cancel: expected the request to apply, and it is refused as call_refused  unreachable_from_here follow Hold.slot.release on hold-4: unavailable"
    ],
    [
     "hub.yaml",
@@ -38299,7 +38336,7 @@
   "could_violate": {}
  },
  {
-  "label": "follows_plants: its examples run by the reference runner",
+  "label": "follows_plants: a follower's guard as unsatisfied",
   "files": [
    [
     "hub.yaml",
@@ -38311,7 +38348,7 @@
    ],
    [
     "holds.examples.yaml",
-    "fb2ca674d7b6ee3c"
+    "e6ab8f4b4b3bcdfb"
    ]
   ],
   "previous": {},
@@ -38328,7 +38365,7 @@
     49,
     "fatal",
     "example",
-    "a_blocked_follower_refuses_the_cancel: expected the request to apply, and it is refused as unsatisfied not_blocked dependent"
+    "a_blocked_follower_refuses_the_cancel: expected the request to apply, and it is refused as call_refused Hold.not_blocked dependent follow Hold.slot.release on hold-5: unsatisfied"
    ],
    [
     "hub.yaml",
@@ -38701,6 +38738,114 @@
     0
    ]
   },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "follow_where_plants: a follower none selects past a call",
+  "files": [
+   [
+    "hub.yaml",
+    "6c77ceec06e3b086"
+   ],
+   [
+    "holds.yaml",
+    "9c99760e220fcbe7"
+   ],
+   [
+    "holds.examples.yaml",
+    "fbef33bdef32f986"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.examples.yaml",
+    2,
+    "notice",
+    "coverage",
+    "no example requests 3 transitions of holds as the request under test, which only a setup, a step or an expected cascade takes: Hold.confirm, Hold.pause, Hold.take"
+   ],
+   [
+    "holds.examples.yaml",
+    2,
+    "notice",
+    "coverage",
+    "no example takes 4 transitions of holds, by its request, a step, a setup or a cascade it expects: Hold.kept, Hold.release, Hold.resume, Hold.withdraw"
+   ],
+   [
+    "holds.yaml",
+    13,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ],
+   [
+    "holds.yaml",
+    14,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ]
+  ],
+  "analysed": {
+   "Hold": [
+    0,
+    0
+   ],
+   "Plan": [
+    0,
+    0
+   ],
+   "Slot": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "follow_where_plants: a follower none selects past a call, as unsatisfied",
+  "files": [
+   [
+    "hub.yaml",
+    "6c77ceec06e3b086"
+   ],
+   [
+    "holds.yaml",
+    "9c99760e220fcbe7"
+   ],
+   [
+    "holds.examples.yaml",
+    "f71406847d8e2b10"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "holds.examples.yaml",
+    12,
+    "fatal",
+    "names",
+    "Hold.slot_followed is a guard of Slot.cancel, which Plan.scrap reaches by a call, a creation, a cascade or a follow, so the request is refused as call_refused, with the clause Hold.slot_followed"
+   ],
+   [
+    "holds.yaml",
+    13,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ],
+   [
+    "holds.yaml",
+    14,
+    "notice",
+    "unknown",
+    "Hold.slot's follow selects by what can be unknown, through lapsed (Hold.lapsed is optional), which it never tests; a follower it cannot decide is not selected, and one no clause selects refuses the request"
+   ]
+  ],
+  "analysed": {},
   "forms": {},
   "could_violate": {}
  },

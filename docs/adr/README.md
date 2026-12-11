@@ -301,4 +301,5 @@
 | [0298](0298-the-gates-bounds-are-held-on-their-machine-and-each-release-read-beside-the-one-before.md) | The gates' bounds are held on their machine, and each release is read beside the one before | Decided under the author's direction |
 | [0299](0299-what-the-third-cold-reading-left-open-answered.md) | What the third cold reading left open, answered | Decisions 1–4 and 6 decided under the author's direction; decision 5 decided by the author |
 | [0300](0300-an-erasure-judges-a-proposal-by-the-versions-that-applied-to-it.md) | An erasure judges a proposal by the versions that applied to it | Decided under the author's direction |
+| [0301](0301-a-followers-refusal-names-the-follower.md) | A follower's refusal names the follower | Decided by the author |
 | [0183](0183-production-readiness-the-authors-four-decisions-and-the-services-hardening.md) | Production readiness: the author's four decisions, and the service's hardening | Decisions 1–4 decided by the author; 5–10 built under them; SIGTERM's dependency put to the author |

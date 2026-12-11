@@ -64,19 +64,17 @@ static TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| {
 /// Transitions, each as its type and its name.
 type Pairs = Vec<(String, String)>;
 
-/// The transitions a request of `tn.xn` reaches beyond its own: those its
-/// follows drive, at any depth, whose refusal is the request's own, its
-/// clause qualified; and those past a call, a creation or a cascade, whose
-/// refusal is answered `call_refused` (`DESIGN.md` §5.5, issue #83,
-/// ADR-0299); and whether it reaches a call whose target's type cannot be
-/// known, which may act on any object (issue #125).
-fn beyond(kinds: &Obj, tn: &str, xn: &str) -> (Pairs, Pairs, bool) {
-    let (mut cascaded, mut called, mut blind) = (Vec::new(), Vec::new(), false);
+/// The transitions a request of `tn.xn` reaches beyond its own, by a call, a
+/// creation, a cascade or a follow, at any depth, whose refusal is answered
+/// `call_refused` (`DESIGN.md` §5.5, issue #83, ADR-0299, ADR-0301); and
+/// whether it reaches a call whose target's type cannot be known, which may
+/// act on any object (issue #125).
+fn beyond(kinds: &Obj, tn: &str, xn: &str) -> (Pairs, bool) {
+    let (mut reached, mut blind) = (Vec::new(), false);
     let followed = super::names::followed_by(kinds);
-    let start = (tn.to_string(), xn.to_string(), false);
-    let mut todo = std::collections::VecDeque::from([start.clone()]);
-    let mut seen = BTreeSet::from([start]);
-    while let Some((k, t, past)) = todo.pop_front() {
+    let mut todo = std::collections::VecDeque::from([(tn.to_string(), xn.to_string())]);
+    let mut seen = BTreeSet::new();
+    while let Some((k, t)) = todo.pop_front() {
         let Some(x) = kinds
             .get(&k)
             .and_then(|v| v.get("transitions"))
@@ -84,7 +82,7 @@ fn beyond(kinds: &Obj, tn: &str, xn: &str) -> (Pairs, Pairs, bool) {
         else {
             continue;
         };
-        let mut nexts: Vec<(Option<String>, String, bool)> = Vec::new();
+        let mut nexts: Vec<(Option<String>, String)> = Vec::new();
         for (spec, clauses, _here) in composite_parts(&k, kinds) {
             for c in &clauses {
                 if list(c, "on").iter().any(|o| py_str(o) == t) {
@@ -92,16 +90,13 @@ fn beyond(kinds: &Obj, tn: &str, xn: &str) -> (Pairs, Pairs, bool) {
                     nexts.push((
                         Some(part.trim_end_matches(['[', ']']).to_string()),
                         c.get("transition").map(py_str).unwrap_or_default(),
-                        true,
                     ));
                 }
             }
         }
-        // a follower is driven as a part is, its refusal the request's own
-        // (ADR-0292 decision 2)
         for (fname, ft, _an, _i, _c) in followed.get(&(k.clone(), t.clone())).into_iter().flatten()
         {
-            nexts.push((Some(fname.clone()), ft.clone(), past));
+            nexts.push((Some(fname.clone()), ft.clone()));
         }
         for step in walk(x.get("effect")) {
             if matches!(step.kind, "call" | "create") {
@@ -120,21 +115,21 @@ fn beyond(kinds: &Obj, tn: &str, xn: &str) -> (Pairs, Pairs, bool) {
                 };
                 blind |= target.is_none();
                 let transition = body.get("transition").map(py_str).unwrap_or_default();
-                nexts.push((target, transition, true));
+                nexts.push((target, transition));
             }
         }
-        for (target, transition, past) in nexts {
+        for (target, transition) in nexts {
             let Some(target) = target.filter(|s| !s.is_empty()) else {
                 continue;
             };
-            let n = (target, transition, past);
+            let n = (target, transition);
             if seen.insert(n.clone()) {
-                (if past { &mut called } else { &mut cascaded }).push((n.0.clone(), n.1.clone()));
+                reached.push(n.clone());
                 todo.push_back(n);
             }
         }
     }
-    (cascaded, called, blind)
+    (reached, blind)
 }
 
 /// The states a request of `tn.xn` may leave its object in (`flow-format.md`
@@ -154,16 +149,16 @@ fn left_in(kinds: &Obj, tn: &str, xn: &str, x: &Value) -> BTreeSet<String> {
         "assertion" => targets(x).into_iter().collect(),
         _ => return states,
     };
-    let (cascaded, called, blind) = beyond(kinds, tn, xn);
+    let (reached, blind) = beyond(kinds, tn, xn);
     if blind {
         return states;
     }
-    for (k, y) in cascaded.iter().chain(&called) {
-        let reached = kinds
+    for (k, y) in &reached {
+        let taken = kinds
             .get(k)
             .and_then(|v| v.get("transitions"))
             .and_then(|v| v.get(y));
-        if let Some(y) = reached.filter(|y| kind(y) == "external")
+        if let Some(y) = taken.filter(|y| kind(y) == "external")
             && is_a(tn, k, kinds)
         {
             own.insert(str_or(y, "to", "None"));
@@ -1436,12 +1431,11 @@ fn expect_errors(
                         .iter()
                         .any(|f| re(&format!(r"\b{}\(", regex::escape(f))).is_match(&text))
             };
-            // the refusal names the transition's own guard bare, and a guard of
-            // a follower a follow drives qualified by its type; a guard past a
-            // call, a creation or a cascade refuses the request as
-            // call_refused (issue #83, ADR-0299)
+            // the refusal names the transition's own guard bare; a guard past
+            // a call, a creation, a cascade or a follow refuses the request as
+            // call_refused (issue #83, ADR-0299, ADR-0301)
             let kinds = &c.kinds;
-            let (cascaded, called, _blind) = beyond(kinds, tn, xn);
+            let (reached, _blind) = beyond(kinds, tn, xn);
             let transition = |k: &str, t: &str| {
                 kinds
                     .get(k)
@@ -1485,7 +1479,7 @@ fn expect_errors(
                         format!("{tn}.{cn} declares the remedy {d}, not {remedy}"),
                     ));
                 }
-            } else if !bare && (selected(tn, xn) || cascaded.iter().any(|(k, t)| selected(k, t))) {
+            } else if selected(tn, xn) {
                 if remedy != "dependent" {
                     c.out.push(finding(
                         ext(here, segs!["remedy"]),
@@ -1493,48 +1487,34 @@ fn expect_errors(
                         format!("{clause} is refused with the remedy dependent, not {remedy}"),
                     ));
                 }
-            } else if !bare
-                && cascaded
-                    .iter()
-                    .any(|(k, t)| *k == ct && (guards(k, t) || generated(k, t)))
-            {
-                if let Some(cond) = conds.get(&cn) {
-                    let declared = str_or(cond, "remedy", "None");
-                    if declared != remedy && !asks(Some(cond)) {
-                        c.out.push(finding(
-                            ext(here, segs!["remedy"]),
-                            "names",
-                            format!("{ct}.{cn} declares the remedy {declared}, not {remedy}"),
-                        ));
-                    }
-                }
             } else if !(bare && (GENERATED_GUARDS.contains(&cn.as_str()) || provided.contains(&cn)))
             {
-                let mut by_call: Vec<&(String, String)> = called
+                let past = reached
                     .iter()
-                    .filter(|(k, t)| (bare || *k == ct) && guards(k, t))
-                    .collect();
-                by_call.sort();
-                let mut by_part: Vec<&(String, String)> = cascaded
-                    .iter()
-                    .filter(|(k, t)| bare && guards(k, t))
-                    .collect();
-                by_part.sort();
+                    .filter(|(k, t)| {
+                        if bare {
+                            guards(k, t)
+                        } else {
+                            selected(k, t) || *k == ct && (guards(k, t) || generated(k, t))
+                        }
+                    })
+                    .min();
                 let why = if !bare && ct == tn && obj(x, "guards").contains_key(&cn) {
                     format!(
                         "{clause} is {tn}.{xn}'s own guard, which a refusal names unqualified, as {cn}"
                     )
-                } else if let Some((k, t)) = by_call.first() {
+                } else if let Some((k, t)) = past {
+                    let named = if bare {
+                        format!("{k}.{cn}")
+                    } else {
+                        clause.clone()
+                    };
                     format!(
-                        "{clause} is a guard of {k}.{t}, which {tn}.{xn} reaches by a call, a creation or a cascade, so the request is refused as call_refused, with the clause {k}.{cn}"
-                    )
-                } else if let Some((k, t)) = by_part.first() {
-                    format!(
-                        "{clause} is a guard of {k}.{t}, which a follow of {tn}.{xn} drives, and a refusal names it qualified, as {k}.{cn}"
+                        "{clause} is a guard of {k}.{t}, which {tn}.{xn} reaches by a call, a creation, a cascade or a follow, so the request is refused as call_refused, with the clause {named}"
                     )
                 } else {
                     format!(
-                        "{clause} is not a guard of {tn}.{xn}, a generated guard, or a guard of a follower a follow of it drives, written <Type>.<condition>"
+                        "{clause} is not a guard of {tn}.{xn} or a generated guard, each written bare"
                     )
                 };
                 c.out
@@ -1592,7 +1572,8 @@ fn expect_errors(
                 || (!known
                     && !(cn.ends_with("_provided")
                         || cn.ends_with("_invariant")
-                        || cn.ends_with("_unique")))
+                        || cn.ends_with("_unique")
+                        || cn.ends_with("_followed")))
             {
                 c.out.push(finding(
                     ext(here, segs!["clause"]),

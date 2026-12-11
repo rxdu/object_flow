@@ -971,8 +971,9 @@ def test_followers_are_driven_and_refused_alike(tee):
     hold, each read whole after; a clause's inputs read over the follower;
     no follower, nothing more; a follow past its limit `over_limit`, its loop
     `the follow on Hold.slot`, three final followers passed over and not
-    counted; a paused follower `unavailable` in its own state, and a blocked
-    one `unsatisfied` naming `Hold.not_blocked`, and one whose invariant the
+    counted; a paused or a blocked follower `call_refused`, naming it, its
+    own verdict `unavailable` in its own state or `unsatisfied` naming
+    `Hold.not_blocked` (ADR-0301), and one whose invariant the
     follow breaks with what the request gave `self_serviceable`; a clause's
     input a division by zero left with none `value_in_range`, naming the
     follower (ADR-0293 decision 1); a proposal
@@ -1034,18 +1035,22 @@ def test_followers_are_driven_and_refused_alike(tee):
         assert act(made("Hold", "take", {"slot": c}), "drop")["kind"] == "satisfied"
     applied = act(c, "cancel")
     assert applied["kind"] == "satisfied" and len(applied["events"]) == 3, applied
-    # a follower refusing refuses the request with its own verdict
+    # a follower refusing refuses the request as the follow's call refused,
+    # naming the follower (ADR-0301)
     d = made("Slot", "open", {"label": "E"})
     made("Hold", "take", {"slot": d})
     paused = made("Hold", "take", {"slot": d})
     assert act(paused, "pause")["kind"] == "satisfied"
     v = act(d, "cancel")
-    assert (v["kind"], v["state"]) == ("unavailable", "PAUSED"), v
+    assert (v["kind"], v["step"], v["object_id"], v["verdict"]["kind"], v["verdict"]["state"]) == (
+        "call_refused", "follow Hold.slot.release", paused, "unavailable", "PAUSED"), v
     e = made("Slot", "open", {"label": "F"})
     made("Hold", "take", {"slot": e})
-    made("Hold", "take", {"slot": e, "blocked": True})
+    blocked = made("Hold", "take", {"slot": e, "blocked": True})
     v = act(e, "cancel")
-    assert (v["kind"], v["clause"], v["remedy"]) == ("unsatisfied", "Hold.not_blocked", "dependent"), v
+    assert (v["kind"], v["step"], v["object_id"], v["remedy"]) == (
+        "call_refused", "follow Hold.slot.release", blocked, "dependent"), v
+    assert (v["verdict"]["kind"], v["verdict"]["clause"]) == ("unsatisfied", "Hold.not_blocked"), v
     assert get(e)["state"] == "OPEN"
     # an invariant of the follower its follow breaks, with what the request gave
     g = made("Slot", "open", {"label": "I"})

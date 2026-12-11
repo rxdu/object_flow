@@ -1,0 +1,12 @@
+examples_for: holds
+examples:
+  a_plan_scrapped:
+    description: A plan scrapped.
+    steps:
+      - request: { type: Slot, transition: open, as: a, inputs: { label: A } }
+      - request: { type: Hold, transition: take, as: h1, inputs: { slot: a, lapsed: false } }
+      - request: { object: h1, transition: confirm }
+      - request: { object: h1, transition: pause }
+      - request: { type: Plan, transition: draw, as: plan, inputs: { slot: a } }
+    request: { object: plan, transition: scrap }
+    expect: { verdict: call_refused, clause: Hold.slot_followed, remedy: dependent }

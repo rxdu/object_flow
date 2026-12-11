@@ -3880,10 +3880,8 @@ class Runner:
             try:
                 self.take(ctx, ptype, clause["transition"], p, values, depth + 1)
             except Refused as r:
-                # the follower's own verdict, a guard's clause qualified by its type, as a part's is
-                if r.verdict == "unsatisfied":
-                    r.clause = qualified(r.clause, ptype)
-                raise
+                # a follower's refusal is the follow's call refused, naming the follower (DESIGN.md §5.5, ADR-0301)
+                raise self.call_refused(r, f"follow {fn}.{an}.{clause['transition']}", ptype, p) from None
 
     def erase(self, ctx, o):
         """Its personal attributes made absent, and its observations' personal fields, which the subject's erasure
