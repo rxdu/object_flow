@@ -255,6 +255,8 @@ pub fn name_errors(doc: &Value, library: &Obj) -> Found {
     let values = Values::of(doc);
     let superseded = superseded_types(&library);
     let groups = erasure_groups(&library);
+    let reached = reaching_edges(&library);
+    let taint = written_inputs(&library, &reached);
     for (tn, t) in types(doc) {
         let states = obj(t, "states");
         let attrs = obj(t, "attributes");
@@ -590,6 +592,7 @@ pub fn name_errors(doc: &Value, library: &Obj) -> Found {
             &superseded,
             &groups,
         ));
+        out.extend(metric_argument_errors(&tn, t, &library, &reached, &taint));
         out.extend(override_errors(doc, &tn, t, &library));
         for (mn, m) in obj(t, "metrics") {
             out.extend(metric_errors(&tn, t, mn, m));
@@ -6837,6 +6840,273 @@ fn observation_read_errors(tn: &str, t: &Value) -> Found {
                     hit.into_iter().collect::<Vec<_>>().join(", ")
                 ),
             ));
+        }
+    }
+    out
+}
+
+/// Each way an outcome takes another transition in the same request, by the
+/// transition it takes: a call, a creation or a cascade, from (type,
+/// transition), with the inputs it binds and whether the model's check 61
+/// over the text form reads it already, a creation with no result or a call
+/// naming its target's type. A call whose target's type cannot be known is
+/// left out (`check-flows.py`, `reaching_edges`).
+type Reaching = BTreeMap<(String, String), Vec<(String, String, Value, bool)>>;
+
+/// The inputs of each transition that a call, a creation or a cascade
+/// reaching it binds from a value an outcome earlier in the same request
+/// writes, by the transition.
+type WrittenInputs = BTreeMap<(String, String), BTreeSet<String>>;
+
+static INPUTS_READ: LazyLock<Regex> = LazyLock::new(|| re(r"\binputs\.(\w+)"));
+
+/// The members a transition's outcome writes: each assign step's location,
+/// at any depth.
+fn written_members(library: &Obj, tn: &str, xn: &str) -> BTreeSet<String> {
+    let x = library
+        .get(tn)
+        .and_then(|t| t.get("transitions"))
+        .and_then(|ts| ts.get(xn))
+        .unwrap_or(&super::doc::NULL);
+    walk(x.get("effect"))
+        .iter()
+        .filter(|s| s.kind == "assign")
+        .map(|s| str_or(s.body(), "location", ""))
+        .collect()
+}
+
+/// Whether an expression names one of a type's members, bare or through
+/// `this`.
+fn names_member(expr: &str, members: &BTreeSet<String>) -> bool {
+    members.iter().any(|m| super::data::names_word(expr, m))
+}
+
+/// Each way an outcome takes another transition in the same request
+/// (`Reaching`).
+fn reaching_edges(library: &Obj) -> Reaching {
+    let mut edges = Reaching::new();
+    for (sn, s) in library {
+        for (xn, x) in obj(s, "transitions") {
+            for step in walk(x.get("effect")) {
+                let body = step.body();
+                match step.kind {
+                    "call" => {
+                        let env = binders(library, sn, x, &step.path);
+                        let Some(target) = call_target(library, s, sn, x, body, &env) else {
+                            continue;
+                        };
+                        let named = squash(&body.get("target").map(py_str).unwrap_or_default());
+                        let last = named.rsplit('.').next().unwrap_or(&named).to_string();
+                        let textual = library.contains_key(&named) || library.contains_key(&last);
+                        edges
+                            .entry((target, str_or(body, "transition", "")))
+                            .or_default()
+                            .push((
+                                sn.clone(),
+                                xn.clone(),
+                                body.get("inputs").cloned().unwrap_or(Value::Null),
+                                textual,
+                            ));
+                    }
+                    "create" => {
+                        let textual = body
+                            .get("result")
+                            .filter(|r| super::doc::truthy(Some(r)))
+                            .is_none();
+                        edges
+                            .entry((str_or(body, "type", ""), str_or(body, "transition", "")))
+                            .or_default()
+                            .push((
+                                sn.clone(),
+                                xn.clone(),
+                                body.get("inputs").cloned().unwrap_or(Value::Null),
+                                textual,
+                            ));
+                    }
+                    _ => {}
+                }
+            }
+            for (spec, clauses, _here) in composite_parts(sn, library) {
+                let part = spec
+                    .get("reference")
+                    .map(py_str)
+                    .unwrap_or_default()
+                    .trim_end_matches(['[', ']'])
+                    .to_string();
+                for cl in &clauses {
+                    if list(cl, "on").iter().any(|o| py_str(o) == *xn) {
+                        edges
+                            .entry((part.clone(), str_or(cl, "transition", "")))
+                            .or_default()
+                            .push((
+                                sn.clone(),
+                                xn.clone(),
+                                cl.get("inputs").cloned().unwrap_or(Value::Null),
+                                false,
+                            ));
+                    }
+                }
+            }
+        }
+    }
+    edges
+}
+
+/// The inputs of each transition a call, a creation or a cascade reaching it
+/// binds from a member the reaching transition's outcome sets, or from an
+/// input of its own so bound, at any depth (the model's check 61, ADR-0299).
+fn written_inputs(library: &Obj, edges: &Reaching) -> WrittenInputs {
+    let mut taint = WrittenInputs::new();
+    loop {
+        let mut changed = false;
+        for (to, es) in edges {
+            for (sn, sxn, binds, _textual) in es {
+                let wrote = written_members(library, sn, sxn);
+                let upstream = taint
+                    .get(&(sn.clone(), sxn.clone()))
+                    .cloned()
+                    .unwrap_or_default();
+                let have = taint.entry(to.clone()).or_default();
+                for (k, e) in as_obj(binds) {
+                    let e = py_str(e);
+                    if !have.contains(k)
+                        && (names_member(&e, &wrote)
+                            || INPUTS_READ
+                                .captures_iter(&e)
+                                .any(|c| upstream.contains(&c[1])))
+                    {
+                        have.insert(k.clone());
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            return taint;
+        }
+    }
+}
+
+/// Every node of a parsed expression, the expression's own first.
+fn subtrees(e: &Expr) -> Vec<&Expr> {
+    let mut out = vec![e];
+    for c in e.children() {
+        out.extend(subtrees(c));
+    }
+    out
+}
+
+/// A metric reference in a guard whose argument reads a value an outcome
+/// applied earlier in the same request writes, beyond what the model's
+/// check 61 over the text form finds: an input bound so through any call,
+/// creation or cascade at any depth, and a member of a reference's object
+/// that a caller's or a whole's outcome, at any depth, writes (ADR-0299).
+fn metric_argument_errors(
+    tn: &str,
+    t: &Value,
+    library: &Obj,
+    edges: &Reaching,
+    taint: &WrittenInputs,
+) -> Found {
+    let mut out = Found::new();
+    let conds = obj(t, "conditions");
+    let refs: BTreeMap<String, String> = obj(t, "attributes")
+        .iter()
+        .filter_map(|(a, s)| {
+            let r = s.get("reference").map(py_str).unwrap_or_default();
+            (!r.is_empty() && !r.ends_with("[]")).then(|| (a.clone(), r))
+        })
+        .collect();
+    for (xn, x) in obj(t, "transitions") {
+        let mut inputs: BTreeSet<String> = BTreeSet::new();
+        let mut members: BTreeSet<(String, String)> = BTreeSet::new();
+        for g in obj(x, "guards").keys() {
+            let text = conds
+                .get(g)
+                .and_then(|c| c.get("expression"))
+                .map(py_str)
+                .unwrap_or_default();
+            if !text.contains("metric(") {
+                continue;
+            }
+            let Ok(tree) = parse(&text) else {
+                continue;
+            };
+            for node in subtrees(&tree) {
+                let Expr::Metric { binds, .. } = node else {
+                    continue;
+                };
+                for (_, e) in binds {
+                    for n in subtrees(e) {
+                        let Expr::Path(base, m) = n else {
+                            continue;
+                        };
+                        match base.as_ref() {
+                            Expr::Name(i) if i == "inputs" => {
+                                inputs.insert(m.clone());
+                            }
+                            Expr::Name(r) if refs.contains_key(r) => {
+                                members.insert((r.clone(), m.clone()));
+                            }
+                            Expr::Path(this, r)
+                                if matches!(this.as_ref(), Expr::Name(w) if w == "this")
+                                    && refs.contains_key(r) =>
+                            {
+                                members.insert((r.clone(), m.clone()));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        let at = (tn.to_string(), xn.clone());
+        let into = edges.get(&at).map(Vec::as_slice).unwrap_or_default();
+        let none = BTreeSet::new();
+        for k in inputs.intersection(taint.get(&at).unwrap_or(&none)) {
+            // the text form's check 61 finds one bound from the caller's own
+            // member by a creation or a named call
+            let found_already = into.iter().any(|(sn, sxn, binds, textual)| {
+                *textual
+                    && binds.get(k).is_some_and(|e| {
+                        names_member(&py_str(e), &written_members(library, sn, sxn))
+                    })
+            });
+            if found_already {
+                continue;
+            }
+            out.push(finding(
+                segs!["types", tn, "transitions", xn],
+                "check 61",
+                format!(
+                    "{tn}.{xn}'s metric guard reads its input '{k}', which a call, a creation or a cascade reaching it binds from a value an outcome earlier in the same request writes (ADR-0299)"
+                ),
+            ));
+        }
+        // every transition whose outcome runs before this one's guards in
+        // some request
+        let mut ancestors: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut todo = vec![at.clone()];
+        while let Some(next) = todo.pop() {
+            for (sn, sxn, _, _) in edges.get(&next).into_iter().flatten() {
+                if ancestors.insert((sn.clone(), sxn.clone())) {
+                    todo.push((sn.clone(), sxn.clone()));
+                }
+            }
+        }
+        for (r, m) in &members {
+            let writer = ancestors.iter().find(|(sn, sxn)| {
+                Some(sn) == refs.get(r) && written_members(library, sn, sxn).contains(m)
+            });
+            if let Some((sn, sxn)) = writer {
+                out.push(finding(
+                    segs!["types", tn, "transitions", xn],
+                    "check 61",
+                    format!(
+                        "{tn}.{xn}'s metric guard reads {r}.{m}, which {sn}.{sxn}'s outcome writes before a call, a creation or a cascade reaches it (ADR-0299)"
+                    ),
+                ));
+            }
         }
     }
     out

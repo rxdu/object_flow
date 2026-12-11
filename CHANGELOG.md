@@ -6,6 +6,7 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ### Changed, and may refuse what 0.34.0 accepted
 
+- Check 61 refuses a metric guard's argument that reads a value an earlier outcome of the same request writes in each of its forms: an input a call, a creation or a cascade binds so, at any depth, and a member of a reference's object such an outcome writes, where both checkers found only an input a creation bound from the caller's own member. It no longer refuses an evaluator's argument, which the request resolves as it attempts it (D731).
 - A standing admission covers its invariant only while a publish leaves the invariant unchanged, its expression compared parsed: a version changing it discharges the admission and holds the violation a decision again, which an `admit` resolves, where the admission covered any invariant of its name (D740).
 - A part a cascade drives that refuses gives `call_refused`, its `step` `cascade <attribute>.<transition>`, its `object_id` the part and its `verdict` the part's own, as a refused call does, where the request gave the part's verdict and named no part. An example expecting a cascaded part's guard as `unsatisfied` is refused at step 3 and expects `call_refused` instead; a follower still refuses with its own verdict (D737).
 - An effect may not bind a name, by a `create`'s `result` or a loop's `item`, while an earlier binding of it is in scope: the core took the later binding, so `supersede: n` named the second object (D738).

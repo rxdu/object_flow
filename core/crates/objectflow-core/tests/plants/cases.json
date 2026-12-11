@@ -44280,6 +44280,158 @@
   }
  },
  {
+  "label": "metric_argument_plants",
+  "files": [
+   [
+    "shop.yaml",
+    "8502603263901944"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "shop.yaml",
+    8,
+    "notice",
+    "unwritten",
+    "Order.code is optional and nothing writes it: no transition takes it as an input or sets it, and no migration backfills it, so it is always absent"
+   ],
+   [
+    "shop.yaml",
+    10,
+    "notice",
+    "unbounded_reach",
+    "Order.lines's cascade on close takes at most 100 of it, and no invariant of Order holds it to 100: past 100, each is refused over_limit, and an object holding more can never take it; declare one such as count(x in lines) <= 100 (ADR-0201)"
+   ],
+   [
+    "shop.yaml",
+    24,
+    "notice",
+    "unwritten",
+    "Line.note is optional and nothing writes it: no transition takes it as an input or sets it, and no migration backfills it, so it is always absent"
+   ],
+   [
+    "shop.yaml",
+    33,
+    "notice",
+    "unknown",
+    "calm can be unknown when hold is requested, through inputs.s (the input s is optional), which it never tests with `is null`; a deny guard that is unknown refuses"
+   ]
+  ],
+  "analysed": {
+   "Line": [
+    0,
+    1
+   ],
+   "Order": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "metric_argument_plants: an input a cascade binds from what the whole's outcome wrote",
+  "files": [
+   [
+    "shop.yaml",
+    "7d130e27d2580411"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "shop.yaml",
+    8,
+    "notice",
+    "unwritten",
+    "Order.code is optional and nothing writes it: no transition takes it as an input or sets it, and no migration backfills it, so it is always absent"
+   ],
+   [
+    "shop.yaml",
+    10,
+    "notice",
+    "unbounded_reach",
+    "Order.lines's cascade on close takes at most 100 of it, and no invariant of Order holds it to 100: past 100, each is refused over_limit, and an object holding more can never take it; declare one such as count(x in lines) <= 100 (ADR-0201)"
+   ],
+   [
+    "shop.yaml",
+    24,
+    "notice",
+    "unwritten",
+    "Line.note is optional and nothing writes it: no transition takes it as an input or sets it, and no migration backfills it, so it is always absent"
+   ],
+   [
+    "shop.yaml",
+    33,
+    "fatal",
+    "check 61",
+    "Line.hold's metric guard reads its input 's', which a call, a creation or a cascade reaching it binds from a value an outcome earlier in the same request writes (ADR-0299)"
+   ],
+   [
+    "shop.yaml",
+    33,
+    "notice",
+    "unknown",
+    "calm can be unknown when hold is requested, through inputs.s (the input s is optional), which it never tests with `is null`; a deny guard that is unknown refuses"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "metric_argument_plants: a member of the whole its outcome wrote, read through the part's reference",
+  "files": [
+   [
+    "shop.yaml",
+    "cd309131de38a626"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "shop.yaml",
+    8,
+    "notice",
+    "unwritten",
+    "Order.code is optional and nothing writes it: no transition takes it as an input or sets it, and no migration backfills it, so it is always absent"
+   ],
+   [
+    "shop.yaml",
+    10,
+    "notice",
+    "unbounded_reach",
+    "Order.lines's cascade on close takes at most 100 of it, and no invariant of Order holds it to 100: past 100, each is refused over_limit, and an object holding more can never take it; declare one such as count(x in lines) <= 100 (ADR-0201)"
+   ],
+   [
+    "shop.yaml",
+    24,
+    "notice",
+    "unwritten",
+    "Line.note is optional and nothing writes it: no transition takes it as an input or sets it, and no migration backfills it, so it is always absent"
+   ],
+   [
+    "shop.yaml",
+    33,
+    "fatal",
+    "check 61",
+    "Line.hold's metric guard reads order.status, which Order.close's outcome writes before a call, a creation or a cascade reaches it (ADR-0299)"
+   ],
+   [
+    "shop.yaml",
+    33,
+    "notice",
+    "unknown",
+    "calm can be unknown when hold is requested, through order.status (Order.status is optional), which it never tests with `is null`; a deny guard that is unknown refuses"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
   "label": "run",
   "files": [
    [
@@ -65720,6 +65872,60 @@
   "could_violate": {}
  },
  {
+  "label": "syntax_plants",
+  "files": [
+   [
+    "plant.yaml",
+    "adaee441c027dee6"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "plant.yaml",
+    25,
+    "notice",
+    "unwritten",
+    "Crew.label is optional and nothing writes it: no transition takes it as an input or sets it, and no migration backfills it, so it is always absent"
+   ]
+  ],
+  "analysed": {
+   "Crew": [
+    0,
+    2
+   ],
+   "Job": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "syntax_plants",
+  "files": [
+   [
+    "plant.yaml",
+    "f774f8447984564e"
+   ]
+  ],
+  "previous": {},
+  "findings": [],
+  "analysed": {
+   "Crew": [
+    0,
+    1
+   ],
+   "Job": [
+    0,
+    0
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
   "label": "syntax_plants: a creation that never writes a required attribute",
   "files": [
    [
@@ -66942,11 +67148,11 @@
   "could_violate": {}
  },
  {
-  "label": "syntax_plants: a create binding an argument from what its outcome writes, read by an evaluator guard",
+  "label": "syntax_plants: a create binding an argument from what its outcome writes, read by a metric guard",
   "files": [
    [
     "plant.yaml",
-    "f774f8447984564e"
+    "e7a8fc64cafee43b"
    ]
   ],
   "previous": {},
@@ -66956,7 +67162,14 @@
     19,
     "fatal",
     "check 61",
-    "Job.prep binds Crew.start's 'n' from a value its outcome writes, which an evaluator or metric guard reads"
+    "Job.prep binds Crew.start's 'n' from a value its outcome writes, which a metric guard reads"
+   ],
+   [
+    "plant.yaml",
+    25,
+    "notice",
+    "unwritten",
+    "Crew.label is optional and nothing writes it: no transition takes it as an input or sets it, and no migration backfills it, so it is always absent"
    ]
   ],
   "analysed": {},

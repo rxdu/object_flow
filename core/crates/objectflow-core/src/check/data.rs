@@ -323,14 +323,13 @@ static METRIC_REF: LazyLock<Regex> = LazyLock::new(|| re(r"\bmetric\(\s*(\w+)\s*
 static TIME_IN: LazyLock<Regex> = LazyLock::new(|| re(r"\btime_in\(\s*(\w+)\s*\)"));
 static ENTERED_AT: LazyLock<Regex> = LazyLock::new(|| re(r"\bentered_at\(\s*(\w+)\s*\)"));
 static BOUND: LazyLock<Regex> = LazyLock::new(|| re(r"(\w+)\s*:="));
-static EVALUATOR_ARGS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(\w+)\.\w+\(([^)]*)\)"));
 static METRIC_ARGS: LazyLock<Regex> = LazyLock::new(|| re(r"\bmetric\(([^)]*)\)"));
 static OBSERVE: LazyLock<Regex> = LazyLock::new(|| re(r"\bobserve\b"));
 static FLAG: LazyLock<Regex> = LazyLock::new(|| re(r"\bflag\b"));
 
 /// Whether a text has `(?<![\w.])(?:this\.)?<name>\b`: the name read as a
 /// member, bare or through `this`.
-fn names_word(text: &str, name: &str) -> bool {
+pub(crate) fn names_word(text: &str, name: &str) -> bool {
     let chars: Vec<char> = text.chars().collect();
     let want: Vec<char> = name.chars().collect();
     (0..chars.len()).any(|i| {
@@ -413,10 +412,6 @@ pub fn checks(docs: &[Value], all: &[Decl], world: &BTreeMap<&str, &Decl>, out: 
     let values: BTreeSet<String> = docs
         .iter()
         .flat_map(|d| super::doc::keys(d, "values"))
-        .collect();
-    let evaluators: BTreeSet<String> = docs
-        .iter()
-        .flat_map(|d| obj(d, "evaluators").keys().cloned().collect::<Vec<_>>())
         .collect();
     let kind_names: BTreeSet<&str> = kinds.iter().map(|k| k.name.as_str()).collect();
     // 17: a declared attribute's or field's decimal holds 1 to 18 digits
@@ -879,7 +874,7 @@ pub fn checks(docs: &[Value], all: &[Decl], world: &BTreeMap<&str, &Decl>, out: 
                     }
                 }
             }
-            argument_from_written(d, t, world, &evaluators, out);
+            argument_from_written(d, t, world, out);
         }
     }
     // 58: an observation kind's bound
@@ -1075,12 +1070,12 @@ fn windowed(m: &MetricD, by: &BTreeMap<&str, &MetricD>, seen: &mut Vec<String>) 
 }
 
 /// Check 61: a call or create binding an argument from what its own outcome
-/// writes, which an evaluator or metric guard of the callee reads.
+/// writes, which a metric guard of the callee reads; an evaluator's, which
+/// the attempt resolves, may (ADR-0299).
 fn argument_from_written(
     d: &Decl,
     t: &super::model::TransD,
     world: &BTreeMap<&str, &Decl>,
-    evaluators: &BTreeSet<String>,
     out: &mut Vec<Found4>,
 ) {
     let steps = walk(t.x.get("effect"));
@@ -1135,20 +1130,16 @@ fn argument_from_written(
             }
             let read_input = re(&format!(r"\binputs\.{}\b", regex::escape(an)));
             let hit = reqs.iter().any(|r| {
-                let mut args: Vec<String> = EVALUATOR_ARGS
+                METRIC_ARGS
                     .captures_iter(r)
-                    .filter(|c| evaluators.contains(&c[1]))
-                    .map(|c| c[2].to_string())
-                    .collect();
-                args.extend(METRIC_ARGS.captures_iter(r).map(|c| c[1].to_string()));
-                args.iter().any(|a| read_input.is_match(a))
+                    .any(|c| read_input.is_match(&c[1]))
             });
             if hit {
                 add(
                     out,
                     61,
                     format!(
-                        "{}.{} binds {target}.{tn2}'s '{an}' from a value its outcome writes, which an evaluator or metric guard reads",
+                        "{}.{} binds {target}.{tn2}'s '{an}' from a value its outcome writes, which a metric guard reads",
                         d.name, t.name
                     ),
                     t.module,

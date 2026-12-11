@@ -3284,6 +3284,8 @@ def name_errors(doc, library=None, ordered=True):
     library = dict(library or {})
     library.update(dict(types(doc)))
     groups = erasure_groups(library)
+    reached = reaching_edges(library)
+    taint = written_inputs(library, reached)
     out = (order_errors(doc) if ordered else []) + reserved_name_errors(doc) + relationship_errors(doc, library) + combined_errors(doc) \
         + follows_errors(doc, library) + cascade_cycle_errors(doc, library) + clock_errors(doc, library) \
         + personal_errors(doc, library) \
@@ -3423,7 +3425,7 @@ def name_errors(doc, library=None, ordered=True):
         out += conditional_step_errors(tn, t)
         out += (read_errors(tn, t, set(doc.get("categories") or []) | BUILT_IN_CATEGORIES | evaluator_names(doc))
                 + indexed_errors(tn, t, library) + scan_errors(tn, t, library) + observation_read_errors(tn, t) + binder_errors(tn, t) + identifier_errors(doc, tn, t, library) + evaluator_errors(doc, tn, t)
-                + supersession_errors(doc, tn, t, library, groups))
+                + supersession_errors(doc, tn, t, library, groups) + metric_argument_errors(tn, t, library, reached, taint))
         out += override_errors(doc, tn, t, library)
         for mn, m in (t.get("metrics") or {}).items():
             out += metric_errors(tn, t, mn, m)
@@ -5005,6 +5007,142 @@ def observation_read_errors(tn, t):
                                                               "a recorded fact matters to the flow only through a guard, so no "
                                                               "invariant reads one"))
     return out
+
+
+def written_members(x):
+    """The members a transition's outcome writes: each assign step's location, at any depth."""
+    return {st["assign"]["location"] for st, kind, _p, _d in walk(x.get("effect")) if kind == "assign"}
+
+
+def names_member(expr, members):
+    """Whether an expression names one of a type's members, bare or through `this`."""
+    return any(re.search(rf"(?<![\w.])(?:this\.)?{re.escape(m)}\b", expr) for m in members)
+
+
+def reaching_edges(library):
+    """Each way an outcome takes another transition in the same request, by the transition it takes, (type,
+    transition): a call, a creation or a cascade, from (type, transition), with the inputs it binds and whether the
+    model's check 61 over the text form reads it already, a creation with no result or a call naming its target's
+    type (check-syntax-doc.py). A call whose target's type cannot be known is left out."""
+    edges = {}
+    for sn, s in sorted(library.items()):
+        for xn, x in (s.get("transitions") or {}).items():
+            for st, kind, path, _d in walk(x.get("effect")):
+                if kind == "call":
+                    c = st["call"]
+                    target = call_target(library, s, sn, x, c, binders(library, sn, x, path))
+                    if target is None:
+                        continue
+                    named = " ".join(str(c.get("target", "")).split())
+                    textual = named in library or named.split(".")[-1] in library
+                    edges.setdefault((target, c.get("transition")), []).append(
+                        (sn, xn, "call", c.get("inputs") or {}, textual))
+                elif kind == "create":
+                    c = st["create"]
+                    edges.setdefault((c.get("type"), c.get("transition")), []).append(
+                        (sn, xn, "create", c.get("inputs") or {}, not c.get("result")))
+            for spec, clauses, _here in composite_parts(sn, library):
+                part = str(spec.get("reference", "")).rstrip("[]")
+                for cl in clauses:
+                    if xn in (cl.get("on") or []):
+                        edges.setdefault((part, cl.get("transition")), []).append(
+                            (sn, xn, "cascade", cl.get("inputs") or {}, False))
+    return edges
+
+
+def written_inputs(library, edges):
+    """The inputs of each transition that a call, a creation or a cascade reaching it binds from a value an outcome
+    earlier in the same request writes: a member the reaching transition's outcome sets, or an input of its own so
+    bound, at any depth (the model's check 61, ADR-0299)."""
+    taint, changed = {}, True
+    while changed:
+        changed = False
+        for to, es in sorted(edges.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]))):
+            have = taint.setdefault(to, set())
+            for sn, sxn, _kind, binds, _textual in es:
+                wrote = written_members((library[sn].get("transitions") or {})[sxn])
+                upstream = taint.get((sn, sxn), set())
+                for k, e in binds.items():
+                    e = str(e)
+                    if k not in have and (names_member(e, wrote)
+                                          or any(j in upstream for j in re.findall(r"\binputs\.(\w+)", e))):
+                        have.add(k)
+                        changed = True
+    return taint
+
+
+def metric_argument_errors(tn, t, library, edges, taint):
+    """A metric reference in a guard whose argument reads a value an outcome applied earlier in the same request
+    writes, beyond what the model's check 61 over the text form finds, a creation's or a named call's argument bound
+    from the caller's own member: an input bound so through any call, creation or cascade at any depth, and a member
+    of a reference's object that a caller's or a whole's outcome, at any depth, writes (the model's check 61,
+    ADR-0299). A transition's own writes, which follow its guards, are not such a value."""
+    out = []
+    conds = t.get("conditions") or {}
+    attrs = t.get("attributes") or {}
+    refs = {a: str(s.get("reference", "")) for a, s in attrs.items()
+            if s.get("reference") and not str(s.get("reference")).endswith("[]")}
+    for xn, x in (t.get("transitions") or {}).items():
+        inputs, members = set(), set()
+        for g in (x.get("guards") or {}):
+            text = str((conds.get(g) or {}).get("expression", ""))
+            if "metric(" not in text:
+                continue
+            try:
+                tree = flowexpr.parse(text)
+            except flowexpr.ParseError:
+                continue
+            for node in subtrees(tree):
+                if node[0] != "metric":
+                    continue
+                for _d, e in node[2]:
+                    for n in subtrees(e):
+                        if n[0] == "path" and n[1] == ("name", "inputs"):
+                            inputs.add(n[2])
+                        elif n[0] == "path" and n[1][0] == "name" and n[1][1] in refs:
+                            members.add((n[1][1], n[2]))
+                        elif (n[0] == "path" and n[1][0] == "path" and n[1][1] == ("name", "this")
+                              and n[1][2] in refs):
+                            members.add((n[1][2], n[2]))
+        into = edges.get((tn, xn), [])
+        for k in sorted(inputs & taint.get((tn, xn), set())):
+            # the text form's check 61 finds one bound from the caller's own member by a creation or a named call
+            if any(textual and k in binds and names_member(str(binds[k]), written_members(
+                    (library[sn].get("transitions") or {})[sxn])) for sn, sxn, _kind, binds, textual in into):
+                continue
+            out.append((("types", tn, "transitions", xn), "check 61",
+                        f"{tn}.{xn}'s metric guard reads its input '{k}', which a call, a creation or a cascade "
+                        "reaching it binds from a value an outcome earlier in the same request writes (ADR-0299)"))
+        # every transition whose outcome runs before this one's guards in some request
+        ancestors, todo = set(), [(tn, xn)]
+        while todo:
+            for sn, sxn, _kind, _binds, _textual in edges.get(todo.pop(), []):
+                if (sn, sxn) not in ancestors:
+                    ancestors.add((sn, sxn))
+                    todo.append((sn, sxn))
+        for r, m in sorted(members):
+            writer = next((f"{sn}.{sxn}" for sn, sxn in sorted(ancestors) if sn == refs[r]
+                           and m in written_members((library[sn].get("transitions") or {})[sxn])), None)
+            if writer:
+                out.append((("types", tn, "transitions", xn), "check 61",
+                            f"{tn}.{xn}'s metric guard reads {r}.{m}, which {writer}'s outcome writes before a call, a "
+                            "creation or a cascade reaches it (ADR-0299)"))
+    return out
+
+
+def subtrees(node):
+    """A parsed expression's node and every node beneath it."""
+    yield node
+    for part in node[1:]:
+        if isinstance(part, tuple) and part and isinstance(part[0], str):
+            yield from subtrees(part)
+        elif isinstance(part, list):
+            for item in part:
+                if isinstance(item, tuple) and item and isinstance(item[0], str) and len(item) == 2 \
+                        and isinstance(item[1], tuple):
+                    yield from subtrees(item[1])     # a metric's binding, (dimension, expression)
+                elif isinstance(item, tuple) and item and isinstance(item[0], str):
+                    yield from subtrees(item)
 
 
 BINDER_RESERVED = {"state", "inputs", "actor", "this", "now", "referrers", "this_event", "id", "open", "created_at",
@@ -9465,6 +9603,71 @@ SYNTAX_CREW = (
     '      stop:  { kind: external, from: [UP], to: DOWN }\n'
 )
 
+METRIC_CASCADE = (
+    'module: shop\n'
+    'categories: [live, closed]\n'
+    'types:\n'
+    '  Order:\n'
+    '    description: An order.\n'
+    '    tracking: record\n'
+    '    attributes:\n'
+    '      code: { type: string, optional: true }\n'
+    '      status: { type: string, optional: true }\n'
+    '      lines: { reference: "Line[]", opposite: order, aggregation: composite, survives: [finish], cascade: [ { on: [close], transition: hold, inputs: { s: code }, limit: 100 } ] }\n'
+    '    states:\n'
+    '      OPEN: { category: live }\n'
+    '      DONE: { category: closed, final: true }\n'
+    '    transitions:\n'
+    '      open:     { kind: initial, to: OPEN }\n'
+    '      add_line: { kind: internal, from: [OPEN], effect: [ { create: { type: Line, transition: start, inputs: { order: this } } } ] }\n'
+    '      finish:   { kind: external, from: [OPEN], to: DONE }\n'
+    '      close:    { kind: internal, from: [OPEN], effect: [ { assign: { location: status, expr: \'"closing"\' } } ] }\n'
+    '  Line:\n'
+    '    description: A line of an order.\n'
+    '    tracking: record\n'
+    '    attributes:\n'
+    '      order: { reference: Order, opposite: lines }\n'
+    '      note:  { type: string, optional: true }\n'
+    '    states:\n'
+    '      ACTIVE: { category: live }\n'
+    '      GONE:   { category: closed, final: true }\n'
+    '    conditions:\n'
+    '      calm: { description: Few lines share the note., expression: "metric(lines, note := inputs.s) < 5", remedy: dependent }\n'
+    '    transitions:\n'
+    '      start: { kind: initial, to: ACTIVE, required_inputs: [order], only_via: [Order.add_line] }\n'
+    '      drop:  { kind: external, from: [ACTIVE], to: GONE }\n'
+    '      hold:  { kind: internal, from: [ACTIVE], inputs: { s: { type: string, optional: true } }, only_via: [Order.close], guards: { calm: deny } }\n'
+    '    metrics:\n'
+    '      lines:\n'
+    '        description: Lines by note.\n'
+    '        source: objects\n'
+    '        item: l\n'
+    '        dimensions:\n'
+    '          note: l.note\n'
+    '        expression: count()\n'
+)
+
+
+def metric_argument_plants():
+    """Check 61 reads every form of a metric argument a request wrote before the guard (ADR-0299): an order's close
+    writes its status and cascades to its lines' hold, whose metric guard reads, refused, an input the cascade binds
+    from that status, and the order's status through the line's reference; bound from a member the close does not
+    write, it is clean."""
+    def p(text, old, new):
+        assert text.count(old) == 1, old
+        return text.replace(old, new, 1)
+    ok = not check([("shop.yaml", METRIC_CASCADE)])[0]
+    for name, text in (("an input a cascade binds from what the whole's outcome wrote",
+                        p(METRIC_CASCADE, "inputs: { s: code }", "inputs: { s: status }")),
+                       ("a member of the whole its outcome wrote, read through the part's reference",
+                        p(METRIC_CASCADE, "note := inputs.s", "note := order.status"))):
+        found, _notes = check([("shop.yaml", text)])
+        hit = [x[3] for x in found] == ["check 61"]
+        ok &= hit
+        print(f"  a metric argument, {name}: {'refused by check 61' if hit else 'NOT: ' + str(found)}")
+    return ok
+
+
 def syntax_plants():
     """A YAML plant for each of the sixty-four checks the text checker enforces and step 3 does not, so each
     reaches step 4 from a flow description; the core's checker is held to them (ADR-0156 decision 4,
@@ -9474,6 +9677,18 @@ def syntax_plants():
         return text.replace(old, new, 1)
     MINI, PARTS, PAIR, METRIC, ASSIGN, CREW = (SYNTAX_MINI, SYNTAX_PARTS, SYNTAX_PAIR, SYNTAX_METRIC, SYNTAX_ASSIGN,
                                                SYNTAX_CREW)
+    # the crew's start guarded by a metric too, which reads the input its creation binds (check 61, ADR-0299)
+    METRIC_CREW = p(p(p(p(CREW,
+        "      safe: { description: The service says it is safe., expression: risk.ok(inputs.n), remedy: dependent }\n",
+        "      safe: { description: The service says it is safe., expression: risk.ok(inputs.n), remedy: dependent }\n"
+        "      few: { description: Few crews share the label., expression: \"metric(crews, label := inputs.n) < 3\", remedy: dependent }\n"),
+        "      start: { kind: initial, to: UP, inputs: { n: { type: string } }, guards: { safe: deny } }\n",
+        "      start: { kind: initial, to: UP, inputs: { n: { type: string } }, guards: { safe: deny, few: deny } }\n"),
+        "    description: A crew.\n    tracking: record\n",
+        "    description: A crew.\n    tracking: record\n    attributes:\n      label: { type: string, optional: true }\n"),
+        "      stop:  { kind: external, from: [UP], to: DOWN }\n",
+        "      stop:  { kind: external, from: [UP], to: DOWN }\n    metrics:\n      crews:\n        description: Crews by label.\n"
+        "        source: objects\n        item: c\n        dimensions:\n          label: c.label\n        expression: count()\n")
     FINISH = "      finish: { kind: external, from: [OPEN], to: DONE, guards: { titled: deny } }\n"
     OPEN = "      open:   { kind: initial, to: OPEN, required_inputs: [title], optional_inputs: [note] }\n"
     NOTE = "      note:  { type: string, optional: true }\n"
@@ -9583,14 +9798,17 @@ def syntax_plants():
          p(p(ASSIGN, AGENT, "      agent: { reference: Agent, optional: true, assignee: true, opposite: ticket }\n"), LOGIN,
            LOGIN + "      ticket: { reference: Ticket, optional: true, opposite: agent, stored: true }\n")),
         ("an assignee to a type marking no actor identity", "check 59", p(ASSIGN, LOGIN, "      login: { type: identity }\n")),
-        ("a create binding an argument from what its outcome writes, read by an evaluator guard", "check 61",
-         p(CREW, "inputs: { n: inputs.n }", "inputs: { n: note }")),
+        ("a create binding an argument from what its outcome writes, read by a metric guard", "check 61",
+         p(METRIC_CREW, "inputs: { n: inputs.n }", "inputs: { n: note }")),
     ]
     ok = True
     # a creation naming its result reaches its only-via child as a bare one does (check 13, D551)
     named = p(PARTS, "inputs: { order: this } } }", "inputs: { order: this }, result: made } }")
     for base, text in (("the plants' modules", MINI), ("parts", PARTS), ("parts whose creation names its result", named), ("a pair", PAIR),
-                       ("a metric", METRIC), ("an assignee", ASSIGN), ("an evaluator", CREW)):
+                       ("a metric", METRIC), ("an assignee", ASSIGN), ("an evaluator", CREW),
+                       ("a metric guard", METRIC_CREW),
+                       # an evaluator's argument may read what the request wrote, which the attempt resolves (ADR-0299)
+                       ("an evaluator reading what its caller's outcome wrote", p(CREW, "inputs: { n: inputs.n }", "inputs: { n: note }"))):
         found, _notes = check([("plant.yaml", text)])
         ok &= not found
         if found:
@@ -16194,6 +16412,7 @@ def main():
     ok &= range_plant(people)
     ok &= erasure_plants(people)
     ok &= binder_more_plants(people)
+    ok &= metric_argument_plants()
     ok &= migration_more_plants(people)
     ok &= backfill_member_plants(people)
     ok &= hop_plants(people)

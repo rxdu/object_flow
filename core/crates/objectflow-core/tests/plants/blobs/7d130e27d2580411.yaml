@@ -1,0 +1,41 @@
+module: shop
+categories: [live, closed]
+types:
+  Order:
+    description: An order.
+    tracking: record
+    attributes:
+      code: { type: string, optional: true }
+      status: { type: string, optional: true }
+      lines: { reference: "Line[]", opposite: order, aggregation: composite, survives: [finish], cascade: [ { on: [close], transition: hold, inputs: { s: status }, limit: 100 } ] }
+    states:
+      OPEN: { category: live }
+      DONE: { category: closed, final: true }
+    transitions:
+      open:     { kind: initial, to: OPEN }
+      add_line: { kind: internal, from: [OPEN], effect: [ { create: { type: Line, transition: start, inputs: { order: this } } } ] }
+      finish:   { kind: external, from: [OPEN], to: DONE }
+      close:    { kind: internal, from: [OPEN], effect: [ { assign: { location: status, expr: '"closing"' } } ] }
+  Line:
+    description: A line of an order.
+    tracking: record
+    attributes:
+      order: { reference: Order, opposite: lines }
+      note:  { type: string, optional: true }
+    states:
+      ACTIVE: { category: live }
+      GONE:   { category: closed, final: true }
+    conditions:
+      calm: { description: Few lines share the note., expression: "metric(lines, note := inputs.s) < 5", remedy: dependent }
+    transitions:
+      start: { kind: initial, to: ACTIVE, required_inputs: [order], only_via: [Order.add_line] }
+      drop:  { kind: external, from: [ACTIVE], to: GONE }
+      hold:  { kind: internal, from: [ACTIVE], inputs: { s: { type: string, optional: true } }, only_via: [Order.close], guards: { calm: deny } }
+    metrics:
+      lines:
+        description: Lines by note.
+        source: objects
+        item: l
+        dimensions:
+          note: l.note
+        expression: count()

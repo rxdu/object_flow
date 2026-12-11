@@ -671,8 +671,6 @@ def data_checks(decls, by_name, text):
             for dp, dsc in re.findall(r"\bdecimal\(\s*(\d+)\s*,\s*(\d+)\s*\)", spec):
                 if not 1 <= int(dp) <= 18 or int(dsc) > int(dp):
                     add(17, f"{d.name}.{an} is a decimal({dp},{dsc}); a decimal holds 1 to 18 digits, its scale within them", aln)
-    evaluators = set(re.findall(r"^evaluator\s+(\w+)", text, flags=re.M)) | \
-        {n for n, x in by_name.items() if x.kind == "evaluator"}
     everything = list(by_name.values())
 
     # 54 — observation kinds
@@ -805,7 +803,8 @@ def data_checks(decls, by_name, text):
                     for bound in re.findall(r"(\w+)\s*:=", margs):
                         if bound not in dims:
                             add(56, f"{d.name}.{tn} binds '{bound}', not a dimension of metric {mn}", ln)
-            # 61 — an argument the calling outcome writes
+            # 61 — a metric argument the calling outcome writes; an evaluator's, which the attempt resolves, may
+            # (ADR-0299)
             written = set(re.findall(r"^\s*set\s+(\w+)\s*:=", body, flags=re.M))
             for tgt, tn2, args in re.findall(r"\b(?:call|create)\s+([\w.$]+)\.(\w+)\(([^)]*)\)", body):
                 callee = by_name.get(tgt) or by_name.get(tgt.split(".")[-1])
@@ -817,11 +816,10 @@ def data_checks(decls, by_name, text):
                     if not any(re.search(rf"(?<![\w.])(?:this\.)?{w}\b", aexpr) for w in written):
                         continue
                     for r in re.findall(r"^\s*require\s+([^\n]*)$", ct[3], flags=re.M):
-                        calls = [a for e, a in re.findall(r"\b(\w+)\.\w+\(([^)]*)\)", r) if e in evaluators]
-                        calls += re.findall(r"\bmetric\(([^)]*)\)", r)
+                        calls = re.findall(r"\bmetric\(([^)]*)\)", r)
                         if any(re.search(rf"\binputs\.{an}\b", a) for a in calls):
                             add(61, f"{d.name}.{tn} binds {tgt}.{tn2}'s '{an}' from a value its outcome "
-                                    "writes, which an evaluator or metric guard reads", ln)
+                                    "writes, which a metric guard reads", ln)
 
     # 58 — an observation kind's bound
     for d in decls:
@@ -1027,7 +1025,7 @@ FIXTURES = {
        "type A version 1 {\n tracking record\n states S category live, D category closed terminal\n derive agentic = actor.kind == agent\n create mk -> S { }\n do go S -> D {\n  require r: 1 == 1\n             or actor.has(X) because delegable\n }\n}"],
   62: "type U version 1 {\n tracking record\n states S category live, D category closed terminal\n attr login identity actor unique\n create mk -> S accepts login { }\n do go S -> D { }\n}",
   60: "type A version 1 {\n tracking serial\n states S category live, M category closed superseding terminal, D category closed terminal\n attr email string? personal\n create mk -> S { }\n do merge S -> M {\n  input old : A\n  supersede inputs.old\n }\n do go S -> D { }\n}",
-  61: "evaluator ev version 1 { … }\ntype B version 1 {\n tracking serial\n states T category live, U category closed terminal\n create mk2 -> T only via A.go {\n  input amount : int\n  require ok: ev.check(inputs.amount)\n }\n do take T -> U { }\n}\ntype A version 1 {\n tracking serial\n states S category live, D category closed terminal\n attr total int?\n create mk -> S { }\n do go S -> D {\n  set total := 1\n  create B.mk2(amount := total)\n }\n}",
+  61: "type B version 1 {\n tracking serial\n states T category live, U category closed terminal\n create mk2 -> T only via A.go {\n  input amount : int\n  require ok: metric(m, k := inputs.amount) > 0\n }\n do take T -> U { }\n}\nmetric m version 1 {\n from b in B\n by k = b.state\n value count()\n}\ntype A version 1 {\n tracking serial\n states S category live, D category closed terminal\n attr total int?\n create mk -> S { }\n do go S -> D {\n  set total := 1\n  create B.mk2(amount := total)\n }\n}",
 }
 
 
