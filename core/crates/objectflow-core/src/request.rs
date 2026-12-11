@@ -4433,7 +4433,242 @@ fn invalidate_proposals(
             .insert("inputs".into());
         ctx.work.insert(p)?;
     }
+    // and every one on another object whose call passes an input into the
+    // erased object's personal attributes loses those inputs, invalidated if
+    // pending: only the proposals of the transitions whose effect can so
+    // pass one are read, each call's target evaluated over the proposal's
+    // object and inputs (`DESIGN.md` §8, ADR-0299, D715)
+    let Some(et) = ctx.work.get(erased)?.and_then(|o| lib.type_(&o.type_)) else {
+        return Ok(());
+    };
+    for (tn, xn, calls) in reaching_calls(lib, et) {
+        let (Some(t), named) = (
+            lib.type_(tn),
+            [
+                ("target_type".to_string(), Value::Text(tn.to_string())),
+                ("transition".to_string(), Value::Text(xn.to_string())),
+            ],
+        ) else {
+            continue;
+        };
+        let Some(x) = t.transition(xn) else {
+            continue;
+        };
+        let held: Vec<String> = ctx
+            .work
+            .of_type_where(PROPOSAL, None, &named)?
+            .iter()
+            .filter(|p| {
+                p.attr("target") != target && named.iter().all(|(column, v)| p.attr(column) == *v)
+            })
+            .map(|p| p.id.clone())
+            .collect();
+        for id in held {
+            let Some(mut p) = ctx.work.whole(&id)?.cloned() else {
+                continue;
+            };
+            let (Value::Text(on), Value::Text(raw)) = (p.attr("target"), p.attr("inputs")) else {
+                continue;
+            };
+            let Ok(mut recorded) = serde_json::from_str::<serde_json::Map<String, Json>>(&raw)
+            else {
+                continue;
+            };
+            let mut values = BTreeMap::new();
+            for (k, v) in &recorded {
+                if let Some((declared, many, _)) = input_type(t, x, k)
+                    && !matches!(declared, Declared::Entries(_))
+                    && let Ok(v) = wire::decode(v, declared, many, lib)
+                {
+                    values.insert(k.clone(), v);
+                }
+            }
+            let ev = Evaluator::new(&ctx.work, Some(t), Some(&on)).with_inputs(&values);
+            let mut reached = BTreeSet::new();
+            for c in &calls {
+                if targets(&ev, &c.loops, &BTreeMap::new(), c.target, erased) {
+                    reached.extend(c.inputs.iter().cloned());
+                }
+            }
+            let redacted: BTreeSet<String> = recorded
+                .keys()
+                .filter(|k| reached.contains(*k))
+                .cloned()
+                .collect();
+            if redacted.is_empty() {
+                continue;
+            }
+            recorded.retain(|k, _| !redacted.contains(k));
+            let pending = p.state == "PENDING";
+            let position = alloc.position();
+            let before = tracked_values(lib, pt, &p);
+            let was = p.attrs.clone();
+            let from = p.state.clone();
+            if pending {
+                p.state = "INVALIDATED".into();
+            }
+            p.attrs.insert(
+                "inputs".into(),
+                Value::Text(Json::Object(recorded).to_string()),
+            );
+            record_spans(lib, pt, &mut p, Some(&before), position, ctx.at, &ctx.who)?;
+            p.version += 1;
+            let wrote = ctx.work.wrote_apart(&id, &was, &p.attrs);
+            let event = Event {
+                position,
+                retries: 0,
+                batch: None,
+                object_id: id.clone(),
+                object_seq: p.version,
+                transition: if pending { "invalidate" } else { "redact" }.into(),
+                from_state: Some(from),
+                to_state: p.state.clone(),
+                changes_state: pending,
+                source: "erased".into(),
+                actor_id: ctx.who.id.clone(),
+                actor_kind: ctx.who.kind.clone(),
+                principal: ctx.who.principal.clone(),
+                cause: ctx.causes.last().copied(),
+                declaration_version: ctx.work.lib.version,
+                recorded_at: ctx.work.now,
+                occurred_at: Some(ctx.at),
+                context: ctx.context.clone(),
+                imported: false,
+                payload: crate::world::with_wrote(
+                    json!({ "redacted": redacted.iter().collect::<Vec<_>>() }),
+                    wrote,
+                ),
+                reads: json!({}),
+            };
+            ctx.work.appended.push(event.clone());
+            ctx.events.push(event);
+            ctx.erased.entry(id.clone()).or_default().extend(redacted);
+            ctx.erased
+                .entry(id.clone())
+                .or_default()
+                .insert("inputs".into());
+            ctx.work.insert(p)?;
+        }
+    }
     Ok(())
+}
+
+/// A call an effect makes that can pass an input into a personal attribute
+/// of a type: its target, the loops around it, each by its item and array,
+/// and the inputs of the transition its personal arguments read
+/// (`DESIGN.md` §8, ADR-0299, D715).
+struct Reaching<'l> {
+    target: &'l Expr,
+    loops: Vec<(&'l str, &'l Expr)>,
+    inputs: BTreeSet<String>,
+}
+
+/// Each proposable transition, by its type and name, whose effect makes
+/// calls that can pass an input into a personal attribute of `erased`,
+/// found from the declarations alone. A call is matched by the transition it
+/// takes, its target's type not inferred, as `caller_taint` matches one,
+/// and its target decides when a proposal is read.
+fn reaching_calls<'l>(
+    lib: &'l Library,
+    erased: &Type,
+) -> Vec<(&'l str, &'l str, Vec<Reaching<'l>>)> {
+    fn walk<'l>(
+        steps: &'l [Step],
+        erased: &Type,
+        loops: &mut Vec<(&'l str, &'l Expr)>,
+        out: &mut Vec<Reaching<'l>>,
+    ) {
+        for st in steps {
+            match st {
+                Step::Call {
+                    target,
+                    transition,
+                    inputs,
+                } => {
+                    let Some(ct) = erased.transition(transition) else {
+                        continue;
+                    };
+                    let mut read = BTreeSet::new();
+                    // an input the transition holds personal, or one naming
+                    // a personal attribute, which it writes
+                    for (arg, e) in inputs {
+                        if personal_by_own(erased, ct, arg)
+                            || erased.attribute(arg).is_some_and(|a| a.personal)
+                        {
+                            e.inputs_read(&mut read);
+                        }
+                    }
+                    if !read.is_empty() {
+                        out.push(Reaching {
+                            target,
+                            loops: loops.clone(),
+                            inputs: read,
+                        });
+                    }
+                }
+                Step::Foreach {
+                    item, array, steps, ..
+                } => match array {
+                    Some(a) => {
+                        loops.push((item.as_str(), a));
+                        walk(steps, erased, loops, out);
+                        loops.pop();
+                    }
+                    // a range's item is a number, which names no object
+                    None => walk(steps, erased, loops, out),
+                },
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (tn, t) in &lib.types {
+        for (xn, x) in t.transitions.iter().filter(|(_, x)| x.proposable) {
+            let mut calls = Vec::new();
+            walk(&x.effect, erased, &mut Vec::new(), &mut calls);
+            if !calls.is_empty() {
+                out.push((tn.as_str(), xn.as_str(), calls));
+            }
+        }
+    }
+    out
+}
+
+/// Whether a call's target, evaluated by `ev` over a proposal's object and
+/// inputs, each loop around it over each element of its array, names the
+/// erased object. One not run is taken as naming it, since what is unclear
+/// is redacted (fail closed).
+fn targets(
+    ev: &Evaluator<'_>,
+    loops: &[(&str, &Expr)],
+    env: &BTreeMap<String, Value>,
+    target: &Expr,
+    erased: &str,
+) -> bool {
+    let names = |v: &Value| match v {
+        Value::Object(id) => id == erased,
+        Value::Set(xs) => xs
+            .iter()
+            .any(|x| matches!(x, Value::Object(id) if id == erased)),
+        _ => false,
+    };
+    let Some(((item, array), rest)) = loops.split_first() else {
+        return match ev.eval_in(target, env) {
+            Ok(v) => names(&v),
+            Err(_) => true,
+        };
+    };
+    let each = |x: Value| {
+        let mut inner = env.clone();
+        inner.insert((*item).to_string(), x);
+        targets(ev, rest, &inner, target, erased)
+    };
+    match ev.eval_in(array, env) {
+        Err(_) => true,
+        Ok(Value::Absent) => false,
+        Ok(Value::Set(xs)) => xs.into_iter().any(each),
+        Ok(x) => each(x),
+    }
 }
 
 /// A request filed for approval instead of executed (`DESIGN.md` §9): it is
@@ -17326,6 +17561,134 @@ types:
         // past its expiry it can no longer be approved, so it holds nothing
         s.now += 60;
         created(&propose(&mut s, OPERATOR, "finish", None).0);
+    }
+
+    /// An erasure reaches a proposal on another object whose call passes an
+    /// input into the erased object's personal attributes: a pending one is
+    /// invalidated and a decided one keeps its state, each losing that input
+    /// alone, and one whose call names another object keeps it
+    /// (`DESIGN.md` §8, ADR-0299 decision 5, D715).
+    #[test]
+    fn an_erasure_reaches_a_proposal_on_another_object_its_call_names() {
+        const CRM: &str = r#"
+module: crm
+categories: [live, closed]
+types:
+  Contact:
+    attributes:
+      email: { type: string, optional: true, personal: true }
+    states:
+      ACTIVE: { category: live }
+      GONE: { category: closed, final: true }
+    transitions:
+      add: { kind: initial, to: ACTIVE }
+      set_email: { kind: internal, from: [ACTIVE], required_inputs: [email], only_via: [Customer.update] }
+      forget: { kind: erasure, inputs: { reason: { type: string } } }
+  Customer:
+    attributes:
+      contact: { reference: Contact }
+    states:
+      OPEN: { category: live }
+    transitions:
+      open: { kind: initial, to: OPEN, required_inputs: [contact] }
+      update: { kind: internal, from: [OPEN], proposable: true, inputs: { address: { type: string }, memo: { type: string } }, effect: [ { call: { target: contact, transition: set_email, inputs: { email: inputs.address } } } ] }
+"#;
+        let lib = Library::load(&[("crm.yaml".into(), CRM.into())]).unwrap();
+        let mut s = Store::sandbox(lib, 0).unwrap();
+        let ana = created(&req(&mut s, "add", OPERATOR, ("Contact", true), json!({})));
+        let bo = created(&req(&mut s, "add", OPERATOR, ("Contact", true), json!({})));
+        let of_ana = created(&req(
+            &mut s,
+            "open",
+            OPERATOR,
+            ("Customer", true),
+            json!({"contact": ana}),
+        ));
+        let of_bo = created(&req(
+            &mut s,
+            "open",
+            OPERATOR,
+            ("Customer", true),
+            json!({"contact": bo}),
+        ));
+        let propose = |s: &mut Store, on: &str, address: &str| {
+            let r = Request {
+                transition: "update".into(),
+                actor: OPERATOR.into(),
+                object_id: Some(on.to_string()),
+                type_: None,
+                inputs: json!({"address": address, "memo": "rang"})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect(),
+                occurred_at: None,
+                propose: true,
+                expires_at: None,
+                expected_version: None,
+                target_version: None,
+                principal: None,
+                idempotency_key: None,
+                context: None,
+            };
+            created(&request(s, &r).unwrap().unwrap())
+        };
+        // one pending at a time from one proposer (ADR-0211 decision 5)
+        let rejected = propose(&mut s, &of_ana, "ana@example.net");
+        created(&req(
+            &mut s,
+            "reject",
+            OPERATOR,
+            (&rejected, false),
+            json!({}),
+        ));
+        let pending = propose(&mut s, &of_ana, "ana@example.org");
+        let other = propose(&mut s, &of_bo, "bo@example.org");
+        created(&req(
+            &mut s,
+            "forget",
+            OPERATOR,
+            (&ana, false),
+            json!({"reason": "asked"}),
+        ));
+        let w = s.snapshot().unwrap();
+        let held = |id: &str| {
+            let p = w.whole(id).unwrap().unwrap();
+            (p.state.clone(), p.attr("inputs"))
+        };
+        assert_eq!(
+            held(&pending),
+            (
+                "INVALIDATED".into(),
+                Value::Text(r#"{"memo":"rang"}"#.into())
+            )
+        );
+        assert_eq!(
+            held(&rejected),
+            ("REJECTED".into(), Value::Text(r#"{"memo":"rang"}"#.into()))
+        );
+        assert_eq!(
+            held(&other),
+            (
+                "PENDING".into(),
+                Value::Text(r#"{"address":"bo@example.org","memo":"rang"}"#.into())
+            )
+        );
+        drop(w);
+        // and no event of either keeps the address
+        for id in [&pending, &rejected] {
+            let kept = serde_json::to_string(
+                &s.history(id)
+                    .unwrap()
+                    .iter()
+                    .map(|e| e.payload.clone())
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+            assert!(!kept.contains("ana@example"), "{id}: {kept}");
+            crate::store::assert_log_folds(&s, id);
+        }
     }
 
     #[test]

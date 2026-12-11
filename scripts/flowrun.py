@@ -3941,6 +3941,99 @@ class Runner:
                                            sort_keys=True, separators=(",", ":"))
             proposal_event(work, key, "redact", p.state, p.state, ctx.who["id"])
             ctx.erased.setdefault(key, set()).update(personal)
+        # and every one on another object whose call passes an input into the erased object's personal attributes
+        # loses those inputs, invalidated if pending: only the proposals of the transitions whose effect can so pass
+        # one are read, each call's target evaluated over the proposal's object and inputs (DESIGN.md §8, ADR-0299,
+        # D715)
+        reaching = self.reaching_calls(t)
+        for key, proposal in work.proposals.items():
+            calls = reaching.get((proposal.get("type"), proposal["transition"]))
+            if not calls or proposal["object"] == o.id or key not in work.objects:
+                continue
+            p = work.objects[key]
+            held = p.attrs.get("inputs")
+            try:
+                recorded = json.loads(held) if isinstance(held, str) else None
+            except ValueError:
+                recorded = None
+            if not isinstance(recorded, dict):
+                continue
+            named = proposal.get("aliases") or {}
+
+            def resolved(v):
+                a = named.get(v) if isinstance(v, str) else None
+                return v if a is None else a[1] if isinstance(a, tuple) else a
+            given = {k: resolved(v) for k, v in (proposal.get("inputs") or {}).items()}
+            reached = set()
+            for target, loops, read in calls:
+                if self.targets(work, proposal["type"], proposal["object"], given, loops, {}, target, o.id):
+                    reached |= read
+            redacted = {k for k in recorded if k in reached}
+            if not redacted:
+                continue
+            p.attrs["inputs"] = json.dumps({k: v for k, v in recorded.items() if k not in redacted},
+                                           sort_keys=True, separators=(",", ":"))
+            proposal["inputs"] = {k: v for k, v in (proposal.get("inputs") or {}).items() if k not in redacted}
+            if proposal["state"] == "pending":
+                proposal["state"] = "invalidated"
+                proposal_event(work, key, "invalidate", "PENDING", "INVALIDATED", ctx.who["id"])
+            else:
+                proposal_event(work, key, "redact", p.state, p.state, ctx.who["id"])
+            ctx.erased.setdefault(key, set()).update(redacted)
+
+    def reaching_calls(self, erased):
+        """Each proposable transition, by its type and name, whose effect makes calls that can pass an input into a
+        personal attribute of the erased object's type `erased`, found from the declarations alone: each call's target,
+        the loops around it as (item, array), and the inputs its personal arguments read. A call is matched by the
+        transition it takes, its target's type not inferred, and its target decides (DESIGN.md §8, ADR-0299, D715)."""
+        attrs = erased.get("attributes") or {}
+        out = {}
+        for tn, k in self.kinds.items():
+            for xn, x in ((k or {}).get("transitions") or {}).items():
+                if not (x or {}).get("proposable"):
+                    continue
+                calls = []
+
+                def walk(steps, loops):
+                    for st in steps or []:
+                        if "call" in st:
+                            c = st["call"]
+                            ct = (erased.get("transitions") or {}).get(c.get("transition"))
+                            if ct is None:
+                                continue
+                            read = set()
+                            for arg, e in (c.get("inputs") or {}).items():
+                                # an input the transition holds personal, or one naming a personal attribute
+                                if input_personal(erased, ct, arg) or (attrs.get(arg) or {}).get("personal"):
+                                    read |= set(inputs_read(e))
+                            if read:
+                                calls.append((c.get("target"), tuple(loops), read))
+                        elif "foreach" in st:
+                            f = st["foreach"]
+                            # a range's item is a number, which names no object
+                            walk(f.get("steps"), loops + ([(f["item"], f["array"])] if "array" in f else []))
+                walk(x.get("effect"), [])
+                if calls:
+                    out[(tn, xn)] = calls
+        return out
+
+    def targets(self, work, tn, oid, inputs, loops, env, target, erased):
+        """Whether a call's target, over a proposal's object and inputs, each loop around it over each element of its
+        array, names the erased object; one not run is taken as naming it, since what is unclear is redacted (fail
+        closed)."""
+        ev = Evaluator(work, tn, oid, inputs)
+        try:
+            if not loops:
+                v = ev.value(flowexpr.parse(str(target)), env)
+                return v == erased or (isinstance(v, tuple) and erased in v)
+            (item, array), rest = loops[0], loops[1:]
+            got = ev.value(flowexpr.parse(str(array)), env)
+        except (NotRunnable, Refused):
+            return True
+        if got is ABSENT:
+            return False
+        return any(self.targets(work, tn, oid, inputs, rest, {**env, item: x}, target, erased)
+                   for x in (got if isinstance(got, tuple) else (got,)))
 
     def type_then(self, store, oid, tn, version):
         """The type an object was of under a version: its own, or the one a later move took it from, read from its own
@@ -6076,6 +6169,41 @@ def self_test():
     live = [x["completes"] for x in Evaluator(js, "Job").metric_rows("Job", "transitions")[0]]
     check("a move into a closed state completes, read under the installed version, which a version may change (D743)",
           (completes, live), ([False, True], [False, False]))
+    # an erasure reaches a proposal on another object whose call passes an input into the erased object's personal
+    # attributes: a pending one invalidated and a decided one kept in its state, each losing that input alone, and one
+    # whose call names another object keeping it (DESIGN.md §8, ADR-0299, D715)
+    crm = {"Operator": kinds["Operator"],
+           "Contact": {"attributes": {"email": {"type": "string", "optional": True, "personal": True}},
+                       "states": {"ACTIVE": {"category": "live"}},
+                       "transitions": {"add": {"kind": "initial", "to": "ACTIVE"},
+                                       "set_email": {"kind": "internal", "from": ["ACTIVE"], "required_inputs": ["email"],
+                                                     "only_via": ["Customer.update"]},
+                                       "forget": {"kind": "erasure", "inputs": {"reason": {"type": "string"}}}}},
+           "Customer": {"attributes": {"contact": {"reference": "Contact"}},
+                        "states": {"OPEN": {"category": "live"}},
+                        "transitions": {"open": {"kind": "initial", "to": "OPEN", "required_inputs": ["contact"]},
+                                        "update": {"kind": "internal", "from": ["OPEN"], "proposable": True,
+                                                   "inputs": {"address": {"type": "string"}, "memo": {"type": "string"}},
+                                                   "effect": [{"call": {"target": "contact", "transition": "set_email",
+                                                                        "inputs": {"email": "inputs.address"}}}]}}}}
+    cr, cs = Runner(crm, {}), Store(crm, {})
+    named = {OPERATOR: OPERATOR, **{n: cr.attempt(cs, "Contact", "add", None, OPERATOR, {}, {}, {})[1] for n in ("ana", "bo")}}
+    for n, c in (("ca", "ana"), ("cb", "bo")):
+        named[n] = cr.attempt(cs, "Customer", "open", None, OPERATOR, {"contact": named[c]}, {}, {})[1]
+
+    def filed(on, address, alias):
+        step(cr, cs, {"propose": {"object": on, "transition": "update", "inputs": {"address": address, "memo": "rang"},
+                                  "proposal": alias}}, named, {})
+        return named[alias][1]
+    rejected = filed("ca", "ana@example.net", "pr")
+    step(cr, cs, {"reject": {"proposal": "pr"}}, named, {})
+    pending, other = filed("ca", "ana@example.org", "pa"), filed("cb", "bo@example.org", "pb")
+    cr.attempt(cs, "Contact", "forget", named["ana"], OPERATOR, {"reason": "asked"}, {}, {})
+    held = lambda key: (cs.objects[key].state, json.loads(cs.objects[key].attrs.get("inputs")))
+    check("an erasure reaches a proposal on another object its call names, and no other (D715)",
+          (held(pending), held(rejected), held(other)),
+          (("INVALIDATED", {"memo": "rang"}), ("REJECTED", {"memo": "rang"}),
+           ("PENDING", {"address": "bo@example.org", "memo": "rang"})))
     # the erasure's event is an override, its admission being on the order; erasing again admits nothing new (D724)
     check("an erasure recording an admission on another object is an override",
           [e["overrides"] for e in s.events if e["transition"] == "forget"], [True])
