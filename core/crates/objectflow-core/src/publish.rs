@@ -10613,9 +10613,23 @@ types:
             "      contact: { reference: Contact }",
             "      contact: { reference: Person }",
         ) + "migration:\n  description: A contact is a person.\n  moved_types:\n    Contact: [ { to: Person } ]\n";
+        // and filed while the email was a mail, the version renaming it
+        let mailed = CRM
+            .replace(
+                "email: { type: string, optional: true, personal: true }",
+                "mail: { type: string, optional: true }",
+            )
+            .replace("required_inputs: [email]", "required_inputs: [mail]")
+            .replace(
+                "inputs: { email: inputs.address }",
+                "inputs: { mail: inputs.address }",
+            );
+        let renamed = v2.clone()
+            + "migration:\n  description: The mail is an email.\n  renamed_attributes:\n    Contact: { mail: email }\n";
         for (what, v1, v2) in [
             ("marked later", unmarked, v2.clone()),
             ("moved", CRM.to_string(), moved),
+            ("renamed", mailed, renamed),
         ] {
             let lib = Library::load(&[("crm.yaml".into(), v1)]).unwrap();
             let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();

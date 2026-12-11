@@ -3951,8 +3951,12 @@ class Runner:
         installed = self.kinds.get(o.type) or {}
         for v, kinds in [(work.version, self.kinds)] + sorted((getattr(work, "history", None) or {}).items()):
             # the type the erased object was under that version, a move's included (ADR-0229)
-            then = kinds.get(o.type if v == work.version else self.type_then(work, o.id, o.type, v)) or {}
-            for route, calls in self.reaching_calls(kinds, then, installed).items():
+            then_type = o.type if v == work.version else self.type_then(work, o.id, o.type, v)
+            then = kinds.get(then_type) or {}
+            # what the installed version marks personal, by the names that version gave it (ADR-0146 decision 2)
+            marked = {a if v == work.version else self.named_under(work, then_type, a, v)
+                      for a, spec in (installed.get("attributes") or {}).items() if (spec or {}).get("personal")}
+            for route, calls in self.reaching_calls(kinds, then, installed, marked).items():
                 reaching.setdefault(route, []).extend(calls)
         for key, proposal in work.proposals.items():
             calls = reaching.get((proposal.get("type"), proposal["transition"]))
@@ -3989,7 +3993,7 @@ class Runner:
                 proposal_event(work, key, "redact", p.state, p.state, ctx.who["id"])
             ctx.erased.setdefault(key, set()).update(redacted)
 
-    def reaching_calls(self, kinds, erased, installed=None):
+    def reaching_calls(self, kinds, erased, installed=None, marked=frozenset()):
         """Each proposable transition, by its type and name, whose effect makes calls that can pass an input into a
         personal attribute of the erased object's type `erased`, found from the declarations alone: each call's target,
         the loops around it as (item, array), and the inputs its personal arguments read. A call is matched by the
@@ -4017,7 +4021,8 @@ class Runner:
                                 now = (((installed or {}).get("attributes") or {}).get(arg) or {}).get("personal") or (
                                     input_personal(installed or {}, ((installed or {}).get("transitions") or {}).get(
                                         c.get("transition")) or {}, arg))
-                                if input_personal(erased, ct, arg) or (attrs.get(arg) or {}).get("personal") or now:
+                                if input_personal(erased, ct, arg) or (attrs.get(arg) or {}).get("personal") or now \
+                                        or arg in marked:
                                     read |= set(inputs_read(e))
                                     if any(re.search(rf"(?<![\w.]){re.escape(item)}\b", str(e)) for item, _a in loops):
                                         for _item, array in loops:
