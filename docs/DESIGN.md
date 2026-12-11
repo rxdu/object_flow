@@ -1,6 +1,6 @@
 # ObjectFlow — Design
 
-**Status: under review.** Every finding of every review is recorded in [`design/defects.md`](design/defects.md), 764 entries and five cosmetics; 763 are closed and 1 is open. The PRD is at revision 24, with no revision awaiting the author.
+**Status: under review.** Every finding of every review is recorded in [`design/defects.md`](design/defects.md), 765 entries and five cosmetics; 764 are closed and 1 is open. The PRD is at revision 24, with no revision awaiting the author.
 
 **Every ADR is accepted or superseded.** In the order the author accepted them:
 - ADR-0001 to ADR-0018, on 2026-09-07, from the design discussion the project began with.
@@ -576,7 +576,7 @@ Erasure follows the person, not only the id (ADR-0087). It erases every member o
 
 An import keeps only an entry's own object's fields in legacy history, so no legacy entry carries another object's values (§11).
 
-**Erasure's admissions are overrides.** An erasure admits the invariants it breaks, which is an override in the PRD's sense (ADR-0100, ADR-0105, PRD T1). It:
+**Erasure's admissions are overrides.** An erasure admits the invariants it breaks, which is an override in the PRD's sense (ADR-0100, ADR-0105, PRD T1). It breaks one that holds where what its erasures took is put back, every other write of the request standing, so a rule the request's other writes break is refused (D765). It:
 - exists only through a type's declared `erase`, which reaches every object the erasure covers;
 - carries a reason;
 - is recorded as an admission on the object the invariant fails on, whichever object's value broke it, at the request's first event, that object taking no event of its own for it (ADR-0147, ADR-0299);

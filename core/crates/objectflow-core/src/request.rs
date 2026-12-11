@@ -899,9 +899,14 @@ struct Ctx<'w> {
     /// personal attributes, a label's `note`, and a proposal's `inputs` with
     /// each input name it redacted there.
     erased: BTreeMap<String, BTreeSet<String>>,
-    /// Every other object an erasure took a copy from, with the attributes
-    /// that held it.
-    reached: BTreeMap<String, BTreeSet<String>>,
+    /// What each erasure of the request took, as it held before the first
+    /// took it, by object and attribute: a value, or the elements taken out
+    /// of a set; the invariant check puts it back to tell what the erasure
+    /// broke from what the request's other writes broke (DESIGN.md §8, F2).
+    took: BTreeMap<(String, String), Took>,
+    /// The value of each interval an erasure blanked, by object, attribute
+    /// and the event that opened it, kept for the same check.
+    took_spans: BTreeMap<(String, String, i64), Value>,
     /// Each erased actor's identity, with its object's id, which replaces
     /// it wherever the store keeps it (ADR-0192 decision 4).
     renamed: Vec<(String, String)>,
@@ -1244,7 +1249,8 @@ fn decide_or_stop(
         asserted: None,
         admits: BTreeSet::new(),
         erased: BTreeMap::new(),
-        reached: BTreeMap::new(),
+        took: BTreeMap::new(),
+        took_spans: BTreeMap::new(),
         renamed: Vec::new(),
         in_group: false,
         redacted_inputs: Vec::new(),
@@ -1300,6 +1306,13 @@ fn decide_or_stop(
         .map(|o| o.type_.clone())
         .unwrap_or_default();
     let ids = affected_by_writes(&ctx.work, &ctx.before)?;
+    // what fails on each object where what an erasure redacted is put back,
+    // which the erasure did not break alone
+    let unredacted = if ctx.took.is_empty() && ctx.took_spans.is_empty() {
+        None
+    } else {
+        Some(failing_unredacted(&mut ctx, &ids)?)
+    };
     // the objects this request is creating, which a refusal names by no id,
     // since none exists and a later object may take it (D581)
     let mut creating = BTreeSet::new();
@@ -1364,7 +1377,9 @@ fn decide_or_stop(
                     a.rsplit_once('.')
                         .is_some_and(|(t, inv)| inv == n && ctx.work.lib.is_a(&obj.type_, t))
                 })
-                || erasure_broke(&ctx, obj, &n)?;
+                || unredacted
+                    .as_ref()
+                    .is_some_and(|f| f.get(&id).is_none_or(|fails| !fails.contains(&n)));
             if named { &mut admit } else { &mut refusing }.push(n);
         }
         if !refusing.is_empty() {
@@ -2618,11 +2633,12 @@ fn take_unwound(
             if !personal {
                 continue;
             }
-            if spec.stored_set() {
-                o.attrs.insert(a.clone(), Value::Set(Vec::new()));
+            let was = if spec.stored_set() {
+                o.attrs.insert(a.clone(), Value::Set(Vec::new()))
             } else {
-                o.attrs.remove(a);
-            }
+                o.attrs.remove(a)
+            };
+            ctx.took_from(&o.id, a, was);
             erased.insert(a.clone());
         }
         // each span personal under the installed version or the version it
@@ -2636,7 +2652,10 @@ fn take_unwound(
                         .work
                         .personal_under(sp.declaration_version, &type_, &moves, a)
                 {
-                    sp.value = Value::Absent;
+                    let was = std::mem::replace(&mut sp.value, Value::Absent);
+                    ctx.took_spans
+                        .entry((id.clone(), a.to_string(), sp.entered_position))
+                        .or_insert(was);
                     // written by the store, which writes only the spans an
                     // event opens or closes, as the walk down's are
                     ctx.redacted_spans
@@ -3242,7 +3261,8 @@ impl Kept {
     }
 
     /// Its intervals in what an object read holds, each blanked.
-    pub(crate) fn blank(&self, p: &mut Object) -> Result<(), NotRun> {
+    pub(crate) fn blank(&self, p: &mut Object) -> Result<Vec<(String, i64, Value)>, NotRun> {
+        let mut blanked = Vec::new();
         let Kept::Intervals {
             names,
             entered,
@@ -3250,7 +3270,7 @@ impl Kept {
             ..
         } = self
         else {
-            return Ok(());
+            return Ok(blanked);
         };
         let spans = &mut p.parts_mut()?.spans;
         for n in names {
@@ -3258,15 +3278,46 @@ impl Kept {
                 if entered.contains(&sp.entered_position)
                     && value.as_ref().is_none_or(|v| wire::encode(&sp.value) == *v)
                 {
-                    sp.value = Value::Absent;
+                    let was = std::mem::replace(&mut sp.value, Value::Absent);
+                    blanked.push((n.clone(), sp.entered_position, was));
                 }
             }
         }
-        Ok(())
+        Ok(blanked)
     }
 }
 
+/// What an erasure took of an attribute: the value it held, or the
+/// elements taken out of a set.
+#[derive(Clone, Debug)]
+enum Took {
+    Value(Value),
+    Elements(Vec<Value>),
+}
+
 impl Ctx<'_> {
+    /// What an erasure took of an object's attribute, given what the
+    /// attribute held before; a set's elements gathered over every erasure
+    /// of the request, a value kept as the first found it.
+    fn took_from(&mut self, id: &str, a: &str, was: Option<Value>) {
+        let key = (id.to_string(), a.to_string());
+        match was {
+            Some(Value::Set(items)) => {
+                if let Took::Elements(all) = self
+                    .took
+                    .entry(key)
+                    .or_insert_with(|| Took::Elements(Vec::new()))
+                {
+                    all.extend(items);
+                }
+            }
+            Some(v) if !v.is_absent() => {
+                self.took.entry(key).or_insert(Took::Value(v));
+            }
+            _ => {}
+        }
+    }
+
     /// What an erasure's walks found, redacted and cleared with the
     /// request.
     fn taken(&mut self, taint: Taint) {
@@ -3872,8 +3923,6 @@ fn redact_others(
     {
         if id != erased {
             names.entry(id.clone()).or_default().insert(a.clone());
-            let reached = ctx.reached.entry(id.clone()).or_default();
-            reached.insert(a.clone());
         }
     }
     for (id, redacted) in names {
@@ -3895,7 +3944,8 @@ fn redact_others(
             .iter()
             .filter(|(o, _, _)| *o == id && !erased_before)
         {
-            p.attrs.remove(a);
+            let took = p.attrs.remove(a);
+            ctx.took_from(&id, a, took);
             // an external identifier it held, which `lookup` no longer finds
             // it by (`DESIGN.md` §10)
             if let Some(source) = ctx
@@ -3920,7 +3970,10 @@ fn redact_others(
             };
             if let Some(spans) = parts.spans.get_mut(a.as_str()) {
                 for sp in spans.iter_mut().filter(|sp| sp.entered_position == *flowed) {
-                    sp.value = Value::Absent;
+                    let was = std::mem::replace(&mut sp.value, Value::Absent);
+                    ctx.took_spans
+                        .entry((id.clone(), a.clone(), *flowed))
+                        .or_insert(was);
                     ctx.redacted_spans.push((id.clone(), a.clone(), *flowed));
                 }
             }
@@ -3930,14 +3983,16 @@ fn redact_others(
             .filter(|(o, _, _)| *o == id && !erased_before)
         {
             if let Some(Value::Set(items)) = p.attrs.get_mut(a) {
-                items.retain(|x| !gone.contains(&wire::encode(x)));
+                let (out, kept) = std::mem::take(items)
+                    .into_iter()
+                    .partition(|x| gone.contains(&wire::encode(x)));
+                *items = kept;
+                ctx.took_from(&id, a, Some(Value::Set(out)));
             }
         }
         for k in ctx.redacted_kept.iter().filter(|k| k.of() == id) {
-            k.blank(&mut p)?;
-            if let Kept::Intervals { names, .. } = k {
-                let reached = ctx.reached.entry(id.clone()).or_default();
-                reached.extend(names.iter().cloned());
+            for (a, at, was) in k.blank(&mut p)? {
+                ctx.took_spans.entry((id.clone(), a, at)).or_insert(was);
             }
         }
         let position = alloc.position();
@@ -6725,36 +6780,75 @@ pub fn group_walks() -> u64 {
     GROUP_WALKS.with(std::cell::Cell::get)
 }
 
-/// Whether an invariant fails on an object because this request erased what
-/// it reads: an attribute of the object's own, or a copy it held; or, of a
-/// declared one, another object, through whatever references, aggregates and
-/// derived attributes its evaluation reads it by (`DESIGN.md` §8, ADR-0147).
-/// `Ctx::erased` also holds the labels and proposals an erasure redacted.
-fn erasure_broke(ctx: &Ctx<'_>, obj: &Object, n: &str) -> Result<bool, NotRun> {
-    let Some(t) = ctx.work.lib.type_(&obj.type_) else {
-        return Ok(false);
-    };
-    let read = invariant_reads(t, n);
-    let mut own = [&ctx.erased, &ctx.reached]
-        .into_iter()
-        .filter_map(|took| took.get(&obj.id));
-    if own.any(|took| !took.is_disjoint(&read)) {
-        return Ok(true);
+/// The invariants failing on each object where what this request's erasures
+/// took is put back, every other write of the request standing: a value
+/// still absent, the elements taken out of a set, and an interval's value
+/// still blank. An invariant failing here is one the erasure did not break,
+/// and is not admitted (`DESIGN.md` §8, F2).
+fn failing_unredacted(
+    ctx: &mut Ctx<'_>,
+    ids: &[String],
+) -> Result<BTreeMap<String, BTreeSet<String>>, NotRun> {
+    let mut by_object: BTreeSet<String> = ctx.took.keys().map(|(id, _)| id.clone()).collect();
+    by_object.extend(ctx.took_spans.keys().map(|(id, _, _)| id.clone()));
+    let mut saved = Vec::new();
+    for id in by_object {
+        let Some(now) = ctx.work.get(&id)? else {
+            continue;
+        };
+        ctx.work.parts(now)?;
+        let mut back = now.clone();
+        for ((of, a), took) in &ctx.took {
+            if *of != id {
+                continue;
+            }
+            match took {
+                Took::Value(v) => {
+                    if back.attr(a).is_absent() {
+                        back.attrs.insert(a.clone(), v.clone());
+                    }
+                }
+                Took::Elements(items) => {
+                    if let Some(Value::Set(held)) = back.attrs.get_mut(a) {
+                        for x in items {
+                            if !held.iter().any(|y| y.equals(x)) {
+                                held.push(x.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let spans = &mut back.parts_mut()?.spans;
+        for ((of, a, at), v) in &ctx.took_spans {
+            if *of != id {
+                continue;
+            }
+            for sp in spans.get_mut(a.as_str()).into_iter().flatten() {
+                if sp.entered_position == *at && sp.value.is_absent() {
+                    sp.value = v.clone();
+                }
+            }
+        }
+        saved.push(now.clone());
+        ctx.work.insert(back)?;
     }
-    let Some((_, e)) = t.invariants.iter().find(|(name, _)| name == n) else {
-        return Ok(false);
+    let mut out = BTreeMap::new();
+    let mut judged = || -> Result<(), NotRun> {
+        for id in ids {
+            if let Some(o) = ctx.work.get(id)? {
+                let failing = failing_invariants(&ctx.work, o)?;
+                out.insert(id.clone(), failing.into_iter().collect());
+            }
+        }
+        Ok(())
     };
-    if ctx.erased.is_empty() {
-        return Ok(false);
+    let run = judged();
+    for o in saved {
+        ctx.work.insert(o)?;
     }
-    let reading = std::cell::RefCell::new(Reading::default());
-    Evaluator::new(&ctx.work, Some(t), Some(&obj.id))
-        .over_others()
-        .with_reading(&reading, n)
-        .eval(e)?;
-    let read = reading.into_inner().objects;
-    let mut others = ctx.erased.keys().chain(ctx.reached.keys());
-    Ok(others.any(|id| *id != obj.id && read.contains_key(id)))
+    run?;
+    Ok(out)
 }
 
 /// The attributes an invariant reads, generated ones included: an
@@ -6778,31 +6872,10 @@ fn invariant_reads(t: &Type, n: &str) -> BTreeSet<String> {
             .unwrap_or_default();
     }
     let mut read = BTreeSet::new();
-    let invariant = t.invariants.iter().find(|(name, _)| name == n);
-    let mut reading: Vec<&Expr> = invariant.map(|(_, e)| e).into_iter().collect();
-    while let Some(e) = reading.pop() {
-        let mut names = BTreeSet::new();
-        names_read(e, &mut names);
-        members_of_this(e, &mut names);
-        // and what each derived attribute it reads does
-        names.retain(|name| !read.contains(name));
-        let derived = t.derived.iter().filter(|(d, _)| names.contains(d));
-        reading.extend(derived.map(|(_, e)| e));
-        read.extend(names);
+    if let Some((_, e)) = t.invariants.iter().find(|(name, _)| name == n) {
+        names_read(e, &mut read);
     }
     read
-}
-
-/// The members an expression reads of `this`.
-fn members_of_this(e: &Expr, out: &mut BTreeSet<String>) {
-    if let Expr::Path(base, m) = e
-        && matches!(&**base, Expr::Name(n) if n == "this")
-    {
-        out.insert(m.clone());
-    }
-    for c in e.children() {
-        members_of_this(c, out);
-    }
 }
 
 /// A write whose right-hand side is an unsupplied optional input is skipped

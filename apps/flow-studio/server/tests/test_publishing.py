@@ -5618,6 +5618,9 @@ RULES = {
         "GROUP",
         "state != IDLE or any(i in this.intervals(last) where "
         "i.value is not null)"),
+    "its own interval": (
+        "CONTACT",
+        "any(i in this.intervals(name) where i.value is not null)"),
     "a reference's copy": (
         "ITEM",
         "group.state != Group.IDLE or group.last is not null"),
@@ -5677,6 +5680,106 @@ def test_an_erasure_admits_each_rule_it_breaks_alike(tee, case, publishes):
     assert any(c.startswith("discharged:") for c in codes), codes
     alike(tee)
 
+
+
+# each rule of a group whose contact's erasure relabels it "gone", and whether
+# the erasure is taken, admitting it: only where the rule holds with what the
+# erasure redacted put back
+EFFECTS = {
+    "reading none of it": ('label != "gone"', False),
+    "reading it too": (
+        'label != "gone" and (owner is null or owner.name is null or '
+        'owner.name is not null)', False),
+    "broken by both": ('label != "gone" or owner.name is not null', True),
+}
+
+
+@pytest.mark.parametrize("case", EFFECTS)
+def test_an_erasure_admits_no_rule_its_own_effect_breaks_alike(tee, case):
+    """An erasure admits a rule only where what it redacted breaks it: one
+    its own effect breaks, reading what it erased or not, refuses the
+    erasure, on both runners (DESIGN.md §8, F2)."""
+    rule, admits = EFFECTS[case]
+    text = GROUPED.replace("GROUP", rule).replace("CONTACT", "1 == 1").replace(
+        "ITEM", "1 == 1").replace("REQUIRED ", "").replace(
+        "forget: { kind: erasure, inputs: { reason: { type: string } }, "
+        "description: Forgets them. }",
+        "forget: { kind: erasure, inputs: { reason: { type: string } }, "
+        "description: Forgets them., effect: [ { call: { target: group, "
+        "transition: relabel, inputs: { label: '\"gone\"' } } } ] }")
+    load(tee, "crm", text)
+    group = made(tee, "Group", "add", label="x")
+    ana = made(tee, "Contact", "add", name="ANA", nick="a", group=group)
+    took(tee, group, "own", owner=ana)
+    v = tee.post("/v1/request", {"transition": "forget", "actor": OP,
+                                 "object_id": ana,
+                                 "inputs": {"reason": "asked"}})
+    assert v["kind"] == ("satisfied" if admits else "invariant_violated"), v
+    for oid in (ana, group):
+        tee.post("/v1/history", {"actor": OP, "id": oid})
+    alike(tee)
+
+
+# each rule of a group, and the effect of its contact's erasure, by which the
+# erasure is refused, or taken and the rule admitted: an effect writing again
+# what the erasure took, or taking another element out of a set it thinned,
+# breaks the rule whatever the erasure took
+MARKED = {
+    "a copy written again": (
+        "last is null or last != Name.BO",
+        "call: { target: group, transition: mark, inputs: { who: Name.BO } }",
+        False),
+    "another element taken out": (
+        "state != IDLE or any(n in names where n == Name.BO)",
+        "call: { target: group, transition: unstamp }", False),
+    "its element taken out": (
+        "state != IDLE or any(n in names where n == Name.ANA)",
+        "call: { target: group, transition: stamp }", True),
+}
+
+
+@pytest.mark.parametrize("case", MARKED)
+def test_an_erasure_puts_back_only_what_it_took_alike(tee, case):
+    """An erasure admits a rule where what it took, put back where nothing
+    wrote it since, makes the rule hold, every other write standing, on
+    both runners (DESIGN.md §8, F2)."""
+    rule, effect, admits = MARKED[case]
+    note = "effect: [ { assign: { location: last, expr: inputs.who } } ] }"
+    last = "last: { type: Name, optional: true, personal: true }"
+    forget = "description: Forgets them. }"
+    text = GROUPED.replace("GROUP", rule).replace("CONTACT", "1 == 1").replace(
+        "ITEM", "1 == 1").replace("REQUIRED ", "")
+    for was, now in (
+            ("Name: [ANA]", "Name: [ANA, BO]"),
+            (forget, forget[:-2] + f", effect: [ {{ {effect} }} ] }}"),
+            (note, note[:-4] + ", { add: { location: names, expr: inputs.who }"
+             " } ] }"),
+            (last, last + "\n      names: { type: 'Name[]', personal: true }"),
+            ("      relabel: {",
+             "      mark: { kind: internal, from: [ACTIVE, IDLE], inputs: {"
+             " who: { type: Name } }, description: Marks a name., effect: [ {"
+             " assign: { location: last, expr: inputs.who } } ] }\n"
+             "      stamp: { kind: internal, from: [ACTIVE, IDLE], description:"
+             " Stamps the second name., effect: [ { add: { location: names,"
+             " expr: Name.BO } } ] }\n"
+             "      unstamp: { kind: internal, from: [ACTIVE, IDLE],"
+             " description: Unstamps it., effect: [ { remove: { location:"
+             " names, expr: Name.BO } } ] }\n      relabel: {")):
+        assert text.count(was) == 1, was
+        text = text.replace(was, now)
+    load(tee, "crm", text)
+    group = made(tee, "Group", "add", label="x")
+    ana = made(tee, "Contact", "add", name="ANA", group=group)
+    took(tee, group, "stamp")
+    took(tee, ana, "tell")
+    took(tee, group, "rest")
+    v = tee.post("/v1/request", {"transition": "forget", "actor": OP,
+                                 "object_id": ana,
+                                 "inputs": {"reason": "asked"}})
+    assert v["kind"] == ("satisfied" if admits else "invariant_violated"), v
+    for oid in (ana, group):
+        tee.post("/v1/history", {"actor": OP, "id": oid})
+    alike(tee)
 
 # a person, each of whose attributes a version drops and a later one adds, a
 # rule of the person's, and another type

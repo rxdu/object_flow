@@ -6,6 +6,7 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ### Changed, and may refuse what 0.34.0 accepted
 
+- An erasure admits only a rule it breaks, one that holds with what it took put back, every other write of the request standing. A rule its own effect breaks is refused, where the core and the runner admitted one that named an erased attribute or a reference to the erased object, whatever broke it (D765).
 - Check 61 refuses a metric guard's argument that reads a value an earlier outcome of the same request writes in each of its forms: an input a call, a creation or a cascade binds so, at any depth, and a member of a reference's object such an outcome writes, where both checkers found only an input a creation bound from the caller's own member. It no longer refuses an evaluator's argument, which the request resolves as it attempts it (D731).
 - Check 10 refuses a personal value a loop writes to an attribute that is not personal, or passes to a call or a creation that does: an expression reading a loop's item carries what the loop's array holds, where both checkers read the item as carrying nothing (D756).
 - A standing admission covers its invariant only while a publish leaves the invariant unchanged, its expression compared parsed: a version changing it discharges the admission and holds the violation a decision again, which an `admit` resolves, where the admission covered any invariant of its name (D740).

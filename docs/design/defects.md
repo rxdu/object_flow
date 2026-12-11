@@ -776,6 +776,7 @@ Findings from every review of this design. It began as the implementation-readin
 | [D762](#d762) | A publish judges a set or a counter it adds as absent | Resolved |
 | [D763](#d763) | A member tracked again opens no interval | Resolved |
 | [D764](#d764) | The core does not time the stored end of a one-to-one relationship | Open |
+| [D765](#d765) | An erasure admits a rule its own effect breaks | Resolved |
 ---
 
 ## Severity 1: breaks the model or a running system
@@ -4866,7 +4867,7 @@ Brought to the author the day it was found, with a recommendation (`TODO.md`, un
 ### D759
 **An erasure is refused for a rule that reads what it erased other than by name.** An erasure admits each invariant it leaves violated, since refusing it is not available (`DESIGN.md` §8). The core admitted only a rule naming an erased attribute of the object itself, or of an object one reference away. A rule reading the value through a derived attribute, `this`, a set's members, a query of the type, two references, or a copy on another object or that copy's interval was not admitted, so the erasure was refused `invariant_violated`. The runner was alike. 0.34.0 holds it. Found 2026-12-11 by a probe of D753's fix, and reproduced in both engines.
 
-**Resolved** 2026-12-11: a rule is admitted where its evaluation reads an object the erasure wrote, or an attribute of the object it reached, through whatever path and derived attribute (`request.rs`, `erasure_broke`, `invariant_reads`; `flowrun.py`, `erasure_broke`). A rule its own effect breaks, reading none of it, is still refused. Held by `an_erasure_admits_each_rule_it_breaks_however_it_reads_what_was_erased`, and through both engines by the Flow Studio's `test_an_erasure_admits_each_rule_it_breaks_alike`.
+**Resolved** 2026-12-11: a rule is admitted where it holds with what the erasure took put back, whatever it reads (D765). Held by `an_erasure_admits_each_rule_it_breaks_however_it_reads_what_was_erased`, and through both engines by the Flow Studio's `test_an_erasure_admits_each_rule_it_breaks_alike`.
 
 ### D760
 **A publish completing an erasure leaves a rule its redaction breaks unadmitted.** A publish newly marking an attribute personal redacts it on objects already erased, as the erasure would have, admitting what it breaks (`publish-and-import.md` §1 step 5). The core admitted only rules of the erased object that named the attribute. A rule reading it otherwise, as D759 lists, or a rule of another object whose copy the publish cleared, stayed broken and unadmitted, so that object's next write was refused for a violation it did not cause. The runner was alike. 0.34.0 holds it of the object's own rules; the copies on other objects are this release's (D741). Found 2026-12-11 with D759, and reproduced in both engines.
@@ -4893,3 +4894,7 @@ Brought to the author the day it was found, with a recommendation (`TODO.md`, un
 
 **Open**, waiting on the author. Tracking the end is a small change to the model. A store already holding such objects has no interval of the end, and the next publish would open one for each. Until then a metric over the end would count those objects as never holding it, where it now answers `not run`. *The choice:* fix it in a later release, with or without an upgrade step that opens the intervals; or fix it in 0.35.0, its intervals opened by the next publish.
 
+### D765
+**An erasure admits a rule its own effect breaks.** An erasure admits each invariant it leaves violated (`DESIGN.md` §8), and refuses one the request's other writes break (F2). The core admitted a failing rule that named an erased attribute or a reference to the erased object, whatever broke it, and the runner's code did alike. An erasure whose effect gives its group the label "gone" was taken against the group's rule `label != "gone" and (owner is null or owner.name is null or owner.name is not null)`, and the rule admitted. 0.34.0 holds it: its published binary took that erasure. D759's fix widened it to a rule reading what was erased through any path. Found 2026-12-11 by an automated security review of D759's fix. Reproduced on the published 0.34.0, and in both engines at D759's fix.
+
+**Resolved** 2026-12-11: each engine records what its erasures take, a value, a set's elements or an interval's value. It judges each failing rule again with that put back where nothing has written it since, every other write of the request standing. A rule failing there is refused (`request.rs`, `failing_unredacted`; `flowrun.py`, `failing_unredacted`). Held by `an_erasure_puts_back_only_what_it_took` and `an_erasure_admits_each_rule_it_breaks_however_it_reads_what_was_erased`, and through both engines by the Flow Studio's `test_an_erasure_puts_back_only_what_it_took_alike` and `test_an_erasure_admits_no_rule_its_own_effect_breaks_alike`.

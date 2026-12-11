@@ -12343,6 +12343,11 @@ types:
             "state != IDLE or any(i in this.intervals(last) where i.value is not null)",
         ),
         (
+            "its own interval",
+            "CONTACT",
+            "any(i in this.intervals(name) where i.value is not null)",
+        ),
+        (
             "a reference's copy",
             "ITEM",
             "group.state != Group.IDLE or group.last is not null",
@@ -12425,19 +12430,112 @@ types:
             ));
             assert!(!admitted(&s, what).is_empty(), "{what}");
         }
-        // one the erasure's own effect breaks, reading none of it
-        let text = ruled("GROUP", "label != \"gone\"").replace(
-            "forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them. }",
-            "forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them., effect: [ { call: { target: group, transition: relabel, inputs: { label: '\"gone\"' } } } ] }",
-        );
-        let lib = Library::load(&[("crm.yaml".into(), text)]).unwrap();
-        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
-        let [ana, _] = grouped(&mut s);
-        let refused = req(&mut s, "forget", (&ana, false), json!({"reason": "asked"}));
-        assert!(
-            matches!(refused, Verdict::InvariantViolated { .. }),
-            "{refused:?}"
-        );
+        // one the erasure's own effect breaks, reading none of what it erased
+        // or reading it too, the rule failing with it put back (F2); and one
+        // failing only where both the effect and the erasure wrote
+        for (rule, admits) in [
+            ("label != \"gone\"", false),
+            (
+                "label != \"gone\" and (owner is null or owner.name is null or owner.name is not null)",
+                false,
+            ),
+            ("label != \"gone\" or owner.name is not null", true),
+        ] {
+            let text = ruled("GROUP", rule).replace(
+                "forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them. }",
+                "forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them., effect: [ { call: { target: group, transition: relabel, inputs: { label: '\"gone\"' } } } ] }",
+            );
+            let lib = Library::load(&[("crm.yaml".into(), text)]).unwrap();
+            let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+            let [ana, _] = grouped(&mut s);
+            let v = req(&mut s, "forget", (&ana, false), json!({"reason": "asked"}));
+            if admits {
+                created(&v);
+                assert_eq!(admitted(&s, rule), ["Group.rule"], "{rule}");
+            } else {
+                assert!(
+                    matches!(v, Verdict::InvariantViolated { .. }),
+                    "{rule}: {v:?}"
+                );
+            }
+        }
+    }
+
+    /// `GROUPED` with a second name, a set of names a group is told, and
+    /// transitions that mark its name and stamp or unstamp the second, the
+    /// contact's erasure taking `effect` and the group `rule`.
+    fn marked(rule: &str, effect: &str) -> String {
+        let forget = "forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them. }";
+        let note = "effect: [ { assign: { location: last, expr: inputs.who } } ] }";
+        let last = "last: { type: Name, optional: true, personal: true }";
+        let relabel = "      relabel: {";
+        let mut text = ruled("GROUP", rule);
+        for (from, to) in [
+            ("Name: [ANA]", "Name: [ANA, BO]".to_string()),
+            (
+                forget,
+                forget.replace("them. }", &format!("them., effect: [ {{ {effect} }} ] }}")),
+            ),
+            (
+                note,
+                note.replace(
+                    " ] }",
+                    ", { add: { location: names, expr: inputs.who } } ] }",
+                ),
+            ),
+            (
+                last,
+                format!("{last}\n      names: {{ type: 'Name[]', personal: true }}"),
+            ),
+            (
+                relabel,
+                format!(
+                    "      mark: {{ kind: internal, from: [ACTIVE, IDLE], inputs: {{ who: {{ type: Name }} }}, description: Marks a name., effect: [ {{ assign: {{ location: last, expr: inputs.who }} }} ] }}\n      stamp: {{ kind: internal, from: [ACTIVE, IDLE], description: Stamps the second name., effect: [ {{ add: {{ location: names, expr: Name.BO }} }} ] }}\n      unstamp: {{ kind: internal, from: [ACTIVE, IDLE], description: Unstamps it., effect: [ {{ remove: {{ location: names, expr: Name.BO }} }} ] }}\n{relabel}"
+                ),
+            ),
+        ] {
+            assert_eq!(text.matches(from).count(), 1, "{from}");
+            text = text.replace(from, &to);
+        }
+        text
+    }
+
+    /// An erasure admits what it took, put back where nothing wrote it
+    /// since, and no more: a copy its effect gives another value, or an
+    /// element its effect takes out of a set the erasure thinned, breaks the
+    /// rule whatever the erasure took, and refuses the erasure (F2).
+    #[test]
+    fn an_erasure_puts_back_only_what_it_took() {
+        let mark = "call: { target: group, transition: mark, inputs: { who: Name.BO } }";
+        let unstamp = "call: { target: group, transition: unstamp }";
+        let ana_in = "state != IDLE or any(n in names where n == Name.ANA)";
+        let bo_in = "state != IDLE or any(n in names where n == Name.BO)";
+        for (rule, effect, admits) in [
+            ("last is null or last != Name.BO", mark, false),
+            (bo_in, unstamp, false),
+            (ana_in, "call: { target: group, transition: stamp }", true),
+        ] {
+            let lib = Library::load(&[("crm.yaml".into(), marked(rule, effect))])
+                .unwrap_or_else(|e| panic!("{rule}: {e:#?}"));
+            let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+            let add =
+                |s: &mut Store, t: &str, given: Json| created(&req(s, "add", (t, true), given));
+            let group = add(&mut s, "Group", json!({"label": "x"}));
+            let ana = add(&mut s, "Contact", json!({"name": "ANA", "group": group}));
+            created(&req(&mut s, "stamp", (&group, false), json!({})));
+            created(&req(&mut s, "tell", (&ana, false), json!({})));
+            created(&req(&mut s, "rest", (&group, false), json!({})));
+            let v = req(&mut s, "forget", (&ana, false), json!({"reason": "asked"}));
+            if admits {
+                created(&v);
+                assert_eq!(admitted(&s, rule), ["Group.rule"], "{rule}");
+            } else {
+                assert!(
+                    matches!(v, Verdict::InvariantViolated { .. }),
+                    "{rule}, {effect}: {v:?}"
+                );
+            }
+        }
     }
 
     /// A publish that completes an erasure admits each rule its redaction

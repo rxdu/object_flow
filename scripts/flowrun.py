@@ -254,6 +254,17 @@ def never_absent(spec):
     return () if is_set_attribute(spec) else 0 if (spec or {}).get("type") == "counter" else None
 
 
+def took_from(ctx, oid, a, was, many):
+    """What an erasure took of an object's attribute, given what it held before and whether it is a set: a set's
+    elements gathered over every erasure of the request, a value kept as the first found it."""
+    if many:
+        kind, had = ctx.took.setdefault((oid, a), ("elements", ()))
+        if kind == "elements":
+            ctx.took[(oid, a)] = (kind, had + was)
+    elif was is not ABSENT:
+        ctx.took.setdefault((oid, a), ("value", was))
+
+
 class Alone(tuple):
     """What an end a later version dropped held of the erased object alone, so nothing is read through it."""
 
@@ -681,14 +692,6 @@ def names_read(n):
     return set().union(*(names_read(p) for p in parts)) if parts else set()
 
 
-def members_of_this(n):
-    """The members an expression reads of `this`."""
-    if not isinstance(n, (tuple, list)):
-        return set()
-    own = {n[2]} if isinstance(n, tuple) and n[:2] == ("path", ("name", "this")) else set()
-    return own.union(*(members_of_this(p) for p in n))
-
-
 def truth(v):
     """A value as the three-valued logic reads it: True, False or ABSENT (unknown)."""
     return v if v is True or v is False else ABSENT
@@ -825,8 +828,6 @@ def proposal_event(store, key, verb, before, after, actor, position=None):
 
 class Store:
     """The objects of one example, built from an empty store holding version 0 and its operator."""
-
-    reading = None      # where an evaluation notes each object it reads, while one is asked to
 
     def __init__(self, kinds, enums, metrics=None, homes=None):
         self.kinds, self.enums = with_labels(kinds), enums
@@ -985,11 +986,6 @@ class Evaluator:
             n["objects"].add(v)
         return v
 
-    def read(self, ids):
-        """Noting the objects an evaluation reads, where the store is asked to."""
-        if self.s.reading is not None:
-            self.s.reading.update(ids)
-
     def named(self):
         """The objects noted, in ascending id order, which is creation order (DESIGN.md §5.1)."""
         return sorted((self.naming or {}).get("objects", ()), key=lambda i: self.s.objects[i].id_order)
@@ -1066,7 +1062,6 @@ class Evaluator:
         if not isinstance(base, str) or base not in self.s.objects:
             raise NotRunnable(f"a member `{m}` of a value that is not an object")
         o = self.s.objects[base]
-        self.read([base])
         t = self.s.kinds.get(o.type) or {}
         # a member added after format 1 that the type declares itself is the type's (ADR-0216)
         builtin = m not in YIELDING_MEMBERS or not declares_member(t, m)
@@ -1461,16 +1456,13 @@ class Evaluator:
         items = self.value(coll, env)
         if items is ABSENT:
             return ABSENT
-        scans = isinstance(items, tuple) and items[:1] == ("typeref",) and items[1] in self.s.kinds
-        if scans:
+        if isinstance(items, tuple) and items[:1] == ("typeref",) and items[1] in self.s.kinds:
             # a type scan: every object of the type and its family, in ascending id order (declaration-syntax.md §8), and
             # an invariant's every other object, the object written never in it, as the core's (ADR-0061 decision 1, D696)
             items = tuple(o.id for o in sorted(self.s.objects.values(), key=lambda o: o.id_order)
                           if self.s.is_a(o.type, items[1]) and not (self.others and o.id == self.this))
         if not isinstance(items, tuple):
             raise NotRunnable("an aggregate over a value that is not a collection")
-        if not scans:
-            self.read(i for i in items if isinstance(i, str) and i in self.s.objects)
         if self.naming is None:
             return self.aggregated(kind, distinct, var, items, where, body, env)
         # within it, what an element's where and body read names nothing; the outermost names what its where selects
@@ -1564,7 +1556,6 @@ class Evaluator:
                 return base["held"].get(args[0][1], ABSENT)
             if isinstance(base, str) and base in self.s.objects:
                 o = self.s.objects[base]
-                self.read([base])
                 if fn[2] == "intervals":
                     return self.intervals(o, args[0][1])
                 return self.entered_at(o, args[0][1]) if fn[2] == "entered_at" else self.time_in(o, args[0][1])
@@ -2629,7 +2620,11 @@ class Ctx:
         self.observed = []          # their attempt rows, each linked to the event of the transition whose clause failed
         self.asserted, self.admits = None, set()    # the object an assertion set, and what it admits
         self.erased = {}            # object id -> the personal attributes this request erased on it
-        self.reached = {}           # object id -> its attributes an erasure of another took a copy from
+        # what each erasure of the request took, as it held before the first took it, which the invariant check puts
+        # back to tell what the erasure broke from what the request's other writes broke (DESIGN.md §8, F2): by
+        # (object id, attribute), ("value", v) or ("elements", the elements taken out of a set); and each interval row
+        # blanked, with its value
+        self.took, self.took_rows = {}, []
         self.renamed = []           # each erased actor's identity and its object's id (ADR-0192 decision 4)
         self.position_of = {}       # object id -> the position of the event its current transition records
         self.taking = []            # (type, transition) of each transition being taken, the innermost last, which a
@@ -2882,6 +2877,8 @@ class Runner:
             # every object an invariant fails on, in ascending id order, every invariant that fails on it, and the
             # objects in conflict with them (DESIGN.md §5.5, library-api.md §4)
             failures, conflicting = [], set()
+            # what fails on each object where what an erasure redacted is put back, which the erasure did not break alone
+            unredacted = self.failing_unredacted(ctx, work) if ctx.took or ctx.took_rows else None
             for obj in sorted(work.objects.values(), key=lambda o: o.id_order):
                 if (self.kinds.get(obj.type) or {}).get("_observation_on") and obj.id not in written:
                     continue                    # a kind's invariants hold of a recording as written, and bind none older (D539)
@@ -2895,7 +2892,7 @@ class Runner:
                             "." in a and a.rpartition(".")[2] == n and work.is_a(obj.type, a.rpartition(".")[0])
                             for a in ctx.admits):
                         obj.admissions.add(n)           # an assertion's admission (§4.13)
-                    elif self.erasure_broke(ctx, obj, n):
+                    elif unredacted is not None and n not in unredacted.get(obj.id, ()):
                         obj.admissions.add(n)           # an erasure admits what it leaves violated, on that object (§4.13)
                         # recorded at the request's first event by position, which is so an override, as the core reads
                         # it (D724); a transition's event is appended after those it causes, so the first is not the earliest
@@ -3968,7 +3965,9 @@ class Runner:
             ctx.renamed.append((o.attrs[marked[0]], o.id))
         for a in erased:
             spec = (t.get("attributes") or {}).get(a)       # none for a dropped attribute's kept value
-            if is_set_attribute(spec) if spec is not None else isinstance(o.attrs[a], tuple):
+            many = is_set_attribute(spec) if spec is not None else isinstance(o.attrs[a], tuple)
+            took_from(ctx, o.id, a, o.attrs[a], many)
+            if many:
                 o.attrs[a] = ()             # a personal set is emptied, a set being never absent (ADR-0148)
             else:
                 del o.attrs[a]
@@ -4380,6 +4379,7 @@ class Runner:
                 for row in rows:
                     if row.get("value", ABSENT) is not ABSENT and (now or self.personal_under(
                             work, o, d, row.get("declaration_version", work.version))):
+                        ctx.took_rows.append((row, row["value"]))
                         row["value"] = ABSENT
 
     # ── the erasure's walk down (storage-schema.md §9 step 12, ADR-0160 decision 2) ─────────────────────────────────
@@ -4402,8 +4402,8 @@ class Runner:
             p = work.objects[oid]
             if oid == o.id or p.erased:
                 continue                # an erased object holds nothing personal to redact
-            self.clear(p, cleared.get(oid, {}))
-            ctx.reached.setdefault(oid, set()).update(cleared.get(oid, {}))
+            for a, was in self.clear(p, cleared.get(oid, {})):
+                took_from(ctx, oid, a, was, cleared[oid][a] is not None)
             self.redact_event(ctx, p)
 
     def flowed_from(self, ctx, own, holding, personal):
@@ -4421,12 +4421,17 @@ class Runner:
 
     @staticmethod
     def clear(p, names):
-        """Each attribute named cleared, or, of a set, the elements given with it taken out."""
+        """Each attribute named cleared, or, of a set, the elements given with it taken out; what it took of each, a value
+        or the elements of a set, given back."""
+        took = []
         for a, gone in names.items():
             if gone is None:
-                p.attrs.pop(a, None)
+                took.append((a, p.attrs.pop(a, ABSENT)))
             else:
-                p.attrs[a] = tuple(v for v in p.attrs.get(a, ()) if v not in gone)
+                held = p.attrs.get(a, ())
+                took.append((a, tuple(v for v in held if v in gone)))
+                p.attrs[a] = tuple(v for v in held if v not in gone)
+        return took
 
     def walk_up(self, ctx, e, tainted, redacted):
         """The callers that passed a tainted value on (storage-schema.md §9 step 3): up the event's cause chain, each
@@ -4526,8 +4531,7 @@ class Runner:
                                 gone |= left & set(p.attrs[now])
                         continue
                     names = self.names_since(work, p, under, a)
-                    self.blank_intervals(work, p, f, a, names)
-                    ctx.reached.setdefault(p.id, set()).update(names)
+                    ctx.took_rows += self.blank_intervals(work, p, f, a, names)
                     for now in holds.get(a, ()):
                         if p.last_wrote(now) == f["position"]:
                             cleared.setdefault(p.id, {})[now] = None
@@ -4540,19 +4544,24 @@ class Runner:
 
     def blank_intervals(self, work, p, f, a, names):
         """The interval an event opened with a value that flowed into attribute `a`, and each a publish since opened
-        carrying it on, under another name a move gave it, blanked, but one a correction has given another value."""
+        carrying it on, under another name a move gave it, blanked, but one a correction has given another value; each
+        row blanked given back with its value."""
+        blanked = []
         own = [row for d in names for row in p.spans.get(d, ())]
         for row in [row for row in own if row.position == f["position"]]:
             v = row.get("value", ABSENT)
             if v is ABSENT or row.get("corrected_by", ABSENT) is not ABSENT:
                 continue
+            blanked.append((row, v))
             row["value"] = ABSENT
             until = min((r.position for r in own if r.position > f["position"]), default=work.position)
             for d, rows in p.spans.items():
                 for r in rows:
                     if r["migrated"] and f["position"] < r.position <= until and r.get("value") == v and self.name_then(
                             work, p, f["declaration_version"], d, frm=r["declaration_version"], source=True) == a:
+                        blanked.append((r, r["value"]))
                         r["value"] = ABSENT
+        return blanked
 
     def elements_left(self, work, p, px, f, a):
         """The elements an event's step gave a set that are still its own, each gone from what the events since record of
@@ -4810,23 +4819,32 @@ class Runner:
                             by_actor.add(st2[k2]["location"])
         return writes, by_actor
 
-    def erasure_broke(self, ctx, obj, n):
-        """Whether invariant n fails on obj because this request erased what it reads: an attribute of obj's own, or a
-        copy it held; or, of a declared one, another object, through whatever references, aggregates and derived
-        attributes its evaluation reads it by (DESIGN.md §8, ADR-0147)."""
-        taken = ctx.erased.get(obj.id, set()) | ctx.reached.get(obj.id, set())
-        if taken & self.reads(obj.type, n):
-            return True
-        inv = ((self.kinds.get(obj.type) or {}).get("invariants") or {}).get(n)
-        others = (set(ctx.erased) | set(ctx.reached)) - {obj.id}
-        if inv is None or not others:
-            return False
-        ctx.work.reading = set()
+    def failing_unredacted(self, ctx, work):
+        """The invariants failing on each object, by id, where what this request's erasures took is put back, every other
+        write of the request standing: a value still absent, the elements taken out of a set, and an interval's value
+        still blank. One failing here the erasure did not break, and it is not admitted (DESIGN.md §8, F2)."""
+        saved, rows = {}, []
+        for (oid, a), (kind, was) in ctx.took.items():
+            o = work.objects.get(oid)
+            if o is None:
+                continue
+            saved.setdefault(oid, (o, dict(o.attrs)))
+            held = o.attrs.get(a, ABSENT)
+            if kind == "value" and held is ABSENT:
+                o.attrs[a] = was
+            elif kind == "elements" and is_set_attribute(((self.kinds.get(o.type) or {}).get("attributes") or {}).get(a)):
+                o.attrs[a] = held + tuple(x for x in was if x not in held)
+        for row, was in ctx.took_rows:
+            if row.get("value", ABSENT) is ABSENT:
+                rows.append(row)
+                row["value"] = was
         try:
-            Evaluator(ctx.work, obj.type, obj.id, others=True).noting(obj.id).value(flowexpr.parse(inv["expression"]), {})
-            return bool(others & ctx.work.reading)
+            return {o.id: set(self.failing_invariants(work, o)) for o in work.objects.values()}
         finally:
-            ctx.work.reading = None
+            for row in rows:
+                row["value"] = ABSENT
+            for o, attrs in saved.values():
+                o.attrs = attrs
 
     def reads(self, tn, n):
         """The attributes an invariant reads, generated ones included: an attribute's uniqueness, a state's requirement."""
@@ -4840,14 +4858,7 @@ class Runner:
             state = {s.lower(): v for s, v in (t.get("states") or {}).items()}.get(n[:-len("_invariant")]) or {}
             return set(state.get("required_attributes") or [])
         inv = (t.get("invariants") or {}).get(n)
-        read, reading = set(), [inv["expression"]] if inv else []
-        while reading:
-            e = flowexpr.parse(reading.pop())
-            new = (names_read(e) | members_of_this(e)) - read
-            read |= new
-            # and what each derived attribute it reads does
-            reading += [d["expression"] for m, d in (t.get("derived_attributes") or {}).items() if m in new]
-        return read
+        return names_read(flowexpr.parse(inv["expression"])) if inv else set()
 
     def invariant_objects(self, store, o, n):
         """The objects in conflict where an invariant fails on an object, chosen as an unsatisfied clause's are, the

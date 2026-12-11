@@ -1578,7 +1578,7 @@ def install(store, installed, report, change_id, identity, kind):
     store.given = {**getattr(store, "given", {}), new_version: [(tn, e.get("to"), gives) for tn, e, gives in given]}
     # and what flowed between their events and other objects', as an erasure under the new marking would reach it, each
     # other object it reaches recording one `redact` event (DESIGN.md §8, ADR-0299)
-    redacted, cleared, ctx = {}, {}, SimpleNamespace(work=store, reached={})
+    redacted, cleared, ctx = {}, {}, SimpleNamespace(work=store, took={}, took_rows=[])
     for x, names, fresh in newly:
         own = [e for e in store.events if e["object"] == x.id and e["position"] < publish]
         reached, held = judge.flowed_from(
