@@ -65,11 +65,11 @@ static TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| {
 type Pairs = Vec<(String, String)>;
 
 /// The transitions a request of `tn.xn` reaches beyond its own: those its
-/// cascades and follows drive, at any depth, whose refusal is the request's own, its
-/// clause qualified; and those past a call or a creation, whose refusal is
-/// answered `call_refused` (`DESIGN.md` §5.5, issue #83); and whether it
-/// reaches a call whose target's type cannot be known, which may act on any
-/// object (issue #125).
+/// follows drive, at any depth, whose refusal is the request's own, its
+/// clause qualified; and those past a call, a creation or a cascade, whose
+/// refusal is answered `call_refused` (`DESIGN.md` §5.5, issue #83,
+/// ADR-0299); and whether it reaches a call whose target's type cannot be
+/// known, which may act on any object (issue #125).
 fn beyond(kinds: &Obj, tn: &str, xn: &str) -> (Pairs, Pairs, bool) {
     let (mut cascaded, mut called, mut blind) = (Vec::new(), Vec::new(), false);
     let followed = super::names::followed_by(kinds);
@@ -92,7 +92,7 @@ fn beyond(kinds: &Obj, tn: &str, xn: &str) -> (Pairs, Pairs, bool) {
                     nexts.push((
                         Some(part.trim_end_matches(['[', ']']).to_string()),
                         c.get("transition").map(py_str).unwrap_or_default(),
-                        past,
+                        true,
                     ));
                 }
             }
@@ -1437,8 +1437,9 @@ fn expect_errors(
                         .any(|f| re(&format!(r"\b{}\(", regex::escape(f))).is_match(&text))
             };
             // the refusal names the transition's own guard bare, and a guard of
-            // a part a cascade drives qualified by its type; a guard past a
-            // call or a creation refuses the request as call_refused (issue #83)
+            // a follower a follow drives qualified by its type; a guard past a
+            // call, a creation or a cascade refuses the request as
+            // call_refused (issue #83, ADR-0299)
             let kinds = &c.kinds;
             let (cascaded, called, _blind) = beyond(kinds, tn, xn);
             let transition = |k: &str, t: &str| {
@@ -1525,15 +1526,15 @@ fn expect_errors(
                     )
                 } else if let Some((k, t)) = by_call.first() {
                     format!(
-                        "{clause} is a guard of {k}.{t}, which {tn}.{xn} reaches by a call or a creation, so the request is refused as call_refused, with the clause {k}.{cn}"
+                        "{clause} is a guard of {k}.{t}, which {tn}.{xn} reaches by a call, a creation or a cascade, so the request is refused as call_refused, with the clause {k}.{cn}"
                     )
                 } else if let Some((k, t)) = by_part.first() {
                     format!(
-                        "{clause} is a guard of {k}.{t}, which a cascade of {tn}.{xn} drives, and a refusal names it qualified, as {k}.{cn}"
+                        "{clause} is a guard of {k}.{t}, which a follow of {tn}.{xn} drives, and a refusal names it qualified, as {k}.{cn}"
                     )
                 } else {
                     format!(
-                        "{clause} is not a guard of {tn}.{xn}, a generated guard, or a guard of a part a cascade of it drives, written <Type>.<condition>"
+                        "{clause} is not a guard of {tn}.{xn}, a generated guard, or a guard of a follower a follow of it drives, written <Type>.<condition>"
                     )
                 };
                 c.out

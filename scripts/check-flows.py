@@ -1546,10 +1546,10 @@ def composite_parts(tn, kinds):
 
 
 def beyond(kinds, tn, xn):
-    """The transitions a request of tn.xn reaches beyond its own, as (type, transition): those its cascades and follows
-    drive, at any depth, whose refusal is the request's own, its clause qualified; and those past a call or a creation,
-    whose refusal is answered call_refused (DESIGN.md §5.5, issue #83); and whether it reaches a call whose target's
-    type cannot be known, which may act on any object (issue #125)."""
+    """The transitions a request of tn.xn reaches beyond its own, as (type, transition): those its follows drive, at
+    any depth, whose refusal is the request's own, its clause qualified; and those past a call, a creation or a
+    cascade, whose refusal is answered call_refused (DESIGN.md §5.5, issue #83, ADR-0299); and whether it reaches a
+    call whose target's type cannot be known, which may act on any object (issue #125)."""
     cascaded, called, blind = [], [], False
     followed = followed_by(kinds)
     todo, seen = [(tn, xn, False)], {(tn, xn, False)}
@@ -1558,7 +1558,7 @@ def beyond(kinds, tn, xn):
         x = ((kinds.get(k) or {}).get("transitions") or {}).get(t)
         if x is None:
             continue
-        nexts = [(str(spec.get("reference", "")).rstrip("[]"), c.get("transition"), past)
+        nexts = [(str(spec.get("reference", "")).rstrip("[]"), c.get("transition"), True)
                  for spec, clauses, _here in composite_parts(k, kinds) for c in clauses if t in (c.get("on") or [])]
         # a follower is driven as a part is, its refusal the request's own (ADR-0292 decision 2)
         nexts += [(fn, ft, past) for fn, ft, _an, _i, _c in followed.get((k, t), [])]
@@ -7668,8 +7668,9 @@ def example_errors(doc, kinds, modules):
                 # an evaluator not answering, or answering too old, refuses with temporal whatever is declared (ADR-0148)
                 text = " ".join(str((cond or {}).get("expression", "")).split())
                 return remedy == "temporal" and any(re.search(rf"\b{re.escape(f)}\(", text) for f in functions)
-            # the refusal names the transition's own guard bare, and a guard of a part a cascade drives qualified by
-            # its type; a guard past a call or a creation refuses the request as call_refused (issue #83)
+            # the refusal names the transition's own guard bare, and a guard of a follower a follow drives qualified
+            # by its type; a guard past a call, a creation or a cascade refuses the request as call_refused (issue #83,
+            # ADR-0299)
             cascaded, called, _blind = beyond(kinds, tn, xn)
 
             def guards(k, t):
@@ -7698,14 +7699,15 @@ def example_errors(doc, kinds, modules):
                 if not bare and ct == tn and cn in (x.get("guards") or {}):
                     why = f"{clause} is {tn}.{xn}'s own guard, which a refusal names unqualified, as {cn}"
                 elif by_call:
-                    why = (f"{clause} is a guard of {by_call[0][0]}.{by_call[0][1]}, which {tn}.{xn} reaches by a call "
-                           f"or a creation, so the request is refused as call_refused, with the clause {by_call[0][0]}.{cn}")
+                    why = (f"{clause} is a guard of {by_call[0][0]}.{by_call[0][1]}, which {tn}.{xn} reaches by a call, "
+                           f"a creation or a cascade, so the request is refused as call_refused, with the clause "
+                           f"{by_call[0][0]}.{cn}")
                 elif by_part:
-                    why = (f"{clause} is a guard of {by_part[0][0]}.{by_part[0][1]}, which a cascade of {tn}.{xn} drives, "
+                    why = (f"{clause} is a guard of {by_part[0][0]}.{by_part[0][1]}, which a follow of {tn}.{xn} drives, "
                            f"and a refusal names it qualified, as {by_part[0][0]}.{cn}")
                 else:
-                    why = (f"{clause} is not a guard of {tn}.{xn}, a generated guard, or a guard of a part a cascade of "
-                           f"it drives, written <Type>.<condition>")
+                    why = (f"{clause} is not a guard of {tn}.{xn}, a generated guard, or a guard of a follower a follow "
+                           f"of it drives, written <Type>.<condition>")
                 out.append((here + ("clause",), "names", why))
         elif verdict == "invariant_violated":
             clause = want.get("clause")
@@ -14044,30 +14046,35 @@ def unsatisfied_clause_plants():
     begin = "{ object: b, transition: begin, inputs: { limit: 0 } }"
     close = "{ object: w, transition: close }"
     limit = "remedy: self_serviceable"
-    call = ("{} is a guard of Thing.{}, which {} reaches by a call or a creation, so the request is refused as "
-            "call_refused, with the clause Thing.a_positive_limit")
+    call = ("{} is a guard of {}, which {} reaches by a call, a creation or a cascade, so the request is refused as "
+            "call_refused, with the clause {}")
     cases = [
         ("a call of the same type's transition", finish, f"{{ verdict: unsatisfied, clause: Thing.a_positive_limit, {limit} }}",
-         [call.format("Thing.a_positive_limit", "begin", "Thing.finish")]),
+         [call.format("Thing.a_positive_limit", "Thing.begin", "Thing.finish", "Thing.a_positive_limit")]),
         ("a call's guard named bare", finish, f"{{ verdict: unsatisfied, clause: a_positive_limit, {limit} }}",
-         [call.format("a_positive_limit", "begin", "Thing.finish")]),
+         [call.format("a_positive_limit", "Thing.begin", "Thing.finish", "Thing.a_positive_limit")]),
         ("a creation", "{ object: a, transition: spawn, inputs: { child_limit: 0 } }",
          f"{{ verdict: unsatisfied, clause: Thing.a_positive_limit, {limit} }}",
-         [call.format("Thing.a_positive_limit", "open_limited", "Thing.spawn")]),
+         [call.format("Thing.a_positive_limit", "Thing.open_limited", "Thing.spawn", "Thing.a_positive_limit")]),
         ("a call of another type's transition", go, f"{{ verdict: unsatisfied, clause: Thing.a_positive_limit, {limit} }}",
-         [call.format("Thing.a_positive_limit", "begin", "Other.go")]),
+         [call.format("Thing.a_positive_limit", "Thing.begin", "Other.go", "Thing.a_positive_limit")]),
         ("a part's guard no cascade of the transition drives", go,
          "{ verdict: unsatisfied, clause: Piece.piece_ready, remedy: dependent }",
-         ["Piece.piece_ready is not a guard of Other.go, a generated guard, or a guard of a part a cascade of it drives, "
-          "written <Type>.<condition>"]),
+         ["Piece.piece_ready is not a guard of Other.go, a generated guard, or a guard of a follower a follow of it "
+          "drives, written <Type>.<condition>"]),
         ("the transition's own guard qualified", begin, f"{{ verdict: unsatisfied, clause: Thing.a_positive_limit, {limit} }}",
          ["Thing.a_positive_limit is Thing.begin's own guard, which a refusal names unqualified, as a_positive_limit"]),
         ("a part's guard named bare", close, "{ verdict: unsatisfied, clause: piece_ready, remedy: dependent }",
-         ["piece_ready is a guard of Piece.stop, which a cascade of Whole.close drives, and a refusal names it "
-          "qualified, as Piece.piece_ready"]),
+         [call.format("piece_ready", "Piece.stop", "Whole.close", "Piece.piece_ready")]),
         ("the transition's own guard bare", begin, f"{{ verdict: unsatisfied, clause: a_positive_limit, {limit} }}", []),
-        ("a part's guard a cascade drives", close, "{ verdict: unsatisfied, clause: Piece.piece_ready, remedy: dependent }", []),
-        ("a guard two cascades down", close, "{ verdict: unsatisfied, clause: Bit.bit_ready, remedy: dependent }", []),
+        # a part's refusal is the cascade's call refused, at any depth (DESIGN.md §5.5, ADR-0299)
+        ("a part's guard a cascade drives, as unsatisfied", close,
+         "{ verdict: unsatisfied, clause: Piece.piece_ready, remedy: dependent }",
+         [call.format("Piece.piece_ready", "Piece.stop", "Whole.close", "Piece.piece_ready")]),
+        ("a guard two cascades down, as unsatisfied", close, "{ verdict: unsatisfied, clause: Bit.bit_ready, remedy: dependent }",
+         [call.format("Bit.bit_ready", "Bit.stop", "Whole.close", "Bit.bit_ready")]),
+        ("a part's guard a cascade drives", close, "{ verdict: call_refused, clause: Piece.piece_ready, remedy: dependent }", []),
+        ("a guard two cascades down", close, "{ verdict: call_refused, clause: Bit.bit_ready, remedy: dependent }", []),
         ("a call's guard as call_refused", finish, "{ verdict: call_refused, clause: Thing.a_positive_limit }", []),
     ]
     ok = True
@@ -14082,13 +14089,13 @@ def unsatisfied_clause_plants():
     # run by the reference runner, each clean form answered as written; one expecting the piece where its bit refuses
     # passes step 3 and fails its run
     runs = (setups + example("own", begin, f"{{ verdict: unsatisfied, clause: a_positive_limit, {limit} }}")
-            + example("part", close, "{ verdict: unsatisfied, clause: Piece.piece_ready, remedy: dependent }")
-            + example("bit", close, "{ verdict: unsatisfied, clause: Bit.bit_ready, remedy: dependent }", "deep")
+            + example("part", close, "{ verdict: call_refused, clause: Piece.piece_ready, remedy: dependent }")
+            + example("bit", close, "{ verdict: call_refused, clause: Bit.bit_ready, remedy: dependent }", "deep")
             + example("called", finish, "{ verdict: call_refused, clause: Thing.a_positive_limit }"))
     found, _notes = check([("things.yaml", module), ("things.examples.yaml", runs)])
     wrong, _notes = check([("things.yaml", module), ("things.examples.yaml", runs.replace(
-        "given: deep\n    request: { object: w, transition: close }\n    expect: { verdict: unsatisfied, clause: Bit.bit_ready",
-        "given: deep\n    request: { object: w, transition: close }\n    expect: { verdict: unsatisfied, clause: Piece.piece_ready"))])
+        "given: deep\n    request: { object: w, transition: close }\n    expect: { verdict: call_refused, clause: Bit.bit_ready",
+        "given: deep\n    request: { object: w, transition: close }\n    expect: { verdict: call_refused, clause: Piece.piece_ready"))])
     hit = found == [] and [x[3] for x in wrong] == ["example"] and "bit:" in wrong[0][4]
     ok &= hit
     print(f"  an unsatisfied example's clause, run by the reference runner's examples: "

@@ -3792,8 +3792,8 @@ class Runner:
                     try:
                         self.take(ctx, ptype, clause["transition"], p, values, depth + 1)
                     except Refused as r:
-                        raise Refused(r.verdict, qualified(r.clause, ptype) if r.verdict != "call_refused" else r.clause,
-                                      r.remedy, detail=f"cascading to {p}: {r.detail}")
+                        # a part's refusal is the cascade's call refused, naming the part (DESIGN.md §5.5, ADR-0299)
+                        raise self.call_refused(r, f"cascade {an}.{clause['transition']}", ptype, p) from None
 
     def followed(self, tn, xn):
         """Each follows clause naming tn.xn, as (the follower's type, the reference, the clause), in the order the flow

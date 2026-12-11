@@ -17714,7 +17714,7 @@
     62,
     "fatal",
     "names",
-    "photo_missing is not a guard of ServiceJob.finish, a generated guard, or a guard of a part a cascade of it drives, written <Type>.<condition>"
+    "photo_missing is not a guard of ServiceJob.finish, a generated guard, or a guard of a follower a follow of it drives, written <Type>.<condition>"
    ],
    [
     "service.yaml",
@@ -33815,7 +33815,7 @@
     21,
     "fatal",
     "names",
-    "Thing.a_positive_limit is a guard of Thing.begin, which Thing.finish reaches by a call or a creation, so the request is refused as call_refused, with the clause Thing.a_positive_limit"
+    "Thing.a_positive_limit is a guard of Thing.begin, which Thing.finish reaches by a call, a creation or a cascade, so the request is refused as call_refused, with the clause Thing.a_positive_limit"
    ],
    [
     "things.yaml",
@@ -33855,7 +33855,7 @@
     21,
     "fatal",
     "names",
-    "a_positive_limit is a guard of Thing.begin, which Thing.finish reaches by a call or a creation, so the request is refused as call_refused, with the clause Thing.a_positive_limit"
+    "a_positive_limit is a guard of Thing.begin, which Thing.finish reaches by a call, a creation or a cascade, so the request is refused as call_refused, with the clause Thing.a_positive_limit"
    ],
    [
     "things.yaml",
@@ -33895,7 +33895,7 @@
     21,
     "fatal",
     "names",
-    "Thing.a_positive_limit is a guard of Thing.open_limited, which Thing.spawn reaches by a call or a creation, so the request is refused as call_refused, with the clause Thing.a_positive_limit"
+    "Thing.a_positive_limit is a guard of Thing.open_limited, which Thing.spawn reaches by a call, a creation or a cascade, so the request is refused as call_refused, with the clause Thing.a_positive_limit"
    ],
    [
     "things.yaml",
@@ -33935,7 +33935,7 @@
     21,
     "fatal",
     "names",
-    "Thing.a_positive_limit is a guard of Thing.begin, which Other.go reaches by a call or a creation, so the request is refused as call_refused, with the clause Thing.a_positive_limit"
+    "Thing.a_positive_limit is a guard of Thing.begin, which Other.go reaches by a call, a creation or a cascade, so the request is refused as call_refused, with the clause Thing.a_positive_limit"
    ],
    [
     "things.yaml",
@@ -33975,7 +33975,7 @@
     21,
     "fatal",
     "names",
-    "Piece.piece_ready is not a guard of Other.go, a generated guard, or a guard of a part a cascade of it drives, written <Type>.<condition>"
+    "Piece.piece_ready is not a guard of Other.go, a generated guard, or a guard of a follower a follow of it drives, written <Type>.<condition>"
    ],
    [
     "things.yaml",
@@ -34055,7 +34055,7 @@
     21,
     "fatal",
     "names",
-    "piece_ready is a guard of Piece.stop, which a cascade of Whole.close drives, and a refusal names it qualified, as Piece.piece_ready"
+    "piece_ready is a guard of Piece.stop, which Whole.close reaches by a call, a creation or a cascade, so the request is refused as call_refused, with the clause Piece.piece_ready"
    ],
    [
     "things.yaml",
@@ -34145,7 +34145,7 @@
   "could_violate": {}
  },
  {
-  "label": "unsatisfied_clause_plants: a part's guard a cascade drives",
+  "label": "unsatisfied_clause_plants: a part's guard a cascade drives, as unsatisfied",
   "files": [
    [
     "things.yaml",
@@ -34154,6 +34154,86 @@
    [
     "things.examples.yaml",
     "94a6c4507d2da4b4"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "things.examples.yaml",
+    21,
+    "fatal",
+    "names",
+    "Piece.piece_ready is a guard of Piece.stop, which Whole.close reaches by a call, a creation or a cascade, so the request is refused as call_refused, with the clause Piece.piece_ready"
+   ],
+   [
+    "things.yaml",
+    60,
+    "notice",
+    "unbounded_reach",
+    "Whole.pieces's cascade on close takes at most 10 of it, and no invariant of Whole holds it to 10: past 10, each is refused over_limit, and an object holding more can never take it; declare one such as count(x in pieces) <= 10 (ADR-0201)"
+   ],
+   [
+    "things.yaml",
+    86,
+    "notice",
+    "unbounded_reach",
+    "Piece.bits's cascade on stop takes at most 10 of it, and no invariant of Piece holds it to 10: past 10, each is refused over_limit, and an object holding more can never take it; declare one such as count(x in bits) <= 10 (ADR-0201)"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "unsatisfied_clause_plants: a guard two cascades down, as unsatisfied",
+  "files": [
+   [
+    "things.yaml",
+    "6d66b27658865493"
+   ],
+   [
+    "things.examples.yaml",
+    "f33a095553743e17"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "things.examples.yaml",
+    21,
+    "fatal",
+    "names",
+    "Bit.bit_ready is a guard of Bit.stop, which Whole.close reaches by a call, a creation or a cascade, so the request is refused as call_refused, with the clause Bit.bit_ready"
+   ],
+   [
+    "things.yaml",
+    60,
+    "notice",
+    "unbounded_reach",
+    "Whole.pieces's cascade on close takes at most 10 of it, and no invariant of Whole holds it to 10: past 10, each is refused over_limit, and an object holding more can never take it; declare one such as count(x in pieces) <= 10 (ADR-0201)"
+   ],
+   [
+    "things.yaml",
+    86,
+    "notice",
+    "unbounded_reach",
+    "Piece.bits's cascade on stop takes at most 10 of it, and no invariant of Piece holds it to 10: past 10, each is refused over_limit, and an object holding more can never take it; declare one such as count(x in bits) <= 10 (ADR-0201)"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "unsatisfied_clause_plants: a part's guard a cascade drives",
+  "files": [
+   [
+    "things.yaml",
+    "6d66b27658865493"
+   ],
+   [
+    "things.examples.yaml",
+    "515dc1148d1748d3"
    ]
   ],
   "previous": {},
@@ -34221,7 +34301,7 @@
    ],
    [
     "things.examples.yaml",
-    "f33a095553743e17"
+    "b7295ba9d0d6c7c0"
    ]
   ],
   "previous": {},
@@ -34357,7 +34437,7 @@
    ],
    [
     "things.examples.yaml",
-    "91342ea50ab8a21d"
+    "a40e190a381b24fe"
    ]
   ],
   "previous": {},
@@ -34425,7 +34505,7 @@
    ],
    [
     "things.examples.yaml",
-    "b427494c57d5beed"
+    "801583a49d9c1848"
    ]
   ],
   "previous": {},
@@ -34449,7 +34529,7 @@
     27,
     "fatal",
     "example",
-    "bit: expected the clause Piece.piece_ready, and it is refused as unsatisfied Bit.bit_ready dependent cascading to piece-2: cascading to bit-3:"
+    "bit: expected the clause Piece.piece_ready, and it is refused as call_refused Bit.bit_ready dependent cascade pieces.stop on piece-2: call_refused"
    ],
    [
     "things.yaml",

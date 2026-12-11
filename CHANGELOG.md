@@ -6,6 +6,7 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ### Changed, and may refuse what 0.34.0 accepted
 
+- A part a cascade drives that refuses gives `call_refused`, its `step` `cascade <attribute>.<transition>`, its `object_id` the part and its `verdict` the part's own, as a refused call does, where the request gave the part's verdict and named no part. An example expecting a cascaded part's guard as `unsatisfied` is refused at step 3 and expects `call_refused` instead; a follower still refuses with its own verdict (D737).
 - An effect may not bind a name, by a `create`'s `result` or a loop's `item`, while an earlier binding of it is in scope: the core took the later binding, so `supersede: n` named the second object (D738).
 - A mirror may not declare a superseding state, since the import names no successor and would leave its objects superseded by nothing (D736).
 - An example's expected `values` may not name `id`, which is opaque: an example names an object by its alias (D734).

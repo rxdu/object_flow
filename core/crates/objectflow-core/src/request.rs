@@ -843,8 +843,8 @@ fn entry_inputs_read(
     }
 }
 
-/// A refusal of a part a cascade drives, its clause qualified by the part's
-/// type (`flow-format.md` §11.4).
+/// A refusal of a follower a follow drives, its clause qualified by the
+/// follower's type (`flow-format.md` §11.4, ADR-0292).
 fn as_part(stop: Stop, type_: &str) -> Stop {
     match stop {
         Stop::Refused(Verdict::Unsatisfied { clause, remedy }, r) => Stop::Refused(
@@ -6313,6 +6313,9 @@ fn cascades(
                 });
             }
             for (p, ptype) in driven {
+                // a part's refusal is the cascade's call refused, naming the
+                // part (`DESIGN.md` §5.5, ADR-0299)
+                let step = format!("cascade {an}.{}", clause.transition);
                 let mut values = BTreeMap::new();
                 for (k, e) in &clause.inputs {
                     let ev = Evaluator::new(&ctx.work, Some(t), Some(id))
@@ -6341,11 +6344,11 @@ fn cascades(
                     alloc,
                     &ptype,
                     &clause.transition,
-                    Some(p),
+                    Some(p.clone()),
                     values,
                     depth + 1,
                 )
-                .map_err(|s| as_part(s, &ptype))?;
+                .map_err(|s| call_refused(s, step, &ptype, Some(p)))?;
             }
         }
     }
@@ -24175,8 +24178,18 @@ types:
                 (&slot, false),
                 json!({"why": "a secret"}),
             );
+            // a follower's refusal is the request's own, and a part's the
+            // cascade's call refused (ADR-0292, ADR-0299)
+            let qualified = format!("{by}.not_blocked");
             assert!(
-                matches!(&v, Verdict::Unsatisfied { clause, .. } if *clause == format!("{by}.not_blocked")),
+                match &v {
+                    Verdict::Unsatisfied { clause, .. } => by == "Hold" && *clause == qualified,
+                    Verdict::CallRefused { step, clause, .. } =>
+                        by == "Shift"
+                            && step == "cascade shifts.end"
+                            && clause.as_deref() == Some(qualified.as_str()),
+                    _ => false,
+                },
                 "{by}: {v:?}"
             );
             let w = s.snapshot().unwrap();

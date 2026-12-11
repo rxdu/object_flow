@@ -23,12 +23,12 @@ examples:
     description: The case.
     given: base
     request: { object: w, transition: close }
-    expect: { verdict: unsatisfied, clause: Piece.piece_ready, remedy: dependent }
+    expect: { verdict: call_refused, clause: Piece.piece_ready, remedy: dependent }
   bit:
     description: The case.
     given: deep
     request: { object: w, transition: close }
-    expect: { verdict: unsatisfied, clause: Bit.bit_ready, remedy: dependent }
+    expect: { verdict: call_refused, clause: Bit.bit_ready, remedy: dependent }
   called:
     description: The case.
     given: base
