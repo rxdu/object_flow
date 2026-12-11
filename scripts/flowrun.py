@@ -3948,8 +3948,11 @@ class Runner:
         # under the installed version and every earlier one, since a proposal filed under an earlier one holds what that
         # version's effect passed
         reaching = {}
-        for kinds in [self.kinds] + list((getattr(work, "history", None) or {}).values()):
-            for route, calls in self.reaching_calls(kinds, kinds.get(o.type) or {}).items():
+        installed = self.kinds.get(o.type) or {}
+        for v, kinds in [(work.version, self.kinds)] + sorted((getattr(work, "history", None) or {}).items()):
+            # the type the erased object was under that version, a move's included (ADR-0229)
+            then = kinds.get(o.type if v == work.version else self.type_then(work, o.id, o.type, v)) or {}
+            for route, calls in self.reaching_calls(kinds, then, installed).items():
                 reaching.setdefault(route, []).extend(calls)
         for key, proposal in work.proposals.items():
             calls = reaching.get((proposal.get("type"), proposal["transition"]))
@@ -3986,7 +3989,7 @@ class Runner:
                 proposal_event(work, key, "redact", p.state, p.state, ctx.who["id"])
             ctx.erased.setdefault(key, set()).update(redacted)
 
-    def reaching_calls(self, kinds, erased):
+    def reaching_calls(self, kinds, erased, installed=None):
         """Each proposable transition, by its type and name, whose effect makes calls that can pass an input into a
         personal attribute of the erased object's type `erased`, found from the declarations alone: each call's target,
         the loops around it as (item, array), and the inputs its personal arguments read. A call is matched by the
@@ -4010,7 +4013,11 @@ class Runner:
                             for arg, e in (c.get("inputs") or {}).items():
                                 # an input the transition holds personal, or one naming a personal attribute; one
                                 # reading a loop's item carries what the loops' arrays read
-                                if input_personal(erased, ct, arg) or (attrs.get(arg) or {}).get("personal"):
+                                # personal as the version declares it, or as the installed one marks it
+                                now = (((installed or {}).get("attributes") or {}).get(arg) or {}).get("personal") or (
+                                    input_personal(installed or {}, ((installed or {}).get("transitions") or {}).get(
+                                        c.get("transition")) or {}, arg))
+                                if input_personal(erased, ct, arg) or (attrs.get(arg) or {}).get("personal") or now:
                                     read |= set(inputs_read(e))
                                     if any(re.search(rf"(?<![\w.]){re.escape(item)}\b", str(e)) for item, _a in loops):
                                         for _item, array in loops:

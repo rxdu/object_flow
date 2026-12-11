@@ -10601,6 +10601,52 @@ types:
         let w = s.snapshot().unwrap();
         let p = w.whole(&proposal).unwrap().unwrap();
         assert_eq!(p.attr("inputs"), Value::Text("{}".into()), "{}", p.state);
+        drop(w);
+        // filed while the email was not personal, the version marking it so
+        // and dropping the call; and filed before a version moves the
+        // contact into another type and drops the call
+        let unmarked = CRM.replace(
+            "email: { type: string, optional: true, personal: true }",
+            "email: { type: string, optional: true }",
+        );
+        let moved = v2.replace("  Contact:\n", "  Person:\n").replace(
+            "      contact: { reference: Contact }",
+            "      contact: { reference: Person }",
+        ) + "migration:\n  description: A contact is a person.\n  moved_types:\n    Contact: [ { to: Person } ]\n";
+        for (what, v1, v2) in [
+            ("marked later", unmarked, v2.clone()),
+            ("moved", CRM.to_string(), moved),
+        ] {
+            let lib = Library::load(&[("crm.yaml".into(), v1)]).unwrap();
+            let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+            let ana = created(&req(&mut s, "add", ("Contact", true), json!({})));
+            let customer = created(&req(
+                &mut s,
+                "open",
+                ("Customer", true),
+                json!({"contact": ana}),
+            ));
+            let r = Request {
+                object_id: Some(customer.clone()),
+                ..r.clone()
+            };
+            let proposal = created(&request(&mut s, &r).unwrap().unwrap());
+            published_as(&mut s, "crm", &[&v2]);
+            created(&req(
+                &mut s,
+                "forget",
+                (&ana, false),
+                json!({"reason": "asked"}),
+            ));
+            let w = s.snapshot().unwrap();
+            let p = w.whole(&proposal).unwrap().unwrap();
+            assert_eq!(
+                p.attr("inputs"),
+                Value::Text("{}".into()),
+                "{what}: {}",
+                p.state
+            );
+        }
     }
 
     /// A publish newly marking an attribute or an input personal reaches,

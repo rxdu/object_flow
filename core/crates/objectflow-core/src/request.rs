@@ -4451,17 +4451,22 @@ fn invalidate_proposals(
     // pending: only the proposals of the transitions whose effect can so
     // pass one are read, each call's target evaluated over the proposal's
     // object and inputs (`DESIGN.md` §8, ADR-0299, D715)
-    let Some(erased_type) = ctx.work.get(erased)?.map(|o| o.type_.clone()) else {
+    let Some(eo) = ctx.work.get(erased)?.cloned() else {
         return Ok(());
     };
+    let installed_type = lib.type_(&eo.type_);
     // under the installed version and every earlier one, since a proposal
     // filed under an earlier one holds what that version's effect passed
     let mut routes: BTreeMap<(&str, &str), (&Library, Vec<Reaching<'_>>)> = BTreeMap::new();
-    for l in std::iter::once(lib).chain(ctx.work.earlier.values()) {
-        let Some(et) = l.type_(&erased_type) else {
+    let versions =
+        std::iter::once((lib.version, lib)).chain(ctx.work.earlier.iter().map(|(v, l)| (*v, l)));
+    for (version, l) in versions {
+        // the type the erased object was under that version, a move's
+        // included (ADR-0229)
+        let Some(et) = l.type_(&object_type_then(&ctx.work, &eo, version)?) else {
             continue;
         };
-        for (tn, xn, calls) in reaching_calls(l, et) {
+        for (tn, xn, calls) in reaching_calls(l, et, installed_type) {
             routes
                 .entry((tn, xn))
                 .or_insert((l, Vec::new()))
@@ -4619,10 +4624,12 @@ struct Reaching<'l> {
 fn reaching_calls<'l>(
     lib: &'l Library,
     erased: &Type,
+    installed: Option<&Type>,
 ) -> Vec<(&'l str, &'l str, Vec<Reaching<'l>>)> {
     fn walk<'l>(
         steps: &'l [Step],
         erased: &Type,
+        installed: Option<&Type>,
         loops: &mut Vec<(&'l str, &'l Expr)>,
         out: &mut Vec<Reaching<'l>>,
     ) {
@@ -4641,8 +4648,17 @@ fn reaching_calls<'l>(
                     // a personal attribute, which it writes; one reading a
                     // loop's item carries what the loops' arrays read
                     for (arg, e) in inputs {
+                        // personal as the version declares it, or as the
+                        // installed one marks it, which a later version may
+                        // have made personal
+                        let marked = |t: &Type| {
+                            t.attribute(arg).is_some_and(|a| a.personal)
+                                || t.transition(transition)
+                                    .is_some_and(|x| personal_by_own(t, x, arg))
+                        };
                         if personal_by_own(erased, ct, arg)
-                            || erased.attribute(arg).is_some_and(|a| a.personal)
+                            || marked(erased)
+                            || installed.is_some_and(marked)
                         {
                             e.inputs_read(&mut read);
                             if loops.iter().any(|(item, _)| reads_name(e, item)) {
@@ -4665,11 +4681,11 @@ fn reaching_calls<'l>(
                 } => match array {
                     Some(a) => {
                         loops.push((item.as_str(), a));
-                        walk(steps, erased, loops, out);
+                        walk(steps, erased, installed, loops, out);
                         loops.pop();
                     }
                     // a range's item is a number, which names no object
-                    None => walk(steps, erased, loops, out),
+                    None => walk(steps, erased, installed, loops, out),
                 },
                 _ => {}
             }
@@ -4679,7 +4695,7 @@ fn reaching_calls<'l>(
     for (tn, t) in &lib.types {
         for (xn, x) in t.transitions.iter().filter(|(_, x)| x.proposable) {
             let mut calls = Vec::new();
-            walk(&x.effect, erased, &mut Vec::new(), &mut calls);
+            walk(&x.effect, erased, installed, &mut Vec::new(), &mut calls);
             if !calls.is_empty() {
                 out.push((tn.as_str(), xn.as_str(), calls));
             }
