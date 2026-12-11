@@ -2,7 +2,9 @@
 
 What each release of ObjectFlow's engine changed, for whoever runs it or builds on it. Releases follow semantic versioning (ADR-0180 decision 6), and from 1.0.0 the wire `/v1`, flow format 1 and the store's upgrade are held to ADR-0180's promise; a change that may refuse what an earlier release accepted is listed under its own heading. Each release is tagged `v<version>`, its service built from the tag with a SHA-256 checksum (`.github/workflows/release.yml`), from 0.3.0 on; 0.1.0 and 0.2.0 were never tagged.
 
-## Unreleased
+## 0.35.0, 2026-12-11
+
+A release before 1.0.0, as 0.34.0 was (ADR-0214), and a minor, since it refuses what 0.34.0 accepted, listed below. It carries ADR-0299, which answered the third cold reading's open questions (D516), with the defects found answering them (D713 to D744); ADR-0301, by which a part's or a follower's refusal names that object (D737, D752); the two YAML loaders reading alike (D710 to D712); what an erasure and a publish's redaction leave of a person's value, and which rules an erasure admits (D745 to D751, D753 to D757, D759, D760, D765); and what a publish makes of an attribute or a set a version adds or drops (D758, D761 to D763). It changes neither the store's own tables nor its built-ins, so its step from 0.34.0 records the release alone.
 
 ### Changed, and may refuse what 0.34.0 accepted
 

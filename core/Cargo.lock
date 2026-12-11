@@ -686,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "objectflow-core"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "bytes",
  "regex",
@@ -703,7 +703,7 @@ dependencies = [
 
 [[package]]
 name = "objectflow-harness"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "objectflow-core",
  "serde_json",
@@ -711,7 +711,7 @@ dependencies = [
 
 [[package]]
 name = "objectflow-service"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "axum",
  "hyper",
