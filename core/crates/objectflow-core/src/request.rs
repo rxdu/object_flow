@@ -4449,53 +4449,17 @@ fn invalidate_proposals(
     // and every one on another object whose call passes an input into the
     // erased object's personal attributes loses those inputs, invalidated if
     // pending: only the proposals of the transitions whose effect can so
-    // pass one are read, each call's target evaluated over the proposal's
-    // object and inputs (`DESIGN.md` §8, ADR-0299, D715)
+    // pass one are read (`DESIGN.md` §8, ADR-0299, ADR-0300)
     let Some(eo) = ctx.work.get(erased)?.cloned() else {
         return Ok(());
     };
-    let installed_type = lib.type_(&eo.type_);
-    // under the installed version and every earlier one, since a proposal
-    // filed under an earlier one holds what that version's effect passed
-    let mut routes: BTreeMap<(&str, &str), (&Library, Vec<Reaching<'_>>)> = BTreeMap::new();
-    let versions =
-        std::iter::once((lib.version, lib)).chain(ctx.work.earlier.iter().map(|(v, l)| (*v, l)));
-    for (version, l) in versions {
-        // the type the erased object was under that version, a move's
-        // included (ADR-0229)
-        let then = object_type_then(&ctx.work, &eo, version)?;
-        let Some(et) = l.type_(&then) else {
-            continue;
-        };
-        // what the installed version marks personal, by the names that
-        // version gave it, a rename's included (ADR-0146 decision 2)
-        let personal_then: BTreeSet<String> = installed_type
-            .into_iter()
-            .flat_map(|it| it.attributes.iter())
-            .filter(|(_, a)| a.personal)
-            .map(|(a, _)| ctx.work.named_under(version, &then, a))
-            .collect();
-        for (tn, xn, calls) in reaching_calls(l, et, installed_type, &personal_then) {
-            routes
-                .entry((tn, xn))
-                .or_insert((l, Vec::new()))
-                .1
-                .extend(calls);
-        }
-    }
-    for ((tn, xn), (declaring, calls)) in routes {
+    let reach = reach_of(&ctx.work, &eo)?;
+    let routes: BTreeSet<(&str, &str)> = reach.values().flat_map(|by| by.keys().copied()).collect();
+    for (tn, xn) in routes {
         let named = [
             ("target_type".to_string(), Value::Text(tn.to_string())),
             ("transition".to_string(), Value::Text(xn.to_string())),
         ];
-        // read as the installed version declares it, or the version that
-        // declared it where this one does not
-        let Some((t, x)) = [lib, declaring]
-            .into_iter()
-            .find_map(|l| l.type_(tn).and_then(|t| t.transition(xn).map(|x| (t, x))))
-        else {
-            continue;
-        };
         let held: Vec<String> = ctx
             .work
             .of_type_where(PROPOSAL, None, &named)?
@@ -4512,51 +4476,11 @@ fn invalidate_proposals(
             let Value::Text(raw) = p.attr("inputs") else {
                 continue;
             };
-            // a proposed creation names no object
-            let on = match p.attr("target") {
-                Value::Text(on) => Some(on),
-                _ => None,
-            };
             let Ok(mut recorded) = serde_json::from_str::<serde_json::Map<String, Json>>(&raw)
             else {
                 continue;
             };
-            // an input no longer read as its version wrote it leaves the
-            // target unclear, which is redacted (fail closed)
-            let mut values = BTreeMap::new();
-            let mut unclear = false;
-            for (k, v) in &recorded {
-                match input_type(t, x, k) {
-                    Some((Declared::Entries(_), _, _)) => {}
-                    Some((declared, many, _)) => match wire::decode(v, declared, many, lib) {
-                        Ok(v) => {
-                            values.insert(k.clone(), v);
-                        }
-                        Err(_) => unclear = true,
-                    },
-                    None => unclear = true,
-                }
-            }
-            // a creation's member it takes as an input read as the value
-            // supplied, as its guards read it (ADR-0251)
-            let taken: BTreeSet<String> = values.keys().cloned().collect();
-            let ev = Evaluator::new(&ctx.work, Some(t), on.as_deref()).with_inputs(&values);
-            let ev = if on.is_none() {
-                ev.with_creation(&taken)
-            } else {
-                ev
-            };
-            let mut reached = BTreeSet::new();
-            for c in &calls {
-                if unclear || targets(&ev, &c.loops, &BTreeMap::new(), c.target, erased) {
-                    reached.extend(c.inputs.iter().cloned());
-                }
-            }
-            let redacted: BTreeSet<String> = recorded
-                .keys()
-                .filter(|k| reached.contains(*k))
-                .cloned()
-                .collect();
+            let redacted = reached_inputs(&ctx.work, &reach, &p, (tn, xn), &recorded, erased)?;
             if redacted.is_empty() {
                 continue;
             }
@@ -4625,22 +4549,71 @@ struct Reaching<'l> {
     inputs: BTreeSet<String>,
 }
 
+/// By version, each proposable transition, by its type and name, with the
+/// calls its effect makes that can pass an input into a personal attribute.
+type ProposalReach<'l> = BTreeMap<i64, BTreeMap<(&'l str, &'l str), Vec<Reaching<'l>>>>;
+
+/// What can reach an object's personal attributes through a proposal, under
+/// the installed version and every earlier one the store holds, each read
+/// with the type the object was under it, a move's included (ADR-0229).
+fn reach_of<'l>(work: &World<'l>, o: &Object) -> Result<ProposalReach<'l>, NotRun> {
+    let mut out = ProposalReach::new();
+    let installed = work.lib.type_(&o.type_);
+    let versions = std::iter::once((work.lib.version, work.lib))
+        .chain(work.earlier.iter().map(|(v, l)| (*v, l)));
+    for (version, l) in versions {
+        let Some(t) = l.type_(&object_type_then(work, o, version)?) else {
+            continue;
+        };
+        // what the installed version marks personal, by the names that
+        // version gave it (ADR-0146 decision 2)
+        let mut personal = BTreeSet::new();
+        for (a, _) in installed
+            .into_iter()
+            .flat_map(|it| it.attributes.iter())
+            .filter(|(_, a)| a.personal)
+        {
+            personal.insert(name_then(work, o, version, work.lib.version, a)?);
+        }
+        let calls = reaching_calls(l, t, installed, &personal);
+        if !calls.is_empty() {
+            out.insert(version, calls);
+        }
+    }
+    Ok(out)
+}
+
 /// Each proposable transition, by its type and name, whose effect makes
-/// calls that can pass an input into a personal attribute of `erased`,
-/// found from the declarations alone. A call is matched by the transition it
-/// takes, its target's type not inferred, as `caller_taint` matches one,
-/// and its target decides when a proposal is read.
+/// calls that can pass an input into a personal attribute of `erased`, or
+/// into one of `personal`, found from the declarations alone. A call is
+/// matched by the transition it takes, its target's type not inferred, as
+/// `caller_taint` matches one, and its target decides when a proposal is
+/// read.
 fn reaching_calls<'l>(
     lib: &'l Library,
     erased: &Type,
     installed: Option<&Type>,
-    personal_then: &BTreeSet<String>,
-) -> Vec<(&'l str, &'l str, Vec<Reaching<'l>>)> {
+    personal: &BTreeSet<String>,
+) -> BTreeMap<(&'l str, &'l str), Vec<Reaching<'l>>> {
+    // an argument the callee holds personal, as its version declares it or
+    // the installed one does, or which names or is written into an attribute
+    // either marks personal
+    let into = |callee: &str, arg: &str| {
+        let marked =
+            |a: &str| personal.contains(a) || erased.attribute(a).is_some_and(|a| a.personal);
+        marked(arg)
+            || erased.transition(callee).is_some_and(|x| {
+                personal_by_own(erased, x, arg) || written_into(&x.effect, arg, &marked)
+            })
+            || installed.is_some_and(|t| {
+                t.transition(callee)
+                    .is_some_and(|x| personal_by_own(t, x, arg))
+            })
+    };
     fn walk<'l>(
         steps: &'l [Step],
         erased: &Type,
-        installed: Option<&Type>,
-        personal_then: &BTreeSet<String>,
+        into: &dyn Fn(&str, &str) -> bool,
         loops: &mut Vec<(&'l str, &'l Expr)>,
         out: &mut Vec<Reaching<'l>>,
     ) {
@@ -4650,33 +4623,15 @@ fn reaching_calls<'l>(
                     target,
                     transition,
                     inputs,
-                } => {
-                    let Some(ct) = erased.transition(transition) else {
-                        continue;
-                    };
+                } if erased.transition(transition).is_some() => {
                     let mut read = BTreeSet::new();
-                    // an input the transition holds personal, or one naming
-                    // a personal attribute, which it writes; one reading a
-                    // loop's item carries what the loops' arrays read
-                    for (arg, e) in inputs {
-                        // personal as the version declares it, or as the
-                        // installed one marks it, which a later version may
-                        // have made personal
-                        let marked = |t: &Type| {
-                            t.attribute(arg).is_some_and(|a| a.personal)
-                                || t.transition(transition)
-                                    .is_some_and(|x| personal_by_own(t, x, arg))
-                        };
-                        if personal_by_own(erased, ct, arg)
-                            || marked(erased)
-                            || installed.is_some_and(marked)
-                            || personal_then.contains(arg)
-                        {
-                            e.inputs_read(&mut read);
-                            if loops.iter().any(|(item, _)| reads_name(e, item)) {
-                                for (_, array) in loops.iter() {
-                                    array.inputs_read(&mut read);
-                                }
+                    for (_, e) in inputs.iter().filter(|(arg, _)| into(transition, arg)) {
+                        e.inputs_read(&mut read);
+                        // one reading a loop's item carries what the loops'
+                        // arrays read
+                        if loops.iter().any(|(item, _)| reads_name(e, item)) {
+                            for (_, array) in loops.iter() {
+                                array.inputs_read(&mut read);
                             }
                         }
                     }
@@ -4689,38 +4644,99 @@ fn reaching_calls<'l>(
                     }
                 }
                 Step::Foreach {
-                    item, array, steps, ..
-                } => match array {
-                    Some(a) => {
-                        loops.push((item.as_str(), a));
-                        walk(steps, erased, installed, personal_then, loops, out);
-                        loops.pop();
-                    }
-                    // a range's item is a number, which names no object
-                    None => walk(steps, erased, installed, personal_then, loops, out),
-                },
+                    item,
+                    array: Some(a),
+                    steps,
+                    ..
+                } => {
+                    loops.push((item.as_str(), a));
+                    walk(steps, erased, into, loops, out);
+                    loops.pop();
+                }
+                // a range's item is a number, which names no object
+                Step::Foreach { steps, .. } => walk(steps, erased, into, loops, out),
                 _ => {}
             }
         }
     }
-    let mut out = Vec::new();
+    let mut out = BTreeMap::new();
     for (tn, t) in &lib.types {
         for (xn, x) in t.transitions.iter().filter(|(_, x)| x.proposable) {
             let mut calls = Vec::new();
-            walk(
-                &x.effect,
-                erased,
-                installed,
-                personal_then,
-                &mut Vec::new(),
-                &mut calls,
-            );
+            walk(&x.effect, erased, &into, &mut Vec::new(), &mut calls);
             if !calls.is_empty() {
-                out.push((tn.as_str(), xn.as_str(), calls));
+                out.insert((tn.as_str(), xn.as_str()), calls);
             }
         }
     }
     out
+}
+
+/// An object's attribute, named as the version `from` names it, as an
+/// earlier version named it: each later version's renames and the moves the
+/// object took undone in turn, each read by the type it was then
+/// (ADR-0229, ADR-0246). `World::named_under` reads one type throughout.
+fn name_then(
+    work: &World<'_>,
+    o: &Object,
+    version: i64,
+    from: i64,
+    a: &str,
+) -> Result<String, NotRun> {
+    let mut name = a.to_string();
+    for k in (version + 1..=from).rev() {
+        let lib = if k == work.lib.version {
+            work.lib
+        } else if let Some(l) = work.earlier.get(&k) {
+            l
+        } else {
+            continue;
+        };
+        let (was, is) = (
+            object_type_then(work, o, k - 1)?,
+            object_type_then(work, o, k)?,
+        );
+        let given = |name: &str| {
+            lib.migration
+                .moved_types
+                .iter()
+                .filter(|(from, _)| was != is && *from == was)
+                .flat_map(|(_, entries)| entries)
+                .filter(|e| e.to == is)
+                .flat_map(|e| &e.attributes)
+                .find_map(|(to, e)| match e {
+                    Expr::Name(from) if to == name => Some(from.clone()),
+                    _ => None,
+                })
+        };
+        if let Some(from) = given(&name) {
+            name = from;
+            continue;
+        }
+        if let Some((_, from, _)) = lib
+            .migration
+            .renamed_attributes
+            .iter()
+            .find(|(t, _, to)| lib.is_a(&is, t) && *to == name)
+        {
+            name.clone_from(from);
+            name = given(&name).unwrap_or(name);
+        }
+    }
+    Ok(name)
+}
+
+/// Whether an effect writes an input into an attribute `marked` holds.
+fn written_into(steps: &[Step], input: &str, marked: &dyn Fn(&str) -> bool) -> bool {
+    steps.iter().any(|st| match st {
+        Step::Assign { location, expr } | Step::Add { location, expr } => {
+            let mut read = BTreeSet::new();
+            expr.inputs_read(&mut read);
+            read.contains(input) && marked(location)
+        }
+        Step::Foreach { steps, .. } => written_into(steps, input, marked),
+        _ => false,
+    })
 }
 
 /// Whether an expression reads a name, bare or at the head of a path.
@@ -4731,41 +4747,306 @@ fn reads_name(e: &Expr, n: &str) -> bool {
     }
 }
 
-/// Whether a call's target, evaluated by `ev` over a proposal's object and
-/// inputs, each loop around it over each element of its array, names the
-/// erased object. One not run is taken as naming it, since what is unclear
-/// is redacted (fail closed).
-fn targets(
-    ev: &Evaluator<'_>,
-    loops: &[(&str, &Expr)],
-    env: &BTreeMap<String, Value>,
-    target: &Expr,
+/// The inputs of a proposal on another object that flow into the erased
+/// object's personal attributes (ADR-0300): those a call reads that names
+/// it, under a version from the one the proposal was filed under to the one
+/// that decided it, or the installed one while it is pending. A version
+/// before or after neither filed nor ran it. A target that cannot be read
+/// any more names the erased object where the proposal's object or one of
+/// its inputs does, so another person's values are left.
+fn reached_inputs(
+    work: &World<'_>,
+    reach: &ProposalReach<'_>,
+    p: &Object,
+    route: (&str, &str),
+    recorded: &serde_json::Map<String, Json>,
     erased: &str,
-) -> bool {
-    let names = |v: &Value| match v {
-        Value::Object(id) => id == erased,
-        Value::Set(xs) => xs
-            .iter()
-            .any(|x| matches!(x, Value::Object(id) if id == erased)),
-        _ => false,
-    };
-    let Some(((item, array), rest)) = loops.split_first() else {
-        return match ev.eval_in(target, env) {
-            Ok(v) => names(&v),
-            Err(_) => true,
-        };
-    };
-    let each = |x: Value| {
-        let mut inner = env.clone();
-        inner.insert((*item).to_string(), x);
-        targets(ev, rest, &inner, target, erased)
-    };
-    match ev.eval_in(array, env) {
-        Err(_) => true,
-        Ok(Value::Absent) => false,
-        Ok(Value::Set(xs)) => xs.into_iter().any(each),
-        Ok(x) => each(x),
+) -> Result<BTreeSet<String>, NotRun> {
+    let own = work.events_of(&p.id)?;
+    let filed = own.first().map_or(1, |e| e.declaration_version);
+    let last = own
+        .iter()
+        .filter(|_| p.state != "PENDING")
+        .find(|e| e.changes_state && e.from_state.as_deref() == Some("PENDING"))
+        .map_or(work.lib.version, |e| e.declaration_version);
+    // its inputs, as the version it was filed under read them
+    let lib = work.library_at(filed);
+    let declared = lib
+        .type_(route.0)
+        .and_then(|t| t.transition(route.1).map(|x| (t, x)));
+    let mut inputs = BTreeMap::new();
+    let mut unread = BTreeSet::new();
+    for (k, v) in recorded {
+        match declared
+            .and_then(|(t, x)| input_type(t, x, k))
+            .map(|(declared, many, _)| wire::decode(v, declared, many, lib))
+        {
+            Some(Ok(v)) => {
+                inputs.insert(k.clone(), v);
+            }
+            _ => {
+                unread.insert(k.clone());
+            }
+        }
     }
+    // a proposed creation names no object
+    let on = match p.attr("target") {
+        Value::Text(id) => work.get(&id)?,
+        _ => None,
+    };
+    let linked = on.is_some_and(|o| o.attrs.values().any(|v| names(v, erased)))
+        || inputs.values().any(|v| names(v, erased))
+        || unread.iter().any(|k| names_id(&recorded[k], erased));
+    let mut out = BTreeSet::new();
+    for (version, by) in reach.range(filed..=last.max(filed)) {
+        let then = Then {
+            work,
+            version: *version,
+            on,
+            inputs: &inputs,
+            unread: &unread,
+            created: work.lib.type_(route.0),
+        };
+        for c in by.get(&route).into_iter().flatten() {
+            if then
+                .reaches(&c.loops, c.target, &BTreeMap::new(), erased)?
+                .unwrap_or(linked)
+            {
+                out.extend(c.inputs.iter().cloned());
+            }
+        }
+    }
+    out.retain(|k| recorded.contains_key(k));
+    Ok(out)
+}
+
+/// Whether a value names an object by its id.
+fn names(v: &Value, id: &str) -> bool {
+    match v {
+        Value::Object(o) => o == id,
+        Value::Set(xs) => xs.iter().any(|x| names(x, id)),
+        _ => false,
+    }
+}
+
+/// Whether a wire value names an object by its id.
+fn names_id(v: &Json, id: &str) -> bool {
+    match v {
+        Json::String(s) => s == id,
+        Json::Array(xs) => xs.iter().any(|x| names_id(x, id)),
+        Json::Object(m) => m.values().any(|x| names_id(x, id)),
+        _ => false,
+    }
+}
+
+/// A proposal's object and inputs, read as a version's expression reads
+/// them over the store as it stands: each member by the name that version
+/// gave it, and one a later version dropped or retyped as the log last held
+/// it (ADR-0300).
+struct Then<'a, 'w> {
+    work: &'a World<'w>,
+    version: i64,
+    /// The proposal's object, none of a proposed creation.
+    on: Option<&'a Object>,
+    inputs: &'a BTreeMap<String, Value>,
+    /// The inputs no longer read as their version wrote them.
+    unread: &'a BTreeSet<String>,
+    /// The type a proposed creation makes one of.
+    created: Option<&'a Type>,
+}
+
+impl Then<'_, '_> {
+    /// Whether a call's target names an object, each loop around it run
+    /// over each element of its array; none where it cannot be read.
+    fn reaches(
+        &self,
+        loops: &[(&str, &Expr)],
+        target: &Expr,
+        env: &BTreeMap<String, Value>,
+        id: &str,
+    ) -> Result<Option<bool>, NotRun> {
+        let Some(((item, array), rest)) = loops.split_first() else {
+            return Ok(self.value(self.on, target, env, 0)?.map(|v| names(&v, id)));
+        };
+        let each = match self.value(self.on, array, env, 0)? {
+            None => return Ok(None),
+            Some(Value::Absent) => Vec::new(),
+            Some(Value::Set(xs)) => xs,
+            Some(x) => vec![x],
+        };
+        let mut found = Some(false);
+        for x in each {
+            let mut inner = env.clone();
+            inner.insert((*item).to_string(), x);
+            match self.reaches(rest, target, &inner, id)? {
+                Some(true) => return Ok(Some(true)),
+                Some(false) => {}
+                None => found = None,
+            }
+        }
+        Ok(found)
+    }
+
+    /// The value of a path, the form a call's target and nearly every loop's
+    /// array take, read a step at a time; of any other form the value the
+    /// installed version reads, and none of an earlier one's, or of one that
+    /// cannot be read.
+    fn value(
+        &self,
+        on: Option<&Object>,
+        e: &Expr,
+        env: &BTreeMap<String, Value>,
+        depth: usize,
+    ) -> Result<Option<Value>, NotRun> {
+        match e {
+            Expr::Name(n) if env.contains_key(n) => Ok(env.get(n).cloned()),
+            Expr::Name(n) if n == "this" => Ok(Some(
+                on.map_or(Value::Absent, |o| Value::Object(o.id.clone())),
+            )),
+            Expr::Name(n) => match on {
+                Some(o) => self.member(o, n, depth),
+                // a creation's member it takes as an input reads the value
+                // supplied, as its guards read it (ADR-0251)
+                None => Ok(self.input(n)),
+            },
+            Expr::Path(b, k) if matches!(b.as_ref(), Expr::Name(i) if i == "inputs") => {
+                Ok(self.input(k))
+            }
+            Expr::Path(b, m) => match self.value(on, b, env, depth)? {
+                Some(Value::Object(id)) => match self.work.get(&id)? {
+                    Some(o) => self.member(o, m, depth),
+                    None => Ok(None),
+                },
+                Some(Value::Set(xs)) => {
+                    let mut all = Vec::new();
+                    for x in xs {
+                        let Value::Object(id) = x else {
+                            return Ok(None);
+                        };
+                        let Some(o) = self.work.get(&id)? else {
+                            return Ok(None);
+                        };
+                        match self.member(o, m, depth)? {
+                            Some(Value::Set(xs)) => all.extend(xs),
+                            Some(Value::Absent) => {}
+                            Some(x) => all.push(x),
+                            None => return Ok(None),
+                        }
+                    }
+                    Ok(Some(Value::Set(all)))
+                }
+                Some(Value::Absent) => Ok(Some(Value::Absent)),
+                _ => Ok(None),
+            },
+            _ if self.version == self.work.lib.version => {
+                let mut read = BTreeSet::new();
+                e.inputs_read(&mut read);
+                if read.iter().any(|k| self.unread.contains(k)) {
+                    return Ok(None);
+                }
+                let taken: BTreeSet<String> = self.inputs.keys().cloned().collect();
+                let ev = match on {
+                    Some(o) => {
+                        Evaluator::new(self.work, self.work.lib.type_(&o.type_), Some(&o.id))
+                    }
+                    None => Evaluator::new(self.work, self.created, None).with_creation(&taken),
+                };
+                Ok(ev.with_inputs(self.inputs).eval_in(e, env).ok())
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn input(&self, k: &str) -> Option<Value> {
+        (!self.unread.contains(k)).then(|| self.inputs.get(k).cloned().unwrap_or(Value::Absent))
+    }
+
+    /// A member of an object, as the version's type named it.
+    fn member(&self, o: &Object, n: &str, depth: usize) -> Result<Option<Value>, NotRun> {
+        let work = self.work;
+        let now = work.lib.type_(&o.type_);
+        let read = |n: &str| {
+            Evaluator::new(work, now, Some(&o.id))
+                .eval(&Expr::Name(n.to_string()))
+                .ok()
+        };
+        if self.version == work.lib.version {
+            return Ok(read(n));
+        }
+        let type_ = object_type_then(work, o, self.version)?;
+        let Some(then) = work.library_at(self.version).type_(&type_) else {
+            return Ok(None);
+        };
+        if let Some((_, e)) = then.derived.iter().find(|(d, _)| d == n) {
+            if depth >= CALL_DEPTH {
+                return Ok(None);
+            }
+            return self.value(Some(o), e, &BTreeMap::new(), depth + 1);
+        }
+        let Some(was) = then.attribute(n) else {
+            return Ok(read(n));
+        };
+        // the installed attribute it is, one renamed from it before one
+        // declared since under the name the rename freed
+        let mut is = None;
+        for (a, spec) in now.into_iter().flat_map(|t| t.attributes.iter()) {
+            let alike = match (&was.declared, &spec.declared) {
+                // a reference follows its type's rename or move
+                (Declared::Reference(_), Declared::Reference(_)) => true,
+                (was, is) => was == is,
+            };
+            if alike
+                && was.many == spec.many
+                && name_then(work, o, self.version, work.lib.version, a)? == n
+                && (a != n || is.is_none())
+            {
+                is = Some(a);
+            }
+        }
+        match is {
+            Some(a) => Ok(read(a)),
+            None => Ok(Some(held_last(work, o, (n, was), self.version)?)),
+        }
+    }
+}
+
+/// What an object last held of an attribute, as a version declared it,
+/// which a later one drops or retypes: the last value its events wrote of
+/// it, by the name each one's version gave it.
+fn held_last(
+    work: &World<'_>,
+    o: &Object,
+    (a, spec): (&str, &crate::model::Attribute),
+    version: i64,
+) -> Result<Value, NotRun> {
+    let declares = |k: i64| -> Result<bool, NotRun> {
+        Ok(work
+            .library_at(k)
+            .type_(&object_type_then(work, o, k)?)
+            .and_then(|t| t.attribute(a))
+            .is_some_and(|s| s.declared == spec.declared && s.many == spec.many))
+    };
+    for e in work.events_of(&o.id)?.iter().rev() {
+        let under = written_under(e);
+        let name = if under <= version {
+            name_then(work, o, under, version, a)?
+        } else {
+            let mut kept = true;
+            for k in version + 1..=under {
+                kept = kept && declares(k)?;
+            }
+            if !kept {
+                continue;
+            }
+            a.to_string()
+        };
+        if let Some(v) = e.payload["wrote"].get(&name).filter(|v| !v.is_null())
+            && let Ok(v) = wire::decode(v, &spec.declared, spec.many, work.library_at(version))
+        {
+            return Ok(v);
+        }
+    }
+    Ok(Value::Absent)
 }
 
 /// A request filed for approval instead of executed (`DESIGN.md` §9): it is

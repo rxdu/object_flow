@@ -692,6 +692,9 @@ class Obj:
         # does not record, since `changed_since` reads it
         self.migrated = {}
         self.erased = False                    # its own erasure is recorded (DESIGN.md §8)
+        # (version, attribute) -> the value a publish installing the version set aside, retyping the attribute or
+        # moving the object to a type that carries none of it, which the core's log holds
+        self.aside = {}
         self.created_by_kind = "human"          # the kind of actor that created it; the operator's, until a request sets it
 
 
@@ -3943,24 +3946,11 @@ class Runner:
             ctx.erased.setdefault(key, set()).update(personal)
         # and every one on another object whose call passes an input into the erased object's personal attributes
         # loses those inputs, invalidated if pending: only the proposals of the transitions whose effect can so pass
-        # one are read, each call's target evaluated over the proposal's object and inputs (DESIGN.md §8, ADR-0299,
-        # D715)
-        # under the installed version and every earlier one, since a proposal filed under an earlier one holds what that
-        # version's effect passed
-        reaching = {}
-        installed = self.kinds.get(o.type) or {}
-        for v, kinds in [(work.version, self.kinds)] + sorted((getattr(work, "history", None) or {}).items()):
-            # the type the erased object was under that version, a move's included (ADR-0229)
-            then_type = o.type if v == work.version else self.type_then(work, o.id, o.type, v)
-            then = kinds.get(then_type) or {}
-            # what the installed version marks personal, by the names that version gave it (ADR-0146 decision 2)
-            marked = {a if v == work.version else self.named_under(work, then_type, a, v)
-                      for a, spec in (installed.get("attributes") or {}).items() if (spec or {}).get("personal")}
-            for route, calls in self.reaching_calls(kinds, then, installed, marked).items():
-                reaching.setdefault(route, []).extend(calls)
+        # one are read (DESIGN.md §8, ADR-0299, ADR-0300)
+        reach = self.reach_of(work, o)
         for key, proposal in work.proposals.items():
-            calls = reaching.get((proposal.get("type"), proposal["transition"]))
-            if not calls or (proposal["object"] is not None and proposal["object"] == o.id) or key not in work.objects:
+            if (not any((proposal.get("type"), proposal["transition"]) in by for by in reach.values())
+                    or proposal["object"] == o.id or key not in work.objects):
                 continue
             p = work.objects[key]
             held = p.attrs.get("inputs")
@@ -3970,17 +3960,7 @@ class Runner:
                 recorded = None
             if not isinstance(recorded, dict):
                 continue
-            named = proposal.get("aliases") or {}
-
-            def resolved(v):
-                a = named.get(v) if isinstance(v, str) else None
-                return v if a is None else a[1] if isinstance(a, tuple) else a
-            given = {k: resolved(v) for k, v in (proposal.get("inputs") or {}).items()}
-            reached = set()
-            for target, loops, read in calls:
-                if self.targets(work, proposal["type"], proposal["object"], given, loops, {}, target, o.id):
-                    reached |= read
-            redacted = {k for k in recorded if k in reached}
+            redacted = self.reached_inputs(work, reach, key, proposal, recorded, o.id)
             if not redacted:
                 continue
             p.attrs["inputs"] = json.dumps({k: v for k, v in recorded.items() if k not in redacted},
@@ -3993,69 +3973,187 @@ class Runner:
                 proposal_event(work, key, "redact", p.state, p.state, ctx.who["id"])
             ctx.erased.setdefault(key, set()).update(redacted)
 
-    def reaching_calls(self, kinds, erased, installed=None, marked=frozenset()):
+    def reach_of(self, work, o):
+        """By version, the installed one and each earlier one a store held, what can reach an object's personal
+        attributes through a proposal, `reaching_calls`, each read with the type the object was under it (ADR-0300)."""
+        out, installed = {}, self.kinds.get(o.type) or {}
+        for v, kinds in [(work.version, self.kinds), *(getattr(work, "history", None) or {}).items()]:
+            # what the installed version marks personal, by the names that version gave it (ADR-0146 decision 2)
+            personal = {self.name_then(work, o, v, a) for a, spec in (installed.get("attributes") or {}).items()
+                        if (spec or {}).get("personal")}
+            calls = self.reaching_calls(kinds, kinds.get(self.type_then(work, o.id, o.type, v)) or {}, installed, personal)
+            if calls:
+                out[v] = calls
+        return out
+
+    @staticmethod
+    def reaching_calls(kinds, erased, installed, personal):
         """Each proposable transition, by its type and name, whose effect makes calls that can pass an input into a
-        personal attribute of the erased object's type `erased`, found from the declarations alone: each call's target,
-        the loops around it as (item, array), and the inputs its personal arguments read. A call is matched by the
-        transition it takes, its target's type not inferred, and its target decides (DESIGN.md §8, ADR-0299, D715)."""
-        attrs = erased.get("attributes") or {}
+        personal attribute of the type `erased`, or into one of `personal`, found from the declarations alone: each
+        call's target, the loops around it as (item, array), and the inputs its personal arguments read. A call is
+        matched by the transition it takes, its target's type not inferred, and its target decides (DESIGN.md §8,
+        ADR-0299)."""
+        callees, attrs = erased.get("transitions") or {}, erased.get("attributes") or {}
+
+        def marked(a):
+            return a in personal or bool((attrs.get(a) or {}).get("personal"))
+
+        def into(callee, arg):
+            # an argument the callee holds personal, as its version declares it or the installed one does, or which
+            # names or is written into an attribute either marks personal
+            x, now = callees.get(callee) or {}, (installed.get("transitions") or {}).get(callee) or {}
+            return (marked(arg) or input_personal(erased, x, arg) or input_personal(installed, now, arg)
+                    or any(marked(st[k]["location"]) and arg in inputs_read(st[k].get("value", st[k].get("expr")))
+                           for st, k in effect_steps(x.get("effect") or []) if k in ("assign", "add")))
+
+        def walk(steps, loops, calls):
+            for st in steps or []:
+                if "call" in st and st["call"].get("transition") in callees:
+                    c, read = st["call"], set()
+                    for arg, e in (c.get("inputs") or {}).items():
+                        if into(c["transition"], arg):
+                            read |= set(inputs_read(e))
+                            # one reading a loop's item carries what the loops' arrays read
+                            if any(re.search(rf"(?<![\w.]){re.escape(item)}\b", str(e)) for item, _a in loops):
+                                for _item, array in loops:
+                                    read |= set(inputs_read(array))
+                    if read:
+                        calls.append((c.get("target"), loops, read))
+                elif "foreach" in st:
+                    f = st["foreach"]
+                    # a range's item is a number, which names no object
+                    walk(f.get("steps"), loops + (((f["item"], f["array"]),) if "array" in f else ()), calls)
+            return calls
         out = {}
         for tn, k in kinds.items():
             for xn, x in ((k or {}).get("transitions") or {}).items():
-                if not (x or {}).get("proposable"):
-                    continue
-                calls = []
-
-                def walk(steps, loops):
-                    for st in steps or []:
-                        if "call" in st:
-                            c = st["call"]
-                            ct = (erased.get("transitions") or {}).get(c.get("transition"))
-                            if ct is None:
-                                continue
-                            read = set()
-                            for arg, e in (c.get("inputs") or {}).items():
-                                # an input the transition holds personal, or one naming a personal attribute; one
-                                # reading a loop's item carries what the loops' arrays read
-                                # personal as the version declares it, or as the installed one marks it
-                                now = (((installed or {}).get("attributes") or {}).get(arg) or {}).get("personal") or (
-                                    input_personal(installed or {}, ((installed or {}).get("transitions") or {}).get(
-                                        c.get("transition")) or {}, arg))
-                                if input_personal(erased, ct, arg) or (attrs.get(arg) or {}).get("personal") or now \
-                                        or arg in marked:
-                                    read |= set(inputs_read(e))
-                                    if any(re.search(rf"(?<![\w.]){re.escape(item)}\b", str(e)) for item, _a in loops):
-                                        for _item, array in loops:
-                                            read |= set(inputs_read(array))
-                            if read:
-                                calls.append((c.get("target"), tuple(loops), read))
-                        elif "foreach" in st:
-                            f = st["foreach"]
-                            # a range's item is a number, which names no object
-                            walk(f.get("steps"), loops + ([(f["item"], f["array"])] if "array" in f else []))
-                walk(x.get("effect"), [])
+                calls = walk(x.get("effect"), (), []) if (x or {}).get("proposable") else []
                 if calls:
                     out[(tn, xn)] = calls
         return out
 
-    def targets(self, work, tn, oid, inputs, loops, env, target, erased):
-        """Whether a call's target, over a proposal's object and inputs, each loop around it over each element of its
-        array, names the erased object; one not run is taken as naming it, since what is unclear is redacted (fail
-        closed)."""
-        # a creation's member it takes as an input read as the value supplied (ADR-0251)
-        ev = Evaluator(work, tn, oid, inputs, creating=frozenset(inputs) if oid is None else None)
-        try:
+    def name_then(self, work, o, version, a):
+        """Attribute `a` of an object, named as the installed version names it, as a version named it: each later
+        version's renames and the moves the object took undone in turn, each read by the type it was then (ADR-0229,
+        ADR-0246)."""
+        for u in range(work.version, version, -1):
+            was, now = (self.type_then(work, o.id, o.type, v) for v in (u - 1, u))
+            given = {to: e for base, into, maps in (getattr(work, "moved", None) or {}).get(u, ())
+                     if was != now and (base, into) == (was, now) for to, e in maps.items()}
+            if a in given:
+                a = given[a]
+                continue
+            for base, frm, to in (getattr(work, "renames", None) or {}).get(u, ()):
+                if a == to and work.is_a(now, base):
+                    a = given.get(frm, frm)
+                    break
+        return a
+
+    def reached_inputs(self, work, reach, key, proposal, recorded, erased):
+        """The inputs of a proposal on another object that flow into the erased object's personal attributes: those a
+        call reads that names it, under a version from the one the proposal was filed under to the one that decided
+        it, or the installed one while it is pending. A target that cannot be read any more names the erased object
+        where the proposal's object or one of its inputs does, so another person's values are left (ADR-0300)."""
+        own = [e for e in work.events if e["object"] == key]
+        filed = own[0]["declaration_version"] if own else 1
+        last = next((e["declaration_version"] for e in own if e["from_state"] == ("state", PROPOSAL, "PENDING")
+                     and e["to_state"] != e["from_state"] and proposal["state"] != "pending"), work.version)
+        named = proposal.get("aliases") or {}
+
+        def resolved(v):
+            if isinstance(v, (list, tuple)):
+                return tuple(resolved(x) for x in v)
+            a = named.get(v) if isinstance(v, str) else None
+            return v if a is None else a[1] if isinstance(a, tuple) else a
+        inputs = {k: resolved(v) for k, v in (proposal.get("inputs") or {}).items()}
+        on = work.objects.get(proposal["object"]) if proposal["object"] is not None else None
+
+        def names(v):
+            return v == erased or (isinstance(v, tuple) and any(names(x) for x in v))
+        linked = any(names(v) for v in (*(on.attrs.values() if on is not None else ()), *inputs.values()))
+
+        def reaches(v, loops, target, env):
+            # whether a call's target names the erased object, each loop around it run over each element of its
+            # array; None where it cannot be read
             if not loops:
-                v = ev.value(flowexpr.parse(str(target)), env)
-                return v == erased or (isinstance(v, tuple) and erased in v)
+                got = self.value_then(work, v, on, inputs, flowexpr.parse(str(target)), env)
+                return None if got is None else names(got)
             (item, array), rest = loops[0], loops[1:]
-            got = ev.value(flowexpr.parse(str(array)), env)
+            got = self.value_then(work, v, on, inputs, flowexpr.parse(str(array)), env)
+            if got is None:
+                return None
+            found = [reaches(v, rest, target, {**env, item: x})
+                     for x in (() if got is ABSENT else got if isinstance(got, tuple) else (got,))]
+            return True if True in found else None if None in found else False
+        out = set()
+        for v, by in reach.items():
+            if filed <= v <= max(last, filed):
+                for target, loops, read in by.get((proposal.get("type"), proposal["transition"]), ()):
+                    found = reaches(v, loops, target, {})
+                    if linked if found is None else found:
+                        out |= read
+        return out & set(recorded)
+
+    def value_then(self, work, version, on, inputs, e, env, depth=0):
+        """The value a version's path reads over the store as it stands, a step at a time, each member by the name that
+        version gave it (ADR-0300); of any other form the installed version's value, and None of an earlier one's, or
+        of one that cannot be read."""
+        if e[0] == "name" and e[1] in env:
+            return env[e[1]]
+        if e == ("name", "this"):
+            return ABSENT if on is None else on.id
+        if e[0] == "name":
+            # a creation's member it takes as an input reads the value supplied (ADR-0251)
+            return inputs.get(e[1], ABSENT) if on is None else self.member_then(work, version, on, e[1], depth)
+        if e[0] == "path" and e[1] == ("name", "inputs"):
+            return inputs.get(e[2], ABSENT)
+        if e[0] == "path":
+            base = self.value_then(work, version, on, inputs, e[1], env, depth)
+            if base is None or base is ABSENT:
+                return base
+            got = [self.member_then(work, version, work.objects[x], e[2], depth) if x in work.objects else None
+                   for x in (base if isinstance(base, tuple) else (base,)) if isinstance(x, str) or not isinstance(base, tuple)]
+            if None in got:
+                return None
+            if not isinstance(base, tuple):
+                return got[0]
+            return tuple(y for x in got if x is not ABSENT for y in (x if isinstance(x, tuple) else (x,)))
+        if version != work.version:
+            return None
+        try:
+            tn = on.type if on is not None else None
+            return Evaluator(work, tn, None if on is None else on.id, inputs,
+                             creating=frozenset(inputs) if on is None else None).value(e, env)
         except (NotRunnable, Refused):
-            return True
-        if got is ABSENT:
-            return False
-        return any(self.targets(work, tn, oid, inputs, rest, {**env, item: x}, target, erased)
-                   for x in (got if isinstance(got, tuple) else (got,)))
+            return None
+
+    def member_then(self, work, version, o, n, depth):
+        """A member of an object, as a version's type named it: an attribute under the name each version since gave it,
+        or the value one set aside."""
+        tn = self.type_then(work, o.id, o.type, version)
+        kinds = self.kinds if version == work.version else (getattr(work, "history", None) or {}).get(version) or {}
+        then = kinds.get(tn) or {}
+        if version != work.version:
+            if n in (then.get("derived_attributes") or {}):
+                spec = then["derived_attributes"][n]
+                return None if depth >= 8 else self.value_then(
+                    work, version, o, {}, flowexpr.parse(str(spec.get("expression"))), {}, depth + 1)
+            if n in (then.get("attributes") or {}):
+                for u in range(version + 1, work.version + 1):
+                    if (u, n) in o.aside:
+                        return o.aside[(u, n)]
+                    was, now = (self.type_then(work, o.id, o.type, v) for v in (u - 1, u))
+                    for base, into, given in (getattr(work, "moved", None) or {}).get(u, ()):
+                        if was != now and (base, into) == (was, now):
+                            n = next((to for to, e in given.items() if e == n), n)
+                    n = next((to for base, frm, to in (getattr(work, "renames", None) or {}).get(u, ())
+                              if frm == n and work.is_a(now, base)), n)
+                if n not in ((self.kinds.get(o.type) or {}).get("attributes") or {}):
+                    return o.attrs.get(n, ABSENT)       # a dropped attribute's kept value
+        try:
+            return Evaluator(work, o.type, o.id).member(o.id, n)
+        except (NotRunnable, Refused):
+            return None
 
     def type_then(self, store, oid, tn, version):
         """The type an object was of under a version: its own, or the one a later move took it from, read from its own

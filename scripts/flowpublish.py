@@ -823,6 +823,8 @@ def moves(store, sim, kinds, retired, m, found, reads):
                 if v is not flowrun.ABSENT:
                     attrs[a] = v
             x = copy.deepcopy(o)
+            x.aside.update({(store.version + 1, a): v for a, v in o.attrs.items()
+                            if a not in attrs and a not in {str(g) for g in given.values()}})
             x.type, x.state, x.attrs = to, state, attrs
             # its state's intervals read as the target's, so a state that keeps its name keeps its interval
             for row in x.spans.get("state", ()):
@@ -944,6 +946,8 @@ def impact(store, new, found, actor, change_id, ran=None, reads=None):
         for a, spec in (ot.get("attributes") or {}).items():
             now = (nt.get("attributes") or {}).get(a)
             if now is not None and declared_as(now) != declared_as(spec) and not carries(m, spec, now):
+                if a in o.attrs:
+                    o.aside[(store.version + 1, a)] = o.attrs[a]
                 o.attrs.pop(a, None)
                 o.spans.pop(a, None)
         # an observation is born final, and no migration reaches one
@@ -1537,6 +1541,10 @@ def install(store, installed, report, change_id, identity, kind):
         "source_digest": c.attrs.get("source_digest")}}
     store.renames = {**getattr(store, "renames", {}), new_version: [
         (tn, frm, to) for tn, maps in new.migration["renamed_attributes"].items() for frm, to in (maps or {}).items()]}
+    # and the moves it made, each with the target's attributes an old one gives by its name
+    store.moved = {**getattr(store, "moved", {}), new_version: [
+        (tn, e.get("to"), {a: str(x).strip() for a, x in (e.get("attributes") or {}).items()})
+        for tn, entries in (new.migration.get("moved_types") or {}).items() for e in entries or ()]}
     return positions
 
 

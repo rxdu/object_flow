@@ -5514,3 +5514,153 @@ def test_a_standing_admission_covers_only_the_invariant_it_admitted_alike(tee):
     assert {"invariant:Robot.graded_when_ready",
             "discharged:Robot.graded_when_ready"} <= codes, codes
     alike(tee)
+
+
+# a customer's update, proposable, sets its contact's email, personal there
+REACH = """module: crm
+categories: [live, closed]
+types:
+  Contact:
+    description: A contact.
+    tracking: record
+    attributes:
+      email: { type: string, optional: true, personal: true }
+    states:
+      ACTIVE: { category: live, description: Active. }
+      GONE: { category: closed, final: true, description: Gone. }
+    transitions:
+      add: { kind: initial, to: ACTIVE, description: Adds one. }
+      leave: { kind: external, from: [ACTIVE], to: GONE, description: Leaves. }
+      set_email: { kind: internal, from: [ACTIVE], required_inputs: [email], only_via: [Customer.update], description: Sets the email. }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them. }
+  Customer:
+    description: A customer.
+    tracking: record
+    attributes:
+      contact: { reference: Contact }
+      referrer: { reference: Contact, optional: true }
+    states:
+      OPEN: { category: live, description: Open. }
+      CLOSED: { category: closed, final: true, description: Closed. }
+    transitions:
+      open: { kind: initial, to: OPEN, required_inputs: [contact], optional_inputs: [referrer], description: Opens one. }
+      close: { kind: external, from: [OPEN], to: CLOSED, description: Closes it. }
+      refer: { kind: internal, from: [OPEN], optional_inputs: [referrer], description: Records who referred it. }
+      update: { kind: internal, from: [OPEN], proposable: true, inputs: { address: { type: string }, memo: { type: string } }, description: Updates the contact's email., effect: [ { call: { target: contact, transition: set_email, inputs: { email: inputs.address } } } ] }
+"""
+
+
+def _reach(*edits: tuple[str, str], migration: str = "") -> str:
+    text = REACH
+    for old, new in edits:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    return text + (f"migration:\n  description: The customers change.\n"
+                   f"{migration}" if migration else "")
+
+
+_PERSON = (("      contact: { reference: Contact }",
+            "      person: { reference: Contact }"),
+           ("required_inputs: [contact]", "required_inputs: [person]"),
+           ("target: contact,", "target: person,"))
+_RENAMED = _reach(*_PERSON, migration="  renamed_attributes:\n"
+                                      "    Customer: { contact: person }\n")
+_CALL = (", effect: [ { call: { target: contact, transition: set_email, "
+         "inputs: { email: inputs.address } } } ]")
+_BARE = (("      contact: { reference: Contact }\n", ""),
+         ("required_inputs: [contact], ", ""), (_CALL, ""),
+         (", only_via: [Customer.update]", ""))
+_MAILED = (("email: { type: string, optional: true, personal: true }",
+            "mail: { type: string, optional: true }"),
+           ("required_inputs: [email]", "required_inputs: [mail]"),
+           ("inputs: { email: inputs.address }",
+            "inputs: { mail: inputs.address }"))
+# each case: the version filed under or before, those published after it, when
+# the proposals are filed, and whether they are decided before
+REACHES = {
+    "nothing published": (REACH, [], False, False),
+    "renamed, filed before": (REACH, [_RENAMED], False, False),
+    "renamed, filed after": (REACH, [_RENAMED], True, False),
+    "renamed, decided before": (REACH, [_RENAMED], False, True),
+    "the freed name given anew": (REACH, [_RENAMED, _reach(
+        *_PERSON, ("      referrer: {", "      contact: { reference: Contact,"
+                   " optional: true }\n      referrer: {"),
+        ("from: [OPEN], optional_inputs: [referrer]",
+         "from: [OPEN], optional_inputs: [referrer, contact]"))],
+        False, False),
+    "an input dropped": (REACH, [_reach(
+        ("address: { type: string }, memo: { type: string }",
+         "address: { type: string }"))], False, True),
+    "the reference dropped": (REACH, [_reach(*_BARE)], False, False),
+    "renamed, then dropped": (REACH, [_RENAMED, _reach(*_BARE)], False,
+                              False),
+    "the reference retyped": (REACH, [_reach(
+        *_BARE, ("      referrer: {", "      contact: { type: string, "
+                 "optional: true }\n      referrer: {"),
+        ("optional_inputs: [referrer], description: Opens",
+         "optional_inputs: [contact, referrer], description: Opens"))],
+        False, False),
+    "moved": (REACH, [REACH.replace("  Customer:\n", "  Client:\n").replace(
+        "Customer.update", "Client.update") + "migration:\n"
+        "  description: A customer is a client.\n  moved_types:\n"
+        "    Customer: [ { to: Client } ]\n"], False, True),
+    "retargeted, filed after": (_reach(("target: contact,",
+                                        "target: referrer,")), [REACH],
+                                True, False),
+    "retargeted, decided before": (REACH, [_reach(
+        ("target: contact,", "target: referrer,"))], False, True),
+    "the email renamed": (_reach(*_MAILED), [REACH + (
+        "migration:\n  description: The mail is an email.\n"
+        "  renamed_attributes:\n    Contact: { mail: email }\n")], False,
+        True),
+}
+
+
+@pytest.mark.parametrize("case", REACHES)
+def test_an_erasure_takes_only_the_erased_persons_values_alike(tee, case):
+    """An erasure takes the erased person's value out of a proposal on
+    another object and leaves another person's, whatever a version since
+    renamed, dropped, retyped or moved, on both runners (DESIGN.md §8,
+    ADR-0300, D746): Ana's customer and Bo's, each referred by the other,
+    hold alike proposals, and Ana is erased."""
+    first, published, after, decided = REACHES[case]
+    load(tee, "crm", first)
+    ana, bo = made(tee, "Contact", "add"), made(tee, "Contact", "add")
+    of = [made(tee, "Customer", "open", contact=c, referrer=r)
+          for c, r in ((ana, bo), (bo, ana))]
+
+    def took(oid: str, xn: str, **kw) -> dict:
+        v = tee.post("/v1/request", {"transition": xn, "actor": OP,
+                                     "object_id": oid, **kw})
+        assert v["kind"] == "satisfied", v
+        return v
+
+    def file() -> list[str]:
+        return [took(on, "update", propose=True, inputs={
+            "address": f"{who}@x.org", "memo": "rang"})["object_id"]
+            for on, who in zip(of, ("ana", "bo"))]
+
+    tee.found.clear()
+    filed = [] if after else file()
+    for p in filed if decided else ():
+        took(p, "reject", inputs={})
+    for text in published:
+        approved(tee, dry_run(tee, {"crm": text})[0])
+    if case == "the freed name given anew":
+        for on, other in zip(of, (bo, ana)):
+            took(on, "refer", inputs={"contact": other})
+    filed = filed or file()
+    took(ana, "forget", inputs={"reason": "asked"})
+
+    def held(p: str) -> tuple[str, dict]:
+        got = tee.post("/v1/get", {"id": p})
+        inputs = got["attributes"]["inputs"]
+        return got["state"], (json.loads(inputs) if isinstance(inputs, str)
+                              else inputs)
+
+    pending = ("REJECTED", "REJECTED") if decided else ("INVALIDATED",
+                                                        "PENDING")
+    assert held(filed[0]) == (pending[0], {"memo": "rang"})
+    assert held(filed[1]) == (pending[1], {"address": "bo@x.org",
+                                           "memo": "rang"})
+    alike(tee)

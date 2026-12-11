@@ -10626,10 +10626,52 @@ types:
             );
         let renamed = v2.clone()
             + "migration:\n  description: The mail is an email.\n  renamed_attributes:\n    Contact: { mail: email }\n";
-        for (what, v1, v2) in [
-            ("marked later", unmarked, v2.clone()),
-            ("moved", CRM.to_string(), moved),
-            ("renamed", mailed, renamed),
+        // a move in one version and a rename in the next; and an input the
+        // callee writes into what a version renames and marks
+        let person = |text: &str| {
+            text.replace("  Contact:\n", "  Person:\n").replace(
+                "      contact: { reference: Contact }",
+                "      contact: { reference: Person }",
+            )
+        };
+        let plain = v2
+            .replace(
+                "email: { type: string, optional: true, personal: true }",
+                "mail: { type: string, optional: true }",
+            )
+            .replace("required_inputs: [email]", "required_inputs: [mail]");
+        let moved_mail = person(&plain)
+            + "migration:\n  description: A contact is a person.\n  moved_types:\n    Contact: [ { to: Person } ]\n";
+        let moved_email = person(&v2)
+            + "migration:\n  description: The mail is an email.\n  renamed_attributes:\n    Person: { mail: email }\n";
+        let written = mailed.replace(
+            "set_email: { kind: internal, from: [ACTIVE], required_inputs: [mail], only_via: [Customer.update], description: Sets the email. }",
+            "set_email: { kind: internal, from: [ACTIVE], inputs: { to: { type: string } }, only_via: [Customer.update], description: Sets the email., effect: [ { assign: { location: mail, expr: inputs.to } } ] }",
+        )
+        .replace("inputs: { mail: inputs.address }", "inputs: { to: inputs.address }");
+        let renamed_note = renamed.clone();
+        // the rename first, and a move that renames
+        let mail_email = renamed.clone();
+        let email_moved = person(&v2)
+            + "migration:\n  description: A contact is a person.\n  moved_types:\n    Contact: [ { to: Person } ]\n";
+        let moved_renaming = person(&v2)
+            + "migration:\n  description: A contact is a person.\n  moved_types:\n    Contact: [ { to: Person, attributes: { email: mail } } ]\n";
+        for (what, v1, published) in [
+            ("marked later", unmarked, vec![v2.clone()]),
+            ("moved", CRM.to_string(), vec![moved]),
+            ("renamed", mailed.clone(), vec![renamed]),
+            (
+                "moved, then renamed",
+                mailed.clone(),
+                vec![moved_mail, moved_email],
+            ),
+            (
+                "renamed, then moved",
+                mailed.clone(),
+                vec![mail_email, email_moved],
+            ),
+            ("renamed by its move", mailed.clone(), vec![moved_renaming]),
+            ("written into it", written, vec![renamed_note]),
         ] {
             let lib = Library::load(&[("crm.yaml".into(), v1)]).unwrap();
             let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
@@ -10645,7 +10687,8 @@ types:
                 ..r.clone()
             };
             let proposal = created(&request(&mut s, &r).unwrap().unwrap());
-            published_as(&mut s, "crm", &[&v2]);
+            let texts: Vec<&str> = published.iter().map(String::as_str).collect();
+            published_as(&mut s, "crm", &texts);
             created(&req(
                 &mut s,
                 "forget",
@@ -10660,6 +10703,368 @@ types:
                 "{what}: {}",
                 p.state
             );
+        }
+    }
+
+    /// An erasure takes the erased person's values out of proposals on other
+    /// objects and leaves everyone else's, whatever a version since renamed,
+    /// dropped, reused or moved: a proposal is judged by the versions from
+    /// the one it was filed under to the one that decided it, each call's
+    /// target read by the names that version gave (`DESIGN.md` §8, ADR-0300,
+    /// D746). In each case Ana's customer and Bo's hold alike proposals, and
+    /// Ana is erased.
+    #[test]
+    fn an_erasure_leaves_another_persons_proposals_as_they_are() {
+        const CRM: &str = r#"
+module: crm
+categories: [live, closed]
+types:
+  Contact:
+    description: A contact.
+    tracking: record
+    attributes:
+      email: { type: string, optional: true, personal: true }
+    states:
+      ACTIVE: { category: live, description: Active. }
+      GONE: { category: closed, final: true, description: Gone. }
+    transitions:
+      add: { kind: initial, to: ACTIVE, description: Adds one. }
+      leave: { kind: external, from: [ACTIVE], to: GONE, description: Leaves. }
+      set_email: { kind: internal, from: [ACTIVE], required_inputs: [email], only_via: [Customer.update], description: Sets the email. }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them. }
+  Customer:
+    description: A customer.
+    tracking: record
+    attributes:
+      contact: { reference: Contact }
+      referrer: { reference: Contact, optional: true }
+    states:
+      OPEN: { category: live, description: Open. }
+      CLOSED: { category: closed, final: true, description: Closed. }
+    transitions:
+      open: { kind: initial, to: OPEN, required_inputs: [contact], optional_inputs: [referrer], description: Opens one. }
+      close: { kind: external, from: [OPEN], to: CLOSED, description: Closes it. }
+      refer: { kind: internal, from: [OPEN], optional_inputs: [referrer], description: Records who referred it. }
+      update: { kind: internal, from: [OPEN], proposable: true, inputs: { address: { type: string }, memo: { type: string } }, description: Updates the contact's email., effect: [ { call: { target: contact, transition: set_email, inputs: { email: inputs.address } } } ] }
+"#;
+        let migrated = |text: String, what: &str| {
+            format!("{text}migration:\n  description: The customers change.\n{what}")
+        };
+        // the reference renamed
+        let person = CRM
+            .replace(
+                "      contact: { reference: Contact }",
+                "      person: { reference: Contact }",
+            )
+            .replace("required_inputs: [contact]", "required_inputs: [person]")
+            .replace("target: contact,", "target: person,");
+        let renamed = migrated(
+            person.clone(),
+            "  renamed_attributes:\n    Customer: { contact: person }\n",
+        );
+        // then its old name given to who referred the customer
+        let reused = migrated(
+            person
+                .replace(
+                    "      referrer: { reference: Contact, optional: true }",
+                    "      contact: { reference: Contact, optional: true }",
+                )
+                .replace("optional_inputs: [referrer]", "optional_inputs: [contact]"),
+            "  renamed_attributes:\n    Customer: { referrer: contact }\n",
+        );
+        // the freed name given to a reference of its own
+        let added = person
+            .replace(
+                "      referrer: { reference: Contact, optional: true }",
+                "      referrer: { reference: Contact, optional: true }\n      contact: { reference: Contact, optional: true }",
+            )
+            .replace(
+                "refer: { kind: internal, from: [OPEN], optional_inputs: [referrer]",
+                "refer: { kind: internal, from: [OPEN], optional_inputs: [referrer, contact]",
+            );
+        // the call in a loop over the contacts it holds, by a path and by no
+        // path, and a version dropping the call
+        let call = "effect: [ { call: { target: contact, transition: set_email, inputs: { email: inputs.address } } } ]";
+        let looped = CRM
+            .replace(
+                call,
+                "effect: [ { foreach: { item: c, array: contacts, limit: 5, steps: [ { call: { target: c, transition: set_email, inputs: { email: inputs.address } } } ] } } ]",
+            )
+            .replace(
+                "      referrer: {",
+                "      contacts: { reference: \"Contact[]\", opposite: held_by }\n      referrer: {",
+            )
+            .replace(
+                "      email: {",
+                "      held_by: { reference: Customer, opposite: contacts, optional: true }\n      email: {",
+            )
+            .replace(
+                "      leave: {",
+                "      join: { kind: internal, from: [ACTIVE], optional_inputs: [held_by], description: Joins a customer. }\n      leave: {",
+            );
+        let computed = looped.replace(
+            "array: contacts,",
+            "array: \"if true then contacts else contacts\",",
+        );
+        let uncalled = looped
+            .replace(
+                ", effect: [ { foreach: { item: c, array: contacts, limit: 5, steps: [ { call: { target: c, transition: set_email, inputs: { email: inputs.address } } } ] } } ]",
+                "",
+            )
+            .replace(", only_via: [Customer.update]", "");
+        // an input the call does not read, dropped
+        let dropped = CRM.replace(
+            "address: { type: string }, memo: { type: string }",
+            "address: { type: string }",
+        );
+        // the reference dropped with the call, or made another kind of
+        // attribute, what it named left in the log
+        let bare = CRM
+            .replace("      contact: { reference: Contact }\n", "")
+            .replace("required_inputs: [contact], ", "")
+            .replace(", effect: [ { call: { target: contact, transition: set_email, inputs: { email: inputs.address } } } ] }", " }")
+            .replace(", only_via: [Customer.update]", "");
+        let retyped = bare
+            .replace(
+                "      referrer: {",
+                "      contact: { type: string, optional: true }\n      referrer: {",
+            )
+            .replace(
+                "optional_inputs: [referrer], description: Opens",
+                "optional_inputs: [contact, referrer], description: Opens",
+            );
+        // a derived attribute the call went through, dropped
+        let through = CRM
+            .replace("    states:\n      OPEN: { category: live", "    derived_attributes:\n      reached: { description: Whom it reaches., expression: contact }\n    states:\n      OPEN: { category: live")
+            .replace("target: contact,", "target: reached,");
+        // a path through another object, whose own reference is renamed
+        let through_account = CRM
+            .replace("  Customer:\n", "  Account:\n    description: A customer's account.\n    tracking: record\n    attributes:\n      holder: { reference: Contact }\n    states:\n      ON: { category: live, description: On. }\n      OFF: { category: closed, final: true, description: Off. }\n    transitions:\n      begin: { kind: initial, to: ON, required_inputs: [holder], description: Begins one. }\n      end: { kind: external, from: [ON], to: OFF, description: Ends it. }\n  Customer:\n")
+            .replace("      referrer: { reference: Contact, optional: true }", "      referrer: { reference: Contact, optional: true }\n      account: { reference: Account, optional: true }")
+            .replace("optional_inputs: [referrer], description: Opens", "optional_inputs: [referrer, account], description: Opens")
+            .replace("target: contact,", "target: account.holder,");
+        let account_renamed = migrated(
+            through_account
+                .replace(
+                    "      holder: { reference: Contact }",
+                    "      owner: { reference: Contact }",
+                )
+                .replace("required_inputs: [holder]", "required_inputs: [owner]")
+                .replace("target: account.holder,", "target: account.owner,"),
+            "  renamed_attributes:\n    Account: { holder: owner }\n",
+        );
+        // the customer moved into another type
+        let moved = migrated(
+            CRM.replace("  Customer:\n", "  Client:\n")
+                .replace("Customer.update", "Client.update"),
+            "  moved_types:\n    Customer: [ { to: Client } ]\n",
+        );
+        // the call once reached whoever referred the customer
+        let referred = CRM.replace("target: contact,", "target: referrer,");
+        let kept = CRM.to_string();
+        for (what, v1, published, after, decided) in [
+            ("nothing published", CRM, vec![], false, false),
+            ("renamed, filed before", CRM, vec![&renamed], false, false),
+            ("renamed, filed after", CRM, vec![&renamed], true, false),
+            ("renamed, decided before", CRM, vec![&renamed], false, true),
+            (
+                "reused, filed before",
+                CRM,
+                vec![&renamed, &reused],
+                false,
+                false,
+            ),
+            (
+                "reused, filed after",
+                CRM,
+                vec![&renamed, &reused],
+                true,
+                false,
+            ),
+            (
+                "reused, decided before",
+                CRM,
+                vec![&renamed, &reused],
+                false,
+                true,
+            ),
+            ("an input dropped", CRM, vec![&dropped], false, true),
+            ("moved", CRM, vec![&moved], false, true),
+            ("the reference dropped", CRM, vec![&bare], false, false),
+            (
+                "the reference dropped, decided",
+                CRM,
+                vec![&bare],
+                false,
+                true,
+            ),
+            (
+                "renamed, then dropped",
+                CRM,
+                vec![&renamed, &bare],
+                false,
+                false,
+            ),
+            ("the reference retyped", CRM, vec![&retyped], false, false),
+            (
+                "a derivation renamed under",
+                &through,
+                vec![&renamed],
+                false,
+                false,
+            ),
+            (
+                "retargeted, filed after",
+                &referred,
+                vec![&kept],
+                true,
+                false,
+            ),
+            (
+                "retargeted, decided before",
+                CRM,
+                vec![&referred],
+                false,
+                true,
+            ),
+            (
+                "a path's end renamed",
+                &through_account,
+                vec![&account_renamed],
+                false,
+                true,
+            ),
+            (
+                "the freed name given anew",
+                CRM,
+                vec![&renamed, &added],
+                false,
+                false,
+            ),
+            ("a loop", &looped, vec![], false, false),
+            (
+                "a loop, its version gone by",
+                &looped,
+                vec![&uncalled],
+                false,
+                false,
+            ),
+            ("a computed loop", &computed, vec![], false, false),
+            (
+                "a loop unreadable since",
+                &computed,
+                vec![&uncalled],
+                false,
+                false,
+            ),
+        ] {
+            let lib = Library::load(&[("crm.yaml".into(), v1.to_string())]).unwrap();
+            let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+            let ana = created(&req(&mut s, "add", ("Contact", true), json!({})));
+            let bo = created(&req(&mut s, "add", ("Contact", true), json!({})));
+            // each referred by the other, so a target read by the wrong
+            // reference names the wrong person
+            let open = |s: &mut Store, contact: &str, referrer: &str| {
+                let mut inputs = json!({"contact": contact, "referrer": referrer});
+                if what == "a path's end renamed" {
+                    inputs["account"] = json!(created(&req(
+                        s,
+                        "begin",
+                        ("Account", true),
+                        json!({"holder": contact}),
+                    )));
+                }
+                // no path to tell the two apart by, only what each names
+                if what.contains("unreadable") {
+                    inputs["referrer"] = Json::Null;
+                }
+                let customer = created(&req(s, "open", ("Customer", true), inputs));
+                if what.contains("loop") {
+                    created(&req(
+                        s,
+                        "join",
+                        (contact, false),
+                        json!({"held_by": customer}),
+                    ));
+                }
+                customer
+            };
+            let of_ana = open(&mut s, &ana, &bo);
+            let of_bo = open(&mut s, &bo, &ana);
+            let file = |s: &mut Store, on: &str, address: &str| {
+                let r = Request {
+                    transition: "update".into(),
+                    actor: OPERATOR.into(),
+                    object_id: Some(on.to_string()),
+                    type_: None,
+                    inputs: json!({"address": address, "memo": "rang"})
+                        .as_object()
+                        .cloned()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .collect(),
+                    occurred_at: None,
+                    propose: true,
+                    expires_at: None,
+                    expected_version: None,
+                    target_version: None,
+                    principal: None,
+                    idempotency_key: None,
+                    context: None,
+                };
+                created(&request(s, &r).unwrap().unwrap())
+            };
+            let mut filed = Vec::new();
+            if !after {
+                filed = vec![
+                    file(&mut s, &of_ana, "ana@x.org"),
+                    file(&mut s, &of_bo, "bo@x.org"),
+                ];
+                for p in filed.iter().filter(|_| decided) {
+                    created(&req(&mut s, "reject", (p, false), json!({})));
+                }
+            }
+            let texts: Vec<&str> = published.iter().map(|t| t.as_str()).collect();
+            published_as(&mut s, "crm", &texts);
+            if what == "the freed name given anew" {
+                for (on, other) in [(&of_ana, &bo), (&of_bo, &ana)] {
+                    created(&req(
+                        &mut s,
+                        "refer",
+                        (on, false),
+                        json!({"contact": other}),
+                    ));
+                }
+            }
+            if after {
+                filed = vec![
+                    file(&mut s, &of_ana, "ana@x.org"),
+                    file(&mut s, &of_bo, "bo@x.org"),
+                ];
+            }
+            let held = |s: &Store, id: &str| {
+                let w = s.snapshot().unwrap();
+                let p = w.whole(id).unwrap().unwrap();
+                (p.state.clone(), p.attr("inputs"))
+            };
+            let bos = held(&s, &filed[1]);
+            created(&req(
+                &mut s,
+                "forget",
+                (&ana, false),
+                json!({"reason": "asked"}),
+            ));
+            assert_eq!(held(&s, &filed[1]), bos, "{what}: Bo's is left as it was");
+            assert_eq!(
+                held(&s, &filed[0]),
+                (
+                    if decided { "REJECTED" } else { "INVALIDATED" }.to_string(),
+                    Value::Text(r#"{"memo":"rang"}"#.into())
+                ),
+                "{what}: Ana's loses her address"
+            );
+            let kept = format!("{:?}", s.history(&filed[0]).unwrap());
+            assert!(!kept.contains("ana@x.org"), "{what}: {kept}");
         }
     }
 

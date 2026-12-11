@@ -3,6 +3,7 @@
 - **Status:** Decisions 1 to 4 and 6 **decided** 2026-12-10 under the author's direction that a confident recommendation be accepted (ADR-0127's status), the author having asked the same day for D516 fixed for the next release ("fix D516 for the next release") and chosen to write every answer and fix every defect the answers find ("Answers + all defects"). Decision 5 **decided by the author** 2026-12-10, each question as recommended ("go with your recommendations"), D715's, put the same day in its register entry, among them as its fifteenth.
 - **Date:** 2026-12-10
 - **Refines:** ADR-0148 decision 3 (its open questions answered); ADR-0154 decision 5 (C14's first two cases); ADR-0175 decision 2 (stated in the homes that still said otherwise); ADR-0147 decisions 2, 7 and 12 (a proposal's dates, erasure, metrics)
+- **Refined by:** ADR-0300 — decision 5's fifteenth: which versions' calls a proposal is read by, and what a target that cannot be read gives
 - **Relates to:** `design/cold-reading-3-review.md` §5; D516; D713 to D729; D731 to D744; every home of ADR-0148 decision 1
 
 ## Context
