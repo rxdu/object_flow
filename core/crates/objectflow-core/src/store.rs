@@ -5686,6 +5686,28 @@ impl Store {
                     taint.inputs.push((e.position, k.clone()));
                     inputs_redacted.insert(k.clone());
                 }
+                // one the transition passes into another object's attribute
+                // the change newly marks personal, redacted on this event and
+                // followed no further, the value it reached being that
+                // object's to erase (ADR-0210 decision 4)
+                for k in e.payload["inputs"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(k, _)| k)
+                {
+                    if tainted.contains(k) || by_entries.contains(k) {
+                        continue;
+                    }
+                    let now = crate::request::input_personal(new, t, &e.transition, k);
+                    let then = old_t.is_some_and(|ot| {
+                        crate::request::input_personal(&old, ot, &e.transition, k)
+                    });
+                    if now && !then {
+                        taint.inputs.push((e.position, k.clone()));
+                        inputs_redacted.insert(k.clone());
+                    }
+                }
                 // every newly personal attribute, as the erasure walks with
                 // all it erased, whichever event wrote it
                 let holding = attrs;
@@ -5842,6 +5864,19 @@ impl Store {
                             p.attrs.insert(a.clone(), Value::Set(Vec::new()));
                         } else {
                             p.attrs.remove(a);
+                        }
+                        // an external identifier it held, which `lookup` no
+                        // longer finds it by (`DESIGN.md` §10)
+                        if let Some(source) = new
+                            .type_(&p.type_)
+                            .and_then(|pt| pt.attribute(a))
+                            .and_then(|s| s.external.clone())
+                            && let Some(v) = was.get(a).and_then(crate::request::external_text)
+                        {
+                            change_set
+                                .external
+                                .retain(|(_, _, o, at)| !(*o == id && at == a));
+                            change_set.external_removed.push((source, v, id.clone()));
                         }
                         change_set.redacted_writes.push((*flowed, a.clone()));
                         for sp in p

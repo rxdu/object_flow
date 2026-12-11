@@ -3516,6 +3516,19 @@ fn redact_others(
             } else {
                 p.attrs.remove(a);
             }
+            // an external identifier it held, which `lookup` no longer finds
+            // it by (`DESIGN.md` §10)
+            if let Some(source) = ctx
+                .work
+                .lib
+                .type_(&p.type_)
+                .and_then(|t| t.attribute(a))
+                .and_then(|s| s.external.clone())
+                && let Some(v) = was.get(a).and_then(external_text)
+            {
+                ctx.external.retain(|(_, _, o, at)| !(*o == id && at == a));
+                ctx.external_removed.push((source, v, id.clone()));
+            }
             // and the copy the event that wrote it recorded (ADR-0209
             // decision 2)
             ctx.redacted_writes.push((*flowed, a.clone()));

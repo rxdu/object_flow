@@ -10573,6 +10573,7 @@ types:
         effect:
           - call: { target: channel, transition: log, inputs: { address: inputs.email } }
       ping: { kind: internal, from: [ACTIVE], description: Logs its address again., effect: [ { call: { target: channel, transition: log, inputs: { address: email } } } ] }
+      hint: { kind: internal, from: [ACTIVE], inputs: { words: { type: string } }, description: Passes words to its channel., effect: [ { call: { target: channel, transition: label, inputs: { text: inputs.words } } } ] }
       tag: { kind: internal, from: [ACTIVE], description: Tags it., effect: [ { create: { type: Tag, transition: add, inputs: { contact: this }, each: tags, limit: 10 } } ] }
       forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them. }
   Channel:
@@ -10580,7 +10581,8 @@ types:
     tracking: record
     attributes:
       label: { type: string }
-      last: { type: string, optional: true, personal: true }
+      last: { type: string, optional: true, personal: true, external: mail }
+      said: { type: string, optional: true }
     states:
       LIVE: { category: live, description: Live. }
       SHUT: { category: closed, final: true, description: Shut. }
@@ -10588,6 +10590,7 @@ types:
       make: { kind: initial, to: LIVE, required_inputs: [label], description: Makes one. }
       shut: { kind: external, from: [LIVE], to: SHUT, description: Shuts it. }
       log: { kind: internal, from: [LIVE], inputs: { address: { type: string } }, only_via: [Contact.reach, Contact.ping], description: Logs an address., effect: [ { assign: { location: last, expr: inputs.address } } ] }
+      label: { kind: internal, from: [LIVE], inputs: { text: { type: string } }, only_via: [Contact.hint], description: Notes what was said., effect: [ { assign: { location: said, expr: inputs.text } } ] }
       forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets it. }
   Tag:
     description: A tag on a contact.
@@ -10615,6 +10618,10 @@ types:
             .replace(
                 "      text: { type: string, optional: true }\n",
                 "      text: { type: string, optional: true, personal: true }\n",
+            )
+            .replace(
+                "      said: { type: string, optional: true }\n",
+                "      said: { type: string, optional: true, personal: true }\n",
             );
         let lib = Library::load(&[("crm.yaml".into(), CRM.into())]).unwrap();
         let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
@@ -10647,6 +10654,12 @@ types:
         created(&req(&mut s, "ping", (&contact, false), json!({})));
         created(&req(
             &mut s,
+            "hint",
+            (&contact, false),
+            json!({"words": "rang twice"}),
+        ));
+        created(&req(
+            &mut s,
             "tag",
             (&contact, false),
             json!({"tags": [{"text": "vip"}]}),
@@ -10673,6 +10686,7 @@ types:
         assert!(!copies(&s, &account, "address").is_empty());
         assert!(!copies(&s, &channel, "address").is_empty());
         assert!(!copies(&s, &channel, "last").is_empty());
+        assert!(!copies(&s, &contact, "words").is_empty());
         published_as(&mut s, "crm", &[&v2]);
         for (id, name) in [
             (&contact, "email"),
@@ -10681,6 +10695,7 @@ types:
             (&account, "memo"),
             (&channel, "address"),
             (&channel, "last"),
+            (&contact, "words"),
         ] {
             assert_eq!(copies(&s, id, name), vec![], "{name}");
         }
@@ -10690,6 +10705,15 @@ types:
         // object the redaction reached records it
         let w = s.snapshot().unwrap();
         assert!(w.whole(&channel).unwrap().unwrap().attr("last").is_absent());
+        // and no lookup finds the channel by the address it held
+        assert!(
+            !w.external_all()
+                .unwrap()
+                .keys()
+                .any(|(source, value)| source == "mail" && value.contains("ana@")),
+            "{:?}",
+            w.external_all().unwrap()
+        );
         drop(w);
         for (id, names) in [
             (&account, json!(["address", "memo"])),
@@ -10706,11 +10730,55 @@ types:
         let redact = history.last().unwrap();
         assert_eq!(
             (redact.transition.as_str(), &redact.payload["redacted"]),
-            ("redact", &json!(["email", "note", "tags"]))
+            ("redact", &json!(["email", "note", "tags", "words"]))
         );
         crate::store::assert_log_folds(&s, &contact);
         crate::store::assert_log_folds(&s, &account);
         crate::store::assert_log_folds(&s, &channel);
+        // an erasure under the new marking clears the channel's copy alike,
+        // and no lookup finds the channel by it (`DESIGN.md` §8, §10)
+        let lib = Library::load(&[("crm.yaml".into(), v2.clone())]).unwrap();
+        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+        let channel = created(&req(
+            &mut s,
+            "make",
+            ("Channel", true),
+            json!({"label": "mail"}),
+        ));
+        let contact = created(&req(
+            &mut s,
+            "add",
+            ("Contact", true),
+            json!({"name": "Ana", "channel": channel}),
+        ));
+        let account = created(&req(
+            &mut s,
+            "open",
+            ("Account", true),
+            json!({"contact": contact}),
+        ));
+        created(&req(
+            &mut s,
+            "relay",
+            (&account, false),
+            json!({"address": "ana@example.org", "memo": "rang"}),
+        ));
+        let found = |s: &Store| {
+            s.snapshot()
+                .unwrap()
+                .external_all()
+                .unwrap()
+                .keys()
+                .any(|(source, value)| source == "mail" && value.contains("ana@"))
+        };
+        assert!(found(&s));
+        created(&req(
+            &mut s,
+            "forget",
+            (&contact, false),
+            json!({"reason": "asked"}),
+        ));
+        assert!(!found(&s));
     }
 
     /// An object erased while an attribute was not personal, then a

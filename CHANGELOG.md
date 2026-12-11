@@ -22,6 +22,7 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ### Fixed
 
+- An erasure clearing a copy of the erased person's value that another object's attribute holds drops it from the lookup index too, where `lookup` still found the other object by it (D741).
 - An erasure reaches a proposal on another object whose call passes an input into the erased object's personal attributes: the proposal loses that input, and is invalidated if pending, where only proposals on the erased object were read. Only the proposals of transitions whose effect can so pass one are read, and a call's target decides (D715).
 - The adversarial harness checks its row 4, a part alive under a whole in a final state, but one its end lets survive and one the import wrote so until a request writes the whole or the part; its text said it checked every row, and it checked no such pair (D742).
 - A publish newly marking an attribute or an input personal redacts, on objects already erased, what an erasure under the new marking would: an input it newly marks in the objects' own events, a list's newly personal fields, and the copies their callers' events passed in and the events they caused took, each other object it reaches recording a `redact` event and a copy an attribute of it marks personal cleared, where it cleared the attribute in the objects' own events alone (D735, D741).
