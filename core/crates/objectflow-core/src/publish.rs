@@ -10519,6 +10519,90 @@ types:
         assert_eq!(copies(&s, &laptop, "tag"), vec![]);
         assert_eq!(copies(&s, &laptop, "label"), vec![]);
     }
+    /// A proposal filed while its transition's effect passed an input into
+    /// a contact's personal attribute is reached by the contact's erasure
+    /// after a version drops the call, its inputs being what that version's
+    /// effect would have passed (`DESIGN.md` §8, ADR-0299 decision 5, D715).
+    #[test]
+    fn an_erasure_reaches_a_proposal_its_filing_version_would_have_called() {
+        const CRM: &str = r#"
+module: crm
+categories: [live, closed]
+types:
+  Contact:
+    description: A contact.
+    tracking: record
+    attributes:
+      email: { type: string, optional: true, personal: true }
+    states:
+      ACTIVE: { category: live, description: Active. }
+      GONE: { category: closed, final: true, description: Gone. }
+    transitions:
+      add: { kind: initial, to: ACTIVE, description: Adds one. }
+      leave: { kind: external, from: [ACTIVE], to: GONE, description: Leaves. }
+      set_email: { kind: internal, from: [ACTIVE], required_inputs: [email], only_via: [Customer.update], description: Sets the email. }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them. }
+  Customer:
+    description: A customer.
+    tracking: record
+    attributes:
+      contact: { reference: Contact }
+    states:
+      OPEN: { category: live, description: Open. }
+      CLOSED: { category: closed, final: true, description: Closed. }
+    transitions:
+      open: { kind: initial, to: OPEN, required_inputs: [contact], description: Opens one. }
+      close: { kind: external, from: [OPEN], to: CLOSED, description: Closes it. }
+      update: { kind: internal, from: [OPEN], proposable: true, inputs: { address: { type: string } }, description: Updates the contact's email., effect: [ { call: { target: contact, transition: set_email, inputs: { email: inputs.address } } } ] }
+"#;
+        let v2 = CRM
+            .replace(
+                ", effect: [ { call: { target: contact, transition: set_email, inputs: { email: inputs.address } } } ] }",
+                " }",
+            )
+            .replace(", only_via: [Customer.update]", "");
+        let lib = Library::load(&[("crm.yaml".into(), CRM.into())]).unwrap();
+        let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
+        let ana = created(&req(&mut s, "add", ("Contact", true), json!({})));
+        let customer = created(&req(
+            &mut s,
+            "open",
+            ("Customer", true),
+            json!({"contact": ana}),
+        ));
+        let r = Request {
+            transition: "update".into(),
+            actor: OPERATOR.into(),
+            object_id: Some(customer.clone()),
+            type_: None,
+            inputs: json!({"address": "ana@example.org"})
+                .as_object()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+            occurred_at: None,
+            propose: true,
+            expires_at: None,
+            expected_version: None,
+            target_version: None,
+            principal: None,
+            idempotency_key: None,
+            context: None,
+        };
+        let proposal = created(&request(&mut s, &r).unwrap().unwrap());
+        published_as(&mut s, "crm", &[&v2]);
+        created(&req(
+            &mut s,
+            "forget",
+            (&ana, false),
+            json!({"reason": "asked"}),
+        ));
+        let w = s.snapshot().unwrap();
+        let p = w.whole(&proposal).unwrap().unwrap();
+        assert_eq!(p.attr("inputs"), Value::Text("{}".into()), "{}", p.state);
+    }
+
     /// A publish newly marking an attribute or an input personal reaches,
     /// on an object already erased, what an erasure under the new marking
     /// would: the object's own events, its caller's event, whose inputs

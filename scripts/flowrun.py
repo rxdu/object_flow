@@ -3945,10 +3945,15 @@ class Runner:
         # loses those inputs, invalidated if pending: only the proposals of the transitions whose effect can so pass
         # one are read, each call's target evaluated over the proposal's object and inputs (DESIGN.md §8, ADR-0299,
         # D715)
-        reaching = self.reaching_calls(t)
+        # under the installed version and every earlier one, since a proposal filed under an earlier one holds what that
+        # version's effect passed
+        reaching = {}
+        for kinds in [self.kinds] + list((getattr(work, "history", None) or {}).values()):
+            for route, calls in self.reaching_calls(kinds, kinds.get(o.type) or {}).items():
+                reaching.setdefault(route, []).extend(calls)
         for key, proposal in work.proposals.items():
             calls = reaching.get((proposal.get("type"), proposal["transition"]))
-            if not calls or proposal["object"] == o.id or key not in work.objects:
+            if not calls or (proposal["object"] is not None and proposal["object"] == o.id) or key not in work.objects:
                 continue
             p = work.objects[key]
             held = p.attrs.get("inputs")
@@ -3981,14 +3986,14 @@ class Runner:
                 proposal_event(work, key, "redact", p.state, p.state, ctx.who["id"])
             ctx.erased.setdefault(key, set()).update(redacted)
 
-    def reaching_calls(self, erased):
+    def reaching_calls(self, kinds, erased):
         """Each proposable transition, by its type and name, whose effect makes calls that can pass an input into a
         personal attribute of the erased object's type `erased`, found from the declarations alone: each call's target,
         the loops around it as (item, array), and the inputs its personal arguments read. A call is matched by the
         transition it takes, its target's type not inferred, and its target decides (DESIGN.md §8, ADR-0299, D715)."""
         attrs = erased.get("attributes") or {}
         out = {}
-        for tn, k in self.kinds.items():
+        for tn, k in kinds.items():
             for xn, x in ((k or {}).get("transitions") or {}).items():
                 if not (x or {}).get("proposable"):
                     continue
@@ -4003,9 +4008,13 @@ class Runner:
                                 continue
                             read = set()
                             for arg, e in (c.get("inputs") or {}).items():
-                                # an input the transition holds personal, or one naming a personal attribute
+                                # an input the transition holds personal, or one naming a personal attribute; one
+                                # reading a loop's item carries what the loops' arrays read
                                 if input_personal(erased, ct, arg) or (attrs.get(arg) or {}).get("personal"):
                                     read |= set(inputs_read(e))
+                                    if any(re.search(rf"(?<![\w.]){re.escape(item)}\b", str(e)) for item, _a in loops):
+                                        for _item, array in loops:
+                                            read |= set(inputs_read(array))
                             if read:
                                 calls.append((c.get("target"), tuple(loops), read))
                         elif "foreach" in st:
@@ -4021,7 +4030,8 @@ class Runner:
         """Whether a call's target, over a proposal's object and inputs, each loop around it over each element of its
         array, names the erased object; one not run is taken as naming it, since what is unclear is redacted (fail
         closed)."""
-        ev = Evaluator(work, tn, oid, inputs)
+        # a creation's member it takes as an input read as the value supplied (ADR-0251)
+        ev = Evaluator(work, tn, oid, inputs, creating=frozenset(inputs) if oid is None else None)
         try:
             if not loops:
                 v = ev.value(flowexpr.parse(str(target)), env)
@@ -6177,7 +6187,8 @@ def self_test():
                        "states": {"ACTIVE": {"category": "live"}},
                        "transitions": {"add": {"kind": "initial", "to": "ACTIVE"},
                                        "set_email": {"kind": "internal", "from": ["ACTIVE"], "required_inputs": ["email"],
-                                                     "only_via": ["Customer.update"]},
+                                                     "only_via": ["Customer.update", "Customer.update_all",
+                                                                  "Ticket.raise"]},
                                        "forget": {"kind": "erasure", "inputs": {"reason": {"type": "string"}}}}},
            "Customer": {"attributes": {"contact": {"reference": "Contact"}},
                         "states": {"OPEN": {"category": "live"}},
@@ -6185,7 +6196,19 @@ def self_test():
                                         "update": {"kind": "internal", "from": ["OPEN"], "proposable": True,
                                                    "inputs": {"address": {"type": "string"}, "memo": {"type": "string"}},
                                                    "effect": [{"call": {"target": "contact", "transition": "set_email",
-                                                                        "inputs": {"email": "inputs.address"}}}]}}}}
+                                                                        "inputs": {"email": "inputs.address"}}}]},
+                                        "update_all": {"kind": "internal", "from": ["OPEN"], "proposable": True,
+                                                       "inputs": {"addresses": {"type": "string[]"}},
+                                                       "effect": [{"foreach": {"item": "a", "array": "inputs.addresses",
+                                                                               "limit": 5, "steps": [
+                                                           {"call": {"target": "contact", "transition": "set_email",
+                                                                     "inputs": {"email": "a"}}}]}}]}}},
+           "Ticket": {"attributes": {"about": {"reference": "Contact"}},
+                      "states": {"RAISED": {"category": "live"}},
+                      "transitions": {"raise": {"kind": "initial", "to": "RAISED", "proposable": True,
+                                                "required_inputs": ["about"], "inputs": {"address": {"type": "string"}},
+                                                "effect": [{"call": {"target": "about", "transition": "set_email",
+                                                                     "inputs": {"email": "inputs.address"}}}]}}}}
     cr, cs = Runner(crm, {}), Store(crm, {})
     named = {OPERATOR: OPERATOR, **{n: cr.attempt(cs, "Contact", "add", None, OPERATOR, {}, {}, {})[1] for n in ("ana", "bo")}}
     for n, c in (("ca", "ana"), ("cb", "bo")):
@@ -6198,12 +6221,21 @@ def self_test():
     rejected = filed("ca", "ana@example.net", "pr")
     step(cr, cs, {"reject": {"proposal": "pr"}}, named, {})
     pending, other = filed("ca", "ana@example.org", "pa"), filed("cb", "bo@example.org", "pb")
+    # a proposed creation about each contact, and a loop's item
+    for c in ("ana", "bo"):
+        step(cr, cs, {"propose": {"type": "Ticket", "transition": "raise", "proposal": f"t_{c}",
+                                  "inputs": {"about": c, "address": f"{c}@example.com"}}}, named, {})
+    step(cr, cs, {"propose": {"object": "ca", "transition": "update_all", "proposal": "pl",
+                              "inputs": {"addresses": ["ana@example.info"]}}}, named, {})
     cr.attempt(cs, "Contact", "forget", named["ana"], OPERATOR, {"reason": "asked"}, {}, {})
     held = lambda key: (cs.objects[key].state, json.loads(cs.objects[key].attrs.get("inputs")))
     check("an erasure reaches a proposal on another object its call names, and no other (D715)",
           (held(pending), held(rejected), held(other)),
           (("INVALIDATED", {"memo": "rang"}), ("REJECTED", {"memo": "rang"}),
            ("PENDING", {"address": "bo@example.org", "memo": "rang"})))
+    check("an erasure reaches a proposed creation its call names, and a loop's item (D715)",
+          (held(named["t_ana"][1]), held(named["t_bo"][1])[0], held(named["pl"][1])),
+          (("INVALIDATED", {"about": "ana"}), "PENDING", ("INVALIDATED", {})))
     # the erasure's event is an override, its admission being on the order; erasing again admits nothing new (D724)
     check("an erasure recording an admission on another object is an override",
           [e["overrides"] for e in s.events if e["transition"] == "forget"], [True])

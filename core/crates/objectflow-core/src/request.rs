@@ -4451,20 +4451,35 @@ fn invalidate_proposals(
     // pending: only the proposals of the transitions whose effect can so
     // pass one are read, each call's target evaluated over the proposal's
     // object and inputs (`DESIGN.md` §8, ADR-0299, D715)
-    let Some(et) = ctx.work.get(erased)?.and_then(|o| lib.type_(&o.type_)) else {
+    let Some(erased_type) = ctx.work.get(erased)?.map(|o| o.type_.clone()) else {
         return Ok(());
     };
-    for (tn, xn, calls) in reaching_calls(lib, et) {
-        let (Some(t), named) = (
-            lib.type_(tn),
-            [
-                ("target_type".to_string(), Value::Text(tn.to_string())),
-                ("transition".to_string(), Value::Text(xn.to_string())),
-            ],
-        ) else {
+    // under the installed version and every earlier one, since a proposal
+    // filed under an earlier one holds what that version's effect passed
+    let mut routes: BTreeMap<(&str, &str), (&Library, Vec<Reaching<'_>>)> = BTreeMap::new();
+    for l in std::iter::once(lib).chain(ctx.work.earlier.values()) {
+        let Some(et) = l.type_(&erased_type) else {
             continue;
         };
-        let Some(x) = t.transition(xn) else {
+        for (tn, xn, calls) in reaching_calls(l, et) {
+            routes
+                .entry((tn, xn))
+                .or_insert((l, Vec::new()))
+                .1
+                .extend(calls);
+        }
+    }
+    for ((tn, xn), (declaring, calls)) in routes {
+        let named = [
+            ("target_type".to_string(), Value::Text(tn.to_string())),
+            ("transition".to_string(), Value::Text(xn.to_string())),
+        ];
+        // read as the installed version declares it, or the version that
+        // declared it where this one does not
+        let Some((t, x)) = [lib, declaring]
+            .into_iter()
+            .find_map(|l| l.type_(tn).and_then(|t| t.transition(xn).map(|x| (t, x))))
+        else {
             continue;
         };
         let held: Vec<String> = ctx
@@ -4480,26 +4495,46 @@ fn invalidate_proposals(
             let Some(mut p) = ctx.work.whole(&id)?.cloned() else {
                 continue;
             };
-            let (Value::Text(on), Value::Text(raw)) = (p.attr("target"), p.attr("inputs")) else {
+            let Value::Text(raw) = p.attr("inputs") else {
                 continue;
+            };
+            // a proposed creation names no object
+            let on = match p.attr("target") {
+                Value::Text(on) => Some(on),
+                _ => None,
             };
             let Ok(mut recorded) = serde_json::from_str::<serde_json::Map<String, Json>>(&raw)
             else {
                 continue;
             };
+            // an input no longer read as its version wrote it leaves the
+            // target unclear, which is redacted (fail closed)
             let mut values = BTreeMap::new();
+            let mut unclear = false;
             for (k, v) in &recorded {
-                if let Some((declared, many, _)) = input_type(t, x, k)
-                    && !matches!(declared, Declared::Entries(_))
-                    && let Ok(v) = wire::decode(v, declared, many, lib)
-                {
-                    values.insert(k.clone(), v);
+                match input_type(t, x, k) {
+                    Some((Declared::Entries(_), _, _)) => {}
+                    Some((declared, many, _)) => match wire::decode(v, declared, many, lib) {
+                        Ok(v) => {
+                            values.insert(k.clone(), v);
+                        }
+                        Err(_) => unclear = true,
+                    },
+                    None => unclear = true,
                 }
             }
-            let ev = Evaluator::new(&ctx.work, Some(t), Some(&on)).with_inputs(&values);
+            // a creation's member it takes as an input read as the value
+            // supplied, as its guards read it (ADR-0251)
+            let taken: BTreeSet<String> = values.keys().cloned().collect();
+            let ev = Evaluator::new(&ctx.work, Some(t), on.as_deref()).with_inputs(&values);
+            let ev = if on.is_none() {
+                ev.with_creation(&taken)
+            } else {
+                ev
+            };
             let mut reached = BTreeSet::new();
             for c in &calls {
-                if targets(&ev, &c.loops, &BTreeMap::new(), c.target, erased) {
+                if unclear || targets(&ev, &c.loops, &BTreeMap::new(), c.target, erased) {
                     reached.extend(c.inputs.iter().cloned());
                 }
             }
@@ -4603,12 +4638,18 @@ fn reaching_calls<'l>(
                     };
                     let mut read = BTreeSet::new();
                     // an input the transition holds personal, or one naming
-                    // a personal attribute, which it writes
+                    // a personal attribute, which it writes; one reading a
+                    // loop's item carries what the loops' arrays read
                     for (arg, e) in inputs {
                         if personal_by_own(erased, ct, arg)
                             || erased.attribute(arg).is_some_and(|a| a.personal)
                         {
                             e.inputs_read(&mut read);
+                            if loops.iter().any(|(item, _)| reads_name(e, item)) {
+                                for (_, array) in loops.iter() {
+                                    array.inputs_read(&mut read);
+                                }
+                            }
                         }
                     }
                     if !read.is_empty() {
@@ -4645,6 +4686,14 @@ fn reaching_calls<'l>(
         }
     }
     out
+}
+
+/// Whether an expression reads a name, bare or at the head of a path.
+fn reads_name(e: &Expr, n: &str) -> bool {
+    match e {
+        Expr::Name(m) => m == n,
+        _ => e.children().into_iter().any(|c| reads_name(c, n)),
+    }
 }
 
 /// Whether a call's target, evaluated by `ev` over a proposal's object and
@@ -17595,8 +17644,15 @@ types:
       GONE: { category: closed, final: true }
     transitions:
       add: { kind: initial, to: ACTIVE }
-      set_email: { kind: internal, from: [ACTIVE], required_inputs: [email], only_via: [Customer.update] }
+      set_email: { kind: internal, from: [ACTIVE], required_inputs: [email], only_via: [Customer.update, Customer.update_all, Ticket.raise] }
       forget: { kind: erasure, inputs: { reason: { type: string } } }
+  Ticket:
+    attributes:
+      about: { reference: Contact }
+    states:
+      RAISED: { category: live }
+    transitions:
+      raise: { kind: initial, to: RAISED, proposable: true, required_inputs: [about], inputs: { address: { type: string } }, effect: [ { call: { target: about, transition: set_email, inputs: { email: inputs.address } } } ] }
   Customer:
     attributes:
       contact: { reference: Contact }
@@ -17605,6 +17661,7 @@ types:
     transitions:
       open: { kind: initial, to: OPEN, required_inputs: [contact] }
       update: { kind: internal, from: [OPEN], proposable: true, inputs: { address: { type: string }, memo: { type: string } }, effect: [ { call: { target: contact, transition: set_email, inputs: { email: inputs.address } } } ] }
+      update_all: { kind: internal, from: [OPEN], proposable: true, inputs: { addresses: { type: "string[]" } }, effect: [ { foreach: { item: a, array: inputs.addresses, limit: 5, steps: [ { call: { target: contact, transition: set_email, inputs: { email: a } } } ] } } ] }
 "#;
         let lib = Library::load(&[("crm.yaml".into(), CRM.into())]).unwrap();
         let mut s = Store::sandbox(lib, 0).unwrap();
@@ -17658,6 +17715,48 @@ types:
         ));
         let pending = propose(&mut s, &of_ana, "ana@example.org");
         let other = propose(&mut s, &of_bo, "bo@example.org");
+        // a proposed creation, about each contact, and a loop's item
+        let filed = |s: &mut Store, on: (&str, bool), xn: &str, inputs: Json| {
+            let r = Request {
+                transition: xn.into(),
+                actor: OPERATOR.into(),
+                object_id: (!on.1).then(|| on.0.to_string()),
+                type_: on.1.then(|| on.0.to_string()),
+                inputs: inputs
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect(),
+                occurred_at: None,
+                propose: true,
+                expires_at: None,
+                expected_version: None,
+                target_version: None,
+                principal: None,
+                idempotency_key: None,
+                context: None,
+            };
+            created(&request(s, &r).unwrap().unwrap())
+        };
+        let raised = filed(
+            &mut s,
+            ("Ticket", true),
+            "raise",
+            json!({"about": ana, "address": "ana@example.com"}),
+        );
+        let raised_bo = filed(
+            &mut s,
+            ("Ticket", true),
+            "raise",
+            json!({"about": bo, "address": "bo@example.com"}),
+        );
+        let looped = filed(
+            &mut s,
+            (&of_ana, false),
+            "update_all",
+            json!({"addresses": ["ana@example.info"]}),
+        );
         created(&req(
             &mut s,
             "forget",
@@ -17688,9 +17787,21 @@ types:
                 Value::Text(r#"{"address":"bo@example.org","memo":"rang"}"#.into())
             )
         );
+        assert_eq!(
+            held(&raised),
+            (
+                "INVALIDATED".into(),
+                Value::Text(format!(r#"{{"about":"{ana}"}}"#))
+            )
+        );
+        assert_eq!(held(&raised_bo).0, "PENDING");
+        assert_eq!(
+            held(&looped),
+            ("INVALIDATED".into(), Value::Text("{}".into()))
+        );
         drop(w);
         // and no event of either keeps the address
-        for id in [&pending, &rejected] {
+        for id in [&pending, &rejected, &raised, &looped] {
             let kept = serde_json::to_string(
                 &s.history(id)
                     .unwrap()
