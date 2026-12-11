@@ -5699,11 +5699,17 @@ impl Store {
                     if tainted.contains(k) || by_entries.contains(k) {
                         continue;
                     }
-                    let now = crate::request::input_personal(new, t, &e.transition, k);
-                    let then = old_t.is_some_and(|ot| {
-                        crate::request::input_personal(&old, ot, &e.transition, k)
-                    });
-                    if now && !then {
+                    // the step as the event's version declared it, or as the
+                    // version judged declares it, as the erasure judges one
+                    let tv = then_lib.type_(&type_);
+                    let under = |lib: &Library, lt: Option<&Type>| {
+                        tv.is_some_and(|tv| {
+                            crate::request::input_personal_then(then_lib, tv, lib, &e.transition, k)
+                        }) || lt.is_some_and(|lt| {
+                            crate::request::input_personal(lib, lt, &e.transition, k)
+                        })
+                    };
+                    if under(new, Some(t)) && !under(&old, old_t) {
                         taint.inputs.push((e.position, k.clone()));
                         inputs_redacted.insert(k.clone());
                     }

@@ -10706,7 +10706,14 @@ types:
             .replace(
                 "      said: { type: string, optional: true }\n",
                 "      said: { type: string, optional: true, personal: true }\n",
-            );
+            )
+            // the transition that passed the words on is gone, and the
+            // event it wrote is judged as its version declared it
+            .replace(
+                "      hint: { kind: internal, from: [ACTIVE], inputs: { words: { type: string } }, description: Passes words to its channel., effect: [ { call: { target: channel, transition: label, inputs: { text: inputs.words } } } ] }\n",
+                "",
+            )
+            .replace(", only_via: [Contact.hint]", "");
         let lib = Library::load(&[("crm.yaml".into(), CRM.into())]).unwrap();
         let mut s = Store::sandbox(lib, 1_767_225_600).unwrap();
         let channel = created(&req(
