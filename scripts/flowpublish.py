@@ -483,14 +483,21 @@ def report_person_dimensions(new):
 
 def admitted(new, qualified):
     """Whether the change's `admit` covers an invariant, by its name on the type or a type it extends."""
+    return bool(admits_of(new, qualified))
+
+
+def admits_of(new, qualified):
+    """The positions of the change's `admit` entries covering an invariant, by its name on the type or a type it
+    extends."""
     if new is None:
-        return False
+        return []
     tn, _, n = qualified.rpartition(".")
-    for a in new.migration["admit"]:
+    out = []
+    for i, a in enumerate(new.migration["admit"]):
         at, _, an = str(a.get("invariant", "")).rpartition(".")
         if an == n and is_a(new.kinds, tn, at):
-            return True
-    return False
+            out.append(i)
+    return out
 
 
 def is_a(kinds, tn, want):
@@ -1046,6 +1053,7 @@ def impact(store, new, found, actor, change_id, ran=None, reads=None):
     names = m["renamed_enumerations"]
     removed = [(names.get(en, en), mem) for en, members in old_enums.items() for mem in members
                if mem not in (new.enums.get(names.get(en, en)) or [])]
+    admits_used = set()   # the change's admits some object's violation needs, by position
     for oid, o in sim.objects.items():
         if o.type in BUILT_IN or o.type in retired or o.type not in kinds:
             continue
@@ -1102,13 +1110,20 @@ def impact(store, new, found, actor, change_id, ran=None, reads=None):
                           f"observations already recorded violate {o.type}.{n}, which applies to later recordings", oid)
                 continue
             q = f"{o.type}.{n}"
-            covered = admitted(new, q)
+            covered = admits_of(new, q)
+            admits_used.update(covered)
             found.add("decision", f"invariant:{q}",
                       f"these objects would violate {q}, which the change admits" if covered
                       else f"these objects would violate {q}: fix them first, backfill, or admit it", oid)
             if covered and sim.final(o):
                 found.add("notice", f"admit_final:{q}",
                           "an admission on objects in a final state, which no transition can discharge", oid)
+    # an admit no object's violation needs is reported, but one the installed version's migration holds unchanged,
+    # whose objects its own admissions cover (publish-and-import.md §2, ADR-0299)
+    for i, a in enumerate(m["admit"]):
+        if i not in admits_used and a not in ((ran or {}).get("admit") or []):
+            found.add("notice", f"admit_unused:{a.get('invariant')}",
+                      f"the change admits {a.get('invariant')}, which the publish leaves violated on no object")
     clauses_and_offers(store, sim, kinds, new.enums, actor, found, retired)
     invalidated = proposals(store, kinds, found)
     # every other open change, which the publish supersedes

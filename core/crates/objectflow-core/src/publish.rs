@@ -1687,6 +1687,8 @@ fn impact(
                 .collect::<Vec<_>>()
         })
         .collect();
+    // the change's admits some object's violation needs, by position
+    let mut admits_used: BTreeSet<usize> = BTreeSet::new();
     for o in sim.in_order()? {
         if builtin(&o.type_) {
             continue;
@@ -1833,10 +1835,16 @@ fn impact(
                 continue;
             }
             let qualified = format!("{}.{n}", o.type_);
-            let admitted = m.admit.iter().any(|(inv, _)| {
-                inv.rsplit_once('.')
+            let mut admitted = false;
+            for (i, (inv, _)) in m.admit.iter().enumerate() {
+                if inv
+                    .rsplit_once('.')
                     .is_some_and(|(tn, name)| name == n && new.is_a(&o.type_, tn))
-            });
+                {
+                    admits_used.insert(i);
+                    admitted = true;
+                }
+            }
             found.add(
                 Severity::Decision,
                 format!("invariant:{qualified}"),
@@ -1855,6 +1863,22 @@ fn impact(
                     Some(&o.id),
                 );
             }
+        }
+    }
+    // an admit no object's violation needs is reported, but one the
+    // installed version's migration holds unchanged, whose objects its own
+    // admissions cover (`publish-and-import.md` §2, ADR-0299)
+    for (i, admit) in m.admit.iter().enumerate() {
+        if !admits_used.contains(&i) && !old.migration.admit.contains(admit) {
+            found.add(
+                Severity::Notice,
+                format!("admit_unused:{}", admit.0),
+                format!(
+                    "the change admits {}, which the publish leaves violated on no object",
+                    admit.0
+                ),
+                None,
+            );
         }
     }
     clauses_and_offers(world, &sim, draft.actor, &mut found)?;
@@ -3255,6 +3279,50 @@ types:
         // deadline, whatever the read itself reads
         let sim = simulating(w.lib, &w);
         assert!(sim.stop.is_some() && sim.deadline == w.deadline);
+    }
+
+    /// An `admit` no object's violation needs is a notice, but one the
+    /// installed version's migration holds unchanged, whose objects its own
+    /// admissions cover (`publish-and-import.md` §2, ADR-0299 decision 5,
+    /// D739).
+    #[test]
+    fn an_admit_no_violation_needs_is_a_notice_but_one_kept_unchanged() {
+        let (mut s, _, _, _) = fleet();
+        let text = v2(true, true, true);
+        let unused = |r: &PublishReport| notice(r, "admit_unused:Robot.graded_when_ready");
+        let change = draft(&mut s, &text);
+        let r = run(&s, &change, &text);
+        assert!(!unused(&r), "{:#?}", r.findings);
+        created(&req(&mut s, "submit", (&change, false), json!({})));
+        let v = s
+            .snapshot()
+            .unwrap()
+            .whole(&change)
+            .unwrap()
+            .unwrap()
+            .version;
+        let (verdict, report) = approve(&mut s, &change, v);
+        assert!(
+            matches!(verdict, Verdict::Satisfied { .. }),
+            "{verdict:?} {report:#?}"
+        );
+        // the robot's violation stands admitted: the admit kept unchanged is
+        // no notice
+        let again = draft(&mut s, &text);
+        let r = run(&s, &again, &text);
+        assert!(!unused(&r), "{:#?}", r.findings);
+        // with another reason it is another admit, which nothing needs
+        let other = text
+            .replace(
+                "OverrideReason: [LEGACY]",
+                "OverrideReason: [LEGACY, AUDIT]",
+            )
+            .replace(
+                "reason: OverrideReason.LEGACY",
+                "reason: OverrideReason.AUDIT",
+            );
+        let r = run(&s, &again, &other);
+        assert!(unused(&r), "{:#?}", r.findings);
     }
 
     #[test]

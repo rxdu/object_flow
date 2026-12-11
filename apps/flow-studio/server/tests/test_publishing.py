@@ -5474,3 +5474,21 @@ def test_a_rename_of_what_the_installed_version_lacks_carries_nothing_alike(tee)
     approved(tee, c)
     assert tee.post("/v1/get", {"id": memo})["attributes"].get("alias") is None
     alike(tee)
+
+
+def test_an_admit_no_violation_needs_is_a_notice_alike(tee):
+    """An `admit` no object's violation needs is a notice, but one the
+    installed version's migration holds unchanged, on both runners
+    (publish-and-import.md §2, ADR-0299, D739): a fleet whose one robot is
+    graded, published with an admit of `graded_when_ready`, and published
+    again unchanged."""
+    load(tee, "fleet", FLEET_V1)
+    made(tee, "Robot", "add", serial="R1", grade="A")
+    tee.found.clear()
+    text = fleet_v2(True, True, True)
+    c, codes = dry_run(tee, {"fleet": text})
+    assert "admit_unused:Robot.graded_when_ready" in codes, codes
+    approved(tee, c)
+    _c, codes = dry_run(tee, {"fleet": text})
+    assert "admit_unused:Robot.graded_when_ready" not in codes, codes
+    alike(tee)
