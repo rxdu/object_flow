@@ -1039,7 +1039,7 @@ class Evaluator:
         if m == "intervals" and builtin:
             return self.intervals(o, "state")
         if m == "transitions" and builtin:
-            return tuple(Row(e) for e in self.s.events if e["object"] == o.id)
+            return tuple(self.transition_row(e) for e in self.s.events if e["object"] == o.id)
         if m == "actor_id" and builtin:
             marked = self.s.actor_attr(o.type)
             return o.attrs.get(marked[0], ABSENT) if marked else ABSENT
@@ -2100,6 +2100,21 @@ class Evaluator:
                 out.append((0, v))
         return tuple(out)
 
+    def transition_row(self, e):
+        """An event as a row of `transitions`, its `.completes` read on each read under the installed version, as the
+        core reads it: from a state open there into one that is not, a state the version no longer declares counting as
+        open (declaration-syntax.md §6.9, ADR-0299)."""
+        row = Row(e)
+        o = self.s.objects.get(e["object"])
+        states = (self.s.kinds.get(o.type if o else e["type"]) or {}).get("states") or {}
+
+        def is_open(state):
+            st = states.get(state[2]) or {}
+            return st.get("category") != "closed" and not st.get("final")
+        before, after = e["from_state"], e["to_state"]
+        row["completes"] = before is not ABSENT and is_open(before) and after is not ABSENT and not is_open(after)
+        return row
+
     def metric_rows(self, owner, source):
         """A metric's rows (declaration-syntax.md §6.9): each object of the type or its family, each span of its state or
         of a tracked member, each event of a transition, or each observation of one of its kinds that nothing has
@@ -2113,7 +2128,7 @@ class Evaluator:
             return [r for o in family for r in self.intervals(o, member)], self.row_kind(owner, source), "entered_by_kind"
         if source == "transitions":
             ids = {o.id for o in family}
-            return [Row(e) for e in s.events if e["object"] in ids], self.row_kind(owner, source), "actor_kind"
+            return [self.transition_row(e) for e in s.events if e["object"] in ids], self.row_kind(owner, source), "actor_kind"
         observed = (s.kinds.get(owner) or {}).get("observations") or {}
         if source in observed:
             kind = observed[source]["kind"]
@@ -6036,6 +6051,20 @@ def self_test():
     check("an erasure's admission is recorded on the object the invariant fails on", s.objects[order].admissions, {"named_customer"})
     check("an erasure empties a personal set", s.objects[person].attrs.get("aliases", ABSENT), ())
     check("a pending proposal on the erased object is invalidated", s.proposals["p1"]["state"], "invalidated")
+    # a transition's .completes is read under the installed version, so a version that makes a closed state live
+    # again stops counting the move into it (declaration-syntax.md §6.9, ADR-0299, D743)
+    jk = {"Operator": kinds["Operator"], "Job": {"attributes": {}, "states": {"OPEN": {"category": "live"},
+                                                                            "DONE": {"category": "closed"}},
+                                                 "transitions": {"open": {"kind": "initial", "to": "OPEN"},
+                                                                 "finish": {"kind": "external", "from": ["OPEN"], "to": "DONE"}}}}
+    jr, js = Runner(jk, {}), Store(jk, {})
+    job = jr.attempt(js, "Job", "open", None, OPERATOR, {}, {}, {})[1]
+    jr.attempt(js, "Job", "finish", job, OPERATOR, {}, {}, {})
+    completes = [x["completes"] for x in Evaluator(js, "Job").metric_rows("Job", "transitions")[0]]
+    js.kinds = {**js.kinds, "Job": {**jk["Job"], "states": {"OPEN": {"category": "live"}, "DONE": {"category": "live"}}}}
+    live = [x["completes"] for x in Evaluator(js, "Job").metric_rows("Job", "transitions")[0]]
+    check("a move into a closed state completes, read under the installed version, which a version may change (D743)",
+          (completes, live), ([False, True], [False, False]))
     # the erasure's event is an override, its admission being on the order; erasing again admits nothing new (D724)
     check("an erasure recording an admission on another object is an override",
           [e["overrides"] for e in s.events if e["transition"] == "forget"], [True])
