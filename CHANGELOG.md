@@ -20,6 +20,7 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ### Fixed
 
+- The reference runner's refresh records on its event what the object held before it, so its transition row's `.held` reads it, as the core's does, where it read every member absent (D744).
 - The reference runner reads a transition's `.completes` under the installed version on each read, as the core does, where it kept what the version recording the event said, so a version recategorising a state changed the core's throughput and not the runner's (D743).
 - A backdated correction whose listed attribute an input writes relabels its interval, as one whose effect writes it does, where `occurred_within` refused it for preceding the interval it relabels (D732).
 - A correction back to the value a legacy interval holds relabels the current interval and leaves the legacy one as imported, where it merged into it, reopening the imported interval (D733).

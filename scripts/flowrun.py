@@ -4894,7 +4894,8 @@ def refresh_object(runner, store, oid, tn, state, given):
                          "completes": False, "returns": False, "occurred_at": store.now, "recorded_at": store.now,
                          "actor_id": OPERATOR, "actor_kind": "human", "asserted": True, "overrides": False,
                          "imported": True, "migrated": False, "redacted": False, "reason": ABSENT,
-                         "declaration_version": store.version, "held": {}})
+                         # what the object held before the refresh, as a transition row's .held reads it (§6.9, D744)
+                         "declaration_version": store.version, "held": before})
     o.version += 1
     return oid
 
@@ -5967,6 +5968,16 @@ def self_test():
           ("graded" in imported, (len(hs.objects), hs.counter)), (True, held_before))
     check("an example's import that complies is written",
           hs.objects[import_object(Runner(hr, {}), hs, "Employee", "EMPLOYED", {"grade": 2})].state, "EMPLOYED")
+    # a refresh's event holds what the object held before it, as any transition's does (declaration-syntax.md §6.9,
+    # D744), and a port's, of an object that did not exist, holds nothing
+    hk = {"Operator": kinds["Operator"],
+          "Employee": {"mirror": True, "attributes": {"grade": {"type": "int"}},
+                       "states": {"EMPLOYED": {"category": "live"}, "LEFT": {"category": "closed", "final": True}}}}
+    hks, hkr = Store(hk, {}), Runner(hk, {})
+    emp = import_object(hkr, hks, "Employee", "EMPLOYED", {"grade": 2})
+    refresh_object(hkr, hks, emp, "Employee", "LEFT", {})
+    check("a refresh's event holds what its object held before it, and a port's nothing (D744)",
+          [x["held"] for x in hks.events if x["object"] == emp], [{}, {"state": ("state", "Employee", "EMPLOYED")}])
     # a base's uniqueness spans the whole family, siblings included (flow-format.md §4.14, D519)
     key = {"key": {"type": "string", "unique": True}, "name": {"type": "string"}}
     fam = {"Operator": kinds["Operator"], "Asset": {"abstract": True, "attributes": dict(key)}}
