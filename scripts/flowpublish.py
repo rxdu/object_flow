@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 from fractions import Fraction
+from types import SimpleNamespace
 
 from flowrun import ABSENT, DECLARATION_CHANGE, NotRunnable, Obj, Refused, attempt_row
 
@@ -825,6 +826,9 @@ def moves(store, sim, kinds, retired, m, found, reads):
             x = copy.deepcopy(o)
             x.aside.update({(store.version + 1, a): v for a, v in o.attrs.items()
                             if a not in attrs and a not in {str(g) for g in given.values()}})
+            froms = {a: str(given[a]).strip() if a in given else a for a in attrs}
+            x.carried = {a: at for a, src in froms.items()
+                         if (at := x.writes.get(src, x.carried.get(src))) is not None}
             x.type, x.state, x.attrs = to, state, attrs
             # its state's intervals read as the target's, so a state that keeps its name keeps its interval
             for row in x.spans.get("state", ()):
@@ -939,6 +943,8 @@ def impact(store, new, found, actor, change_id, ran=None, reads=None):
                         o.spans[to] = o.spans.pop(frm)
                     if frm in o.writes:
                         o.writes[to] = o.writes.pop(frm)     # the write index follows, which an erasure reads
+                    if frm in o.carried:
+                        o.carried[to] = o.carried.pop(frm)
                     if frm in o.migrated:
                         o.migrated[to] = o.migrated.pop(frm)
         # an attribute whose type changed starts absent, its values set aside with their history; a reference following
@@ -1494,6 +1500,7 @@ def install(store, installed, report, change_id, identity, kind):
     judge = flowrun.Runner(kinds, sim.enums)
     renamed = [(tn, frm, to) for tn, maps in new.migration["renamed_attributes"].items()
                for frm, to in (maps or {}).items()]
+    newly = []      # each erased object, the attributes newly personal, and whether an input of an event is
     for oid, x in sorted(sim.objects.items(), key=lambda kv: kv[1].id_order):
         if not x.erased or oid not in store.objects or x.type in retired or x.type not in kinds:
             continue
@@ -1503,7 +1510,11 @@ def install(store, installed, report, change_id, identity, kind):
         redacted = []
         for a, spec in ((kinds[x.type].get("attributes") or {}).items()):
             # its name before the version, a rename's, one keyed by an abstract base among them (ADR-0147)
-            named = a if oid in left else next((frm for tn, frm, to in renamed if to == a and is_a(kinds, x.type, tn)), a)
+            # or what a move gives it from
+            moved = next((e.get("attributes") or {} for e in (new.migration.get("moved_types") or {}).get(left.get(oid))
+                          or () if e.get("to") == x.type), {})
+            given = str(moved.get(a, a)).strip()
+            named = (given if given in old_attrs else a) if oid in left else next((frm for tn, frm, to in renamed if to == a and is_a(kinds, x.type, tn)), a)
             before = old_attrs.get(named) or {}
             if (spec or {}).get("personal") and not before.get("personal") and before:
                 if flowrun.is_set_attribute(spec):
@@ -1513,23 +1524,22 @@ def install(store, installed, report, change_id, identity, kind):
                 for row in x.spans.get(a, ()):
                     row["value"] = ABSENT   # its intervals too, as the erasure it completes clears them (§9 step 9)
                 redacted.append(a)
-        if not redacted:
+        was = old_kinds.get(left.get(oid, x.type)) or {}
+
+        def fresh(e, n, types=(was, kinds[x.type])):
+            before, now = (flowrun.input_personal(t, (t.get("transitions") or {}).get(e["transition"]) or {}, n)
+                           for t in types)
+            return now and not before
+        inputs = {n for e in store.events if e["object"] == oid for n in e.get("inputs") or () if fresh(e, n)}
+        if not redacted and not inputs:
             continue
+        newly.append((x, set(redacted), fresh))
+        redacted += sorted(inputs - set(redacted))
         admitted_now = [n for n in judge.failing_invariants(sim, x) if n not in x.admissions]
         x.admissions.update(admitted_now)
         event(oid, x.type, "redact", x.state, x.state, new_version, {"redacted": redacted}, publish)
         store.events[-1].update({"redacted": True, "overrides": bool(admitted_now)})
         x.version += 1
-    # the other open changes, superseded, and the pending proposals the version breaks, invalidated
-    for oid in affected.get("superseded") or []:
-        o = store.objects[oid]
-        event(oid, DECLARATION_CHANGE, "supersede", o.state, "SUPERSEDED", new_version, {}, publish)
-        o.state, o.version = "SUPERSEDED", o.version + 1
-    for pid in affected.get("proposals_invalidated") or []:
-        p = store.objects[pid]
-        event(pid, p.type, "invalidate", p.state, "INVALIDATED", new_version, {}, publish)
-        p.state, p.version = "INVALIDATED", p.version + 1
-        store.proposals[pid]["state"] = "invalidated"
     store.kinds, store.enums = kinds, sim.enums
     store.decl, store.version, store.source = sim.decl, new_version, dict(new.source)
     # each version a store held before, by number, and the renames each version made, which an erasure reads what
@@ -1541,10 +1551,42 @@ def install(store, installed, report, change_id, identity, kind):
         "source_digest": c.attrs.get("source_digest")}}
     store.renames = {**getattr(store, "renames", {}), new_version: [
         (tn, frm, to) for tn, maps in new.migration["renamed_attributes"].items() for frm, to in (maps or {}).items()]}
-    # and the moves it made, each with the target's attributes an old one gives by its name
+    # and the moves it made, each with the target's attributes an old one gives by its name, but for one the target
+    # carries by its own name too, which is copied
+    def copied(tn, e, a):
+        was, now = (((ks.get(t) or {}).get("attributes") or {}).get(a) for ks, t in ((old_kinds, tn), (kinds, e.get("to"))))
+        return a not in e["attributes"] and was is not None and now is not None and (
+            declared_as(was) == declared_as(now) or carries(new.migration, was, now))
     store.moved = {**getattr(store, "moved", {}), new_version: [
-        (tn, e.get("to"), {a: str(x).strip() for a, x in (e.get("attributes") or {}).items()})
+        (tn, e.get("to"), {a: x for a, x in ((a, str(x).strip()) for a, x in (e.get("attributes") or {}).items())
+                           if not copied(tn, e, x)})
         for tn, entries in (new.migration.get("moved_types") or {}).items() for e in entries or ()]}
+    # and what flowed between their events and other objects', as an erasure under the new marking would reach it, each
+    # other object it reaches recording one `redact` event (DESIGN.md §8, ADR-0299)
+    redacted, cleared, ctx = {}, {}, SimpleNamespace(work=store)
+    for x, names, fresh in newly:
+        own = [e for e in store.events if e["object"] == x.id and e["position"] < publish]
+        for by, into in zip(judge.flowed_from(ctx, x, own, names, fresh), (redacted, cleared)):
+            for oid, reached in by.items():
+                into.setdefault(oid, set()).update(reached)
+    for oid in sorted((set(redacted) | set(cleared)) - {x.id for x, _names, _fresh in newly}):
+        p = store.objects[oid]
+        if not p.erased:
+            judge.clear(p, cleared.get(oid, ()))
+        event(oid, p.type, "redact", p.state, p.state, new_version,
+              {"redacted": sorted(redacted.get(oid, set()) | cleared.get(oid, set()))}, publish)
+        store.events[-1]["redacted"] = True
+        p.version += 1
+    # the other open changes, superseded, and the pending proposals the version breaks, invalidated
+    for oid in affected.get("superseded") or []:
+        o = store.objects[oid]
+        event(oid, DECLARATION_CHANGE, "supersede", o.state, "SUPERSEDED", new_version, {}, publish)
+        o.state, o.version = "SUPERSEDED", o.version + 1
+    for pid in affected.get("proposals_invalidated") or []:
+        p = store.objects[pid]
+        event(pid, p.type, "invalidate", p.state, "INVALIDATED", new_version, {}, publish)
+        p.state, p.version = "INVALIDATED", p.version + 1
+        store.proposals[pid]["state"] = "invalidated"
     return positions
 
 

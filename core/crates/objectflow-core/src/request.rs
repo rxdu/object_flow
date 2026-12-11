@@ -16,6 +16,7 @@
 //! reaches it, so every refusal decided before it is still decided
 //! (ADR-0153 decision 3).
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value as Json, json};
@@ -2598,7 +2599,7 @@ fn take_unwound(
         // its own events, each judged under the type it was of then, which
         // a move changed (ADR-0229 decision 3)
         let own: Vec<Event> = ctx.work.events_of(&o.id)?;
-        let then = |version: i64| type_then(&own, &o.type_, version);
+        let moves = moves_in(&own);
         for (a, spec) in &t.attributes {
             if !o.attrs.contains_key(a) {
                 continue;
@@ -2611,7 +2612,7 @@ fn take_unwound(
                     &o.type_,
                     a,
                 )? {
-                    Some(version) => ctx.work.personal_under(version, &then(version), a),
+                    Some(version) => ctx.work.personal_under(version, &o.type_, &moves, a),
                     None => false,
                 };
             if !personal {
@@ -2631,11 +2632,9 @@ fn take_unwound(
             let now_personal = t.attribute(a).is_some_and(|spec| spec.personal);
             for sp in spans {
                 if now_personal
-                    || ctx.work.personal_under(
-                        sp.declaration_version,
-                        &type_then(&own, &type_, sp.declaration_version),
-                        a,
-                    )
+                    || ctx
+                        .work
+                        .personal_under(sp.declaration_version, &type_, &moves, a)
                 {
                     sp.value = Value::Absent;
                     // written by the store, which writes only the spans an
@@ -2656,10 +2655,9 @@ fn take_unwound(
             .iter()
             .filter(|(a, spec)| {
                 spec.personal
-                    || own_versions.iter().any(|v| {
-                        ctx.work
-                            .personal_under(*v, &type_then(&own, &o.type_, *v), a)
-                    })
+                    || own_versions
+                        .iter()
+                        .any(|v| ctx.work.personal_under(*v, &o.type_, &moves, a))
             })
             .map(|(a, _)| a.clone())
             .collect();
@@ -2687,7 +2685,7 @@ fn take_unwound(
                 .attributes
                 .iter()
                 .filter(|(_, spec)| spec.personal)
-                .map(|(a, _)| (ctx.work.named_under(under, &then, a), a.clone()))
+                .map(|(a, _)| (ctx.work.named_under(under, &o.type_, &moves, a), a.clone()))
                 .filter(|(k, a)| k != a)
                 .collect();
             // each value it wrote, and each a correction recorded replacing
@@ -2779,7 +2777,10 @@ fn take_unwound(
             // named as that version named it
             let held_then: BTreeSet<String> = holding
                 .iter()
-                .map(|a| ctx.work.named_under(e.declaration_version, &was, a))
+                .map(|a| {
+                    ctx.work
+                        .named_under(e.declaration_version, &o.type_, &moves, a)
+                })
                 .collect();
             let mut taint = Taint::default();
             walk_down(&ctx.work, &mut taint, e, &tainted, &held_then)?;
@@ -3321,12 +3322,18 @@ pub(crate) fn walk_down(
         // each attribute the installed version declares, by the name `under`
         // gave it, so the row and the write index, which hold installed
         // names, are read by what the step wrote
+        let migrations = if work.earlier.is_empty() {
+            Vec::new()
+        } else {
+            work.migrations_of(&p.id)?
+        };
+        let moves = moves_in(&migrations);
         let installed: BTreeMap<String, String> = work
             .lib
             .type_(&p.type_)
             .into_iter()
             .flat_map(|t| t.attributes.iter())
-            .map(|(a, _)| (work.named_under(under, &then, a), a.clone()))
+            .map(|(a, _)| (work.named_under(under, &p.type_, &moves, a), a.clone()))
             .collect();
         let recorded = f.payload["inputs"].as_object();
         let mut next_inputs = BTreeSet::new();
@@ -3343,13 +3350,35 @@ pub(crate) fn walk_down(
                 // the copy the event recorded, under the name it wrote,
                 // which a later version may have renamed or dropped
                 // (ADR-0209 decision 2)
-                if f.payload["wrote"].get(&a).is_some_and(|v| !v.is_null()) {
+                let wrote = f.payload["wrote"].get(&a).filter(|v| !v.is_null());
+                if let Some(v) = wrote {
                     out.writes.push((f.position, a.clone()));
+                    // and the copy a migration since wrote of it, carrying
+                    // it under the name its version gave it
+                    for m in migrations.iter().filter(|m| m.position > f.position) {
+                        for (k, _) in m.payload["wrote"]
+                            .as_object()
+                            .into_iter()
+                            .flatten()
+                            .filter(|(_, held)| *held == v)
+                        {
+                            let at = written_under(m);
+                            if work.named_between(under, at, &p.type_, &moves, k) == a {
+                                out.writes.push((m.position, k.clone()));
+                            }
+                        }
+                    }
                 }
-                if let Some(now) = installed.get(&a)
-                    && p.held_parts()?.writes.get(now.as_str()) == Some(&f.position)
-                {
-                    out.cleared.push((p.id.clone(), now.clone(), f.position));
+                if let Some(now) = installed.get(&a) {
+                    // held where its write wrote it last, or where a move,
+                    // which the write index does not follow, carried it
+                    let held = match p.held_parts()?.writes.get(now.as_str()) {
+                        Some(at) => *at == f.position,
+                        None => wrote.is_some_and(|v| wire::encode(&p.attr(now)) == *v),
+                    };
+                    if held {
+                        out.cleared.push((p.id.clone(), now.clone(), f.position));
+                    }
                 }
                 next_holding.insert(a);
             }
@@ -4039,6 +4068,14 @@ fn hops_pass(
     passes(lib, &x.effect, name, judge) || cascaded() || followed()
 }
 
+/// An object's move events, among its own.
+pub(crate) fn moves_in(own: &[Event]) -> Vec<Event> {
+    own.iter()
+        .filter(|e| e.payload.get("moved").is_some())
+        .cloned()
+        .collect()
+}
+
 /// The type an object was of under a version: its own, or the one a later
 /// move took it from, read from its own events, a move's naming the type it
 /// left, the version before the move its `declaration_version` (ADR-0229
@@ -4095,22 +4132,27 @@ pub(crate) fn declared_under(
     // the value an event wrote of the attribute, named as its version did
     fn wrote<'e>(
         work: &World<'_>,
-        own: &[Event],
+        moves: &[Event],
         current: &str,
         a: &str,
         e: &'e Event,
     ) -> Option<&'e Json> {
-        let under = written_under(e);
-        e.payload["wrote"].get(work.named_under(under, &type_then(own, current, under), a))
+        e.payload["wrote"].get(work.named_under(written_under(e), current, moves, a))
     }
-    let wrote = |e| wrote(work, own, current, attribute, e);
+    let moves = moves_in(own);
+    let wrote = |e| wrote(work, &moves, current, attribute, e);
     let migrated = own.iter().enumerate().rev().find_map(|(i, e)| {
         if e.source != "migrated" || indexed.is_some_and(|p| e.position <= p) {
             return None;
         }
         let value = wrote(e).filter(|v| !v.is_null())?;
         let before = own[..i].iter().rev().find_map(wrote);
-        (before != Some(value)).then(|| written_under(e))
+        // what a move gives an attribute is its target's, though it carry
+        // a value as a rename does (ADR-0229 decision 3)
+        let named = |v| work.named_under(v, current, &moves, attribute);
+        let given = e.payload.get("moved").is_some()
+            && named(e.declaration_version) != named(written_under(e));
+        (given || before != Some(value)).then(|| written_under(e))
     });
     Ok(match (migrated, indexed) {
         (Some(under), _) => Some(under),
@@ -4672,10 +4714,7 @@ fn reaching_calls<'l>(
     out
 }
 
-/// An object's attribute, named as the version `from` names it, as an
-/// earlier version named it: each later version's renames and the moves the
-/// object took undone in turn, each read by the type it was then
-/// (ADR-0229, ADR-0246). `World::named_under` reads one type throughout.
+/// `World::named_between` of an object, its moves read from its events.
 fn name_then(
     work: &World<'_>,
     o: &Object,
@@ -4683,47 +4722,12 @@ fn name_then(
     from: i64,
     a: &str,
 ) -> Result<String, NotRun> {
-    let mut name = a.to_string();
-    for k in (version + 1..=from).rev() {
-        let lib = if k == work.lib.version {
-            work.lib
-        } else if let Some(l) = work.earlier.get(&k) {
-            l
-        } else {
-            continue;
-        };
-        let (was, is) = (
-            object_type_then(work, o, k - 1)?,
-            object_type_then(work, o, k)?,
-        );
-        let given = |name: &str| {
-            lib.migration
-                .moved_types
-                .iter()
-                .filter(|(from, _)| was != is && *from == was)
-                .flat_map(|(_, entries)| entries)
-                .filter(|e| e.to == is)
-                .flat_map(|e| &e.attributes)
-                .find_map(|(to, e)| match e {
-                    Expr::Name(from) if to == name => Some(from.clone()),
-                    _ => None,
-                })
-        };
-        if let Some(from) = given(&name) {
-            name = from;
-            continue;
-        }
-        if let Some((_, from, _)) = lib
-            .migration
-            .renamed_attributes
-            .iter()
-            .find(|(t, _, to)| lib.is_a(&is, t) && *to == name)
-        {
-            name.clone_from(from);
-            name = given(&name).unwrap_or(name);
-        }
-    }
-    Ok(name)
+    let moves = if work.moved_into(&o.type_) {
+        work.moves_of(&o.id)?
+    } else {
+        Vec::new()
+    };
+    Ok(work.named_between(version, from, &o.type_, &moves, a))
 }
 
 /// Whether an effect writes an input into an attribute `marked` holds.
@@ -4794,7 +4798,21 @@ fn reached_inputs(
         Value::Text(id) => work.get(&id)?,
         _ => None,
     };
+    // an end its object computes names the erased one where that one stores
+    // the other end and names it there
+    let ends = |o: &Object| -> Result<bool, NotRun> {
+        let t = work.lib.type_(&o.type_);
+        Ok(work.get(erased)?.is_some_and(|e| {
+            t.into_iter().flat_map(|t| &t.attributes).any(|(_, a)| {
+                a.opposite
+                    .as_ref()
+                    .and_then(|far| e.attrs.get(far))
+                    .is_some_and(|v| names(v, &o.id))
+            })
+        }))
+    };
     let linked = on.is_some_and(|o| o.attrs.values().any(|v| names(v, erased)))
+        || on.map_or(Ok(false), ends)?
         || inputs.values().any(|v| names(v, erased))
         || unread.iter().any(|k| names_id(&recorded[k], erased));
     let mut out = BTreeSet::new();
@@ -4806,10 +4824,12 @@ fn reached_inputs(
             inputs: &inputs,
             unread: &unread,
             created: work.lib.type_(route.0),
+            erased,
+            alone: Cell::new(false),
         };
         for c in by.get(&route).into_iter().flatten() {
             if then
-                .reaches(&c.loops, c.target, &BTreeMap::new(), erased)?
+                .reaches(&c.loops, c.target, &BTreeMap::new())?
                 .unwrap_or(linked)
             {
                 out.extend(c.inputs.iter().cloned());
@@ -4853,22 +4873,33 @@ struct Then<'a, 'w> {
     unread: &'a BTreeSet<String>,
     /// The type a proposed creation makes one of.
     created: Option<&'a Type>,
+    /// The object erased.
+    erased: &'a str,
+    /// Whether the value last read is an end a later version dropped, read
+    /// for the erased object alone, so nothing is read through it.
+    alone: Cell<bool>,
 }
 
 impl Then<'_, '_> {
-    /// Whether a call's target names an object, each loop around it run
-    /// over each element of its array; none where it cannot be read.
+    /// Whether a call's target names the erased object, each loop around it
+    /// run over each element of its array; none where it cannot be read.
     fn reaches(
         &self,
         loops: &[(&str, &Expr)],
         target: &Expr,
         env: &BTreeMap<String, Value>,
-        id: &str,
     ) -> Result<Option<bool>, NotRun> {
         let Some(((item, array), rest)) = loops.split_first() else {
-            return Ok(self.value(self.on, target, env, 0)?.map(|v| names(&v, id)));
+            let v = self.value(self.on, target, env, 0)?;
+            self.alone.set(false);
+            return Ok(v.map(|v| names(&v, self.erased)));
         };
-        let each = match self.value(self.on, array, env, 0)? {
+        let array = self.value(self.on, array, env, 0)?;
+        let called = rest.is_empty() && matches!(target, Expr::Name(n) if n == item);
+        if self.alone.take() && !called {
+            return Ok(None);
+        }
+        let each = match array {
             None => return Ok(None),
             Some(Value::Absent) => Vec::new(),
             Some(Value::Set(xs)) => xs,
@@ -4878,7 +4909,7 @@ impl Then<'_, '_> {
         for x in each {
             let mut inner = env.clone();
             inner.insert((*item).to_string(), x);
-            match self.reaches(rest, target, &inner, id)? {
+            match self.reaches(rest, target, &inner)? {
                 Some(true) => return Ok(Some(true)),
                 Some(false) => {}
                 None => found = None,
@@ -4913,6 +4944,7 @@ impl Then<'_, '_> {
                 Ok(self.input(k))
             }
             Expr::Path(b, m) => match self.value(on, b, env, depth)? {
+                _ if self.alone.take() => Ok(None),
                 Some(Value::Object(id)) => match self.work.get(&id)? {
                     Some(o) => self.member(o, m, depth),
                     None => Ok(None),
@@ -5003,10 +5035,52 @@ impl Then<'_, '_> {
                 is = Some(a);
             }
         }
-        match is {
-            Some(a) => Ok(read(a)),
-            None => Ok(Some(held_last(work, o, (n, was), self.version)?)),
+        if let Some(a) = is {
+            return Ok(read(a));
         }
+        let held = held_last(work, o, (n, was), self.version)?;
+        match &was.opposite {
+            // the other end's own is read no further than the log
+            Some(far) if held.is_absent() && depth < CALL_DEPTH => self.end(o, was, far),
+            _ => Ok(Some(held)),
+        }
+    }
+
+    /// An end of which an object stored nothing and a later version dropped:
+    /// where it was computed from the other end, whether the erased object's
+    /// own names the object. The others it held are not looked for, as
+    /// `alone` says.
+    fn end(
+        &self,
+        o: &Object,
+        was: &crate::model::Attribute,
+        far: &str,
+    ) -> Result<Option<Value>, NotRun> {
+        let lib = self.work.library_at(self.version);
+        let (Declared::Reference(to), Some(e)) = (&was.declared, self.work.get(self.erased)?)
+        else {
+            return Ok(None);
+        };
+        // the other end a set, this one is stored, and held none
+        if lib
+            .type_(to)
+            .and_then(|t| t.attribute(far))
+            .is_some_and(|f| f.many)
+        {
+            return Ok(Some(Value::Absent));
+        }
+        if !lib.is_a(&object_type_then(self.work, e, self.version)?, to) {
+            return Ok(None);
+        }
+        let held = self.member(e, far, CALL_DEPTH)?;
+        self.alone.set(true);
+        Ok(held.map(|v| {
+            Value::Set(if names(&v, &o.id) {
+                vec![Value::Object(e.id.clone())]
+            } else {
+                Vec::new()
+            })
+        }))
     }
 }
 
@@ -5040,7 +5114,8 @@ fn held_last(
             }
             a.to_string()
         };
-        if let Some(v) = e.payload["wrote"].get(&name).filter(|v| !v.is_null())
+        // a null is one the event cleared
+        if let Some(v) = e.payload["wrote"].get(&name)
             && let Ok(v) = wire::decode(v, &spec.declared, spec.many, work.library_at(version))
         {
             return Ok(v);

@@ -575,6 +575,12 @@ impl TypesThen<'_, '_> {
     /// The type the object was of under the version given, as
     /// `request::type_then` reads it from the object's own events.
     pub fn of(&mut self, id: &str, version: i64) -> Result<String, crate::eval::NotRun> {
+        let (now, moves) = self.read(id)?;
+        Ok(crate::request::type_then(moves, now, version))
+    }
+
+    /// An object's type now and its move events, read once.
+    pub fn read(&mut self, id: &str) -> Result<&(String, Vec<Event>), crate::eval::NotRun> {
         if !self.objects.contains_key(id) {
             let Some(now) = self.world.type_of(id)? else {
                 return Err(crate::eval::NotRun::Unreadable(format!(
@@ -588,12 +594,11 @@ impl TypesThen<'_, '_> {
             };
             self.objects.insert(id.to_string(), (now, moves));
         }
-        let Some((now, moves)) = self.objects.get(id) else {
-            return Err(crate::eval::NotRun::Unreadable(format!(
+        self.objects.get(id).ok_or_else(|| {
+            crate::eval::NotRun::Unreadable(format!(
                 "the store's object {id}, which could not be held"
-            )));
-        };
-        Ok(crate::request::type_then(moves, now, version))
+            ))
+        })
     }
 
     /// Each name an event's payload holds, in its `inputs` and its `wrote`,
@@ -909,36 +914,78 @@ impl<'l> World<'l> {
         self.library_at(version).type_(name)
     }
 
-    /// Whether an attribute of a type, named as the installed version names
-    /// it, was personal under the version given (ADR-0146 decision 2): its
-    /// name taken back through each later version's renames first, so a
-    /// value written before a rename is judged as the attribute it was.
-    pub fn personal_under(&self, version: i64, type_: &str, attribute: &str) -> bool {
-        let name = self.named_under(version, type_, attribute);
-        self.type_at(version, type_)
+    /// Whether an attribute of an object, named as the installed version
+    /// names it, was personal under the version given (ADR-0146 decision 2):
+    /// its name and its object's type taken back first, so a value written
+    /// before a rename or a move is judged as the attribute it was.
+    pub fn personal_under(
+        &self,
+        version: i64,
+        current: &str,
+        moves: &[Event],
+        attribute: &str,
+    ) -> bool {
+        let name = self.named_under(version, current, moves, attribute);
+        self.type_at(version, &crate::request::type_then(moves, current, version))
             .and_then(|t| t.attribute(&name))
             .is_some_and(|a| a.personal)
     }
 
-    /// An attribute of a type, named as the installed version names it, as
-    /// the version given named it: taken back through each later version's
-    /// renames, a base's among them.
-    pub fn named_under(&self, version: i64, type_: &str, attribute: &str) -> String {
+    /// An attribute of an object, named as the installed version names it,
+    /// as the version given named it, from the object's type now and its
+    /// move events.
+    pub fn named_under(
+        &self,
+        version: i64,
+        current: &str,
+        moves: &[Event],
+        attribute: &str,
+    ) -> String {
+        self.named_between(version, self.lib.version, current, moves, attribute)
+    }
+
+    /// An attribute of an object, named as the version `from` names it, as
+    /// an earlier version named it: each later version's renames, a base's
+    /// among them, and the moves the object took undone in turn, each read
+    /// by the type it was then (ADR-0146 decision 2, ADR-0229). A version
+    /// that moved it renames none of its names but those the move gives.
+    pub(crate) fn named_between(
+        &self,
+        version: i64,
+        from: i64,
+        current: &str,
+        moves: &[Event],
+        attribute: &str,
+    ) -> String {
         let mut name = attribute.to_string();
-        for k in (version + 1..=self.lib.version).rev() {
-            let lib = if k == self.lib.version {
+        for k in (version + 1..=from).rev() {
+            let Some(lib) = (if k == self.lib.version {
                 Some(self.lib)
             } else {
                 self.earlier.get(&k)
+            }) else {
+                continue;
             };
-            if let Some((_, from, _)) = lib.and_then(|l| {
-                l.migration
-                    .renamed_attributes
-                    .iter()
-                    .find(|(t, _, to)| l.is_a(type_, t) && *to == name)
-            }) {
-                name.clone_from(from);
+            let m = &lib.migration;
+            if m.renamed_attributes.is_empty() && m.moved_types.is_empty() {
+                continue;
             }
+            let was = crate::request::type_then(moves, current, k - 1);
+            let is = crate::request::type_then(moves, current, k);
+            let before = if was == is {
+                m.renamed_attributes
+                    .iter()
+                    .find(|(t, _, to)| lib.is_a(&is, t) && *to == name)
+                    .map(|(_, from, _)| from.clone())
+            } else {
+                lib.renamed_by_move(
+                    self.earlier.get(&(k - 1)).and_then(|l| l.type_(&was)),
+                    &is,
+                    &name,
+                )
+                .map(str::to_string)
+            };
+            name = before.unwrap_or(name);
         }
         name
     }
@@ -1048,11 +1095,16 @@ impl<'l> World<'l> {
     /// that name the type it left (ADR-0229 decision 3), read by the index on
     /// its events and holding none of the others.
     pub fn moves_of(&self, id: &str) -> Result<Vec<Event>, crate::eval::NotRun> {
-        let mut moves = self.events_where("object_id = ?1 AND source = 'migrated'", &id, |e| {
-            e.object_id == id && e.source == "migrated"
-        })?;
+        let mut moves = self.migrations_of(id)?;
         moves.retain(|e| e.payload.get("moved").is_some());
         Ok(moves)
+    }
+
+    /// An object's migrations' events, in position order, read alike.
+    pub fn migrations_of(&self, id: &str) -> Result<Vec<Event>, crate::eval::NotRun> {
+        self.events_where("object_id = ?1 AND source = 'migrated'", &id, |e| {
+            e.object_id == id && e.source == "migrated"
+        })
     }
 
     /// The types objects were of under versions, each object's type and

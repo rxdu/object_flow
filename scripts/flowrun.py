@@ -248,6 +248,10 @@ def is_set_attribute(spec):
     return str(spec.get("type", "")).endswith("[]") or (str(spec.get("reference", "")).endswith("[]") and "opposite" not in spec)
 
 
+class Alone(tuple):
+    """What an end a later version dropped held of the erased object alone, so nothing is read through it."""
+
+
 def computed_end(kinds, spec):
     """An end of a relationship the other end stores, read from it and given by no write: a set end, or a single end
     whose single opposite is the one marked `stored` (flow-format.md §4.3)."""
@@ -695,6 +699,8 @@ class Obj:
         # (version, attribute) -> the value a publish installing the version set aside, retyping the attribute or
         # moving the object to a type that carries none of it, which the core's log holds
         self.aside = {}
+        # attribute -> the event that last wrote the value a move gave it, which the write index does not follow
+        self.carried = {}
         self.created_by_kind = "human"          # the kind of actor that created it; the operator's, until a request sets it
 
 
@@ -3897,7 +3903,7 @@ class Runner:
                 return migrated[1]
             return written_under.get(indexed)
         erased |= {a for a in o.attrs if a not in erased and (v := declared_under(a)) is not None
-                   and self.personal_under(work, self.type_then(work, o.id, o.type, v), a, v)}
+                   and self.personal_under(work, o, a, v)}
         # an actor's identity, which the store keeps beside the actor's object, taken before it is cleared and
         # replaced by the object's id once the request has written its own (ADR-0192 decision 4)
         marked = work.actor_attr(o.type)
@@ -4034,19 +4040,17 @@ class Runner:
 
     def name_then(self, work, o, version, a):
         """Attribute `a` of an object, named as the installed version names it, as a version named it: each later
-        version's renames and the moves the object took undone in turn, each read by the type it was then (ADR-0229,
-        ADR-0246)."""
+        version's renames and the moves the object took undone in turn, each read by the type it was then. A version
+        that moved it renames none of its names but those the move gives (ADR-0146 decision 2, ADR-0229)."""
         for u in range(work.version, version, -1):
-            was, now = (self.type_then(work, o.id, o.type, v) for v in (u - 1, u))
-            given = {to: e for base, into, maps in (getattr(work, "moved", None) or {}).get(u, ())
-                     if was != now and (base, into) == (was, now) for to, e in maps.items()}
-            if a in given:
-                a = given[a]
+            renames, moved = ((getattr(work, n, None) or {}).get(u, ()) for n in ("renames", "moved"))
+            if not renames and not moved:
                 continue
-            for base, frm, to in (getattr(work, "renames", None) or {}).get(u, ()):
-                if a == to and work.is_a(now, base):
-                    a = given.get(frm, frm)
-                    break
+            was, now = (self.type_then(work, o.id, o.type, v) for v in (u - 1, u))
+            if was == now:
+                a = next((frm for base, frm, to in renames if a == to and work.is_a(now, base)), a)
+            else:
+                a = next((e[a] for base, into, e in moved if (base, into) == (was, now) and a in e), a)
         return a
 
     def reached_inputs(self, work, reach, key, proposal, recorded, erased):
@@ -4071,16 +4075,22 @@ class Runner:
         def names(v):
             return v == erased or (isinstance(v, tuple) and any(names(x) for x in v))
         linked = any(names(v) for v in (*(on.attrs.values() if on is not None else ()), *inputs.values()))
+        # an end its object computes names the erased one where that one stores the other end and names it there
+        gone = work.objects.get(erased)
+        if on is not None and gone is not None:
+            linked = linked or any(
+                "opposite" in (spec or {}) and on.id in ((v := gone.attrs.get(spec["opposite"])),)
+                for spec in ((self.kinds.get(on.type) or {}).get("attributes") or {}).values())
 
         def reaches(v, loops, target, env):
             # whether a call's target names the erased object, each loop around it run over each element of its
             # array; None where it cannot be read
             if not loops:
-                got = self.value_then(work, v, on, inputs, flowexpr.parse(str(target)), env)
+                got = self.value_then(work, v, on, inputs, flowexpr.parse(str(target)), env, erased)
                 return None if got is None else names(got)
             (item, array), rest = loops[0], loops[1:]
-            got = self.value_then(work, v, on, inputs, flowexpr.parse(str(array)), env)
-            if got is None:
+            got = self.value_then(work, v, on, inputs, flowexpr.parse(str(array)), env, erased)
+            if got is None or isinstance(got, Alone) and (rest or str(target).strip() != item):
                 return None
             found = [reaches(v, rest, target, {**env, item: x})
                      for x in (() if got is ABSENT else got if isinstance(got, tuple) else (got,))]
@@ -4094,7 +4104,7 @@ class Runner:
                         out |= read
         return out & set(recorded)
 
-    def value_then(self, work, version, on, inputs, e, env, depth=0):
+    def value_then(self, work, version, on, inputs, e, env, erased, depth=0):
         """The value a version's path reads over the store as it stands, a step at a time, each member by the name that
         version gave it (ADR-0300); of any other form the installed version's value, and None of an earlier one's, or
         of one that cannot be read."""
@@ -4104,14 +4114,16 @@ class Runner:
             return ABSENT if on is None else on.id
         if e[0] == "name":
             # a creation's member it takes as an input reads the value supplied (ADR-0251)
-            return inputs.get(e[1], ABSENT) if on is None else self.member_then(work, version, on, e[1], depth)
+            return inputs.get(e[1], ABSENT) if on is None else self.member_then(work, version, on, e[1], erased, depth)
         if e[0] == "path" and e[1] == ("name", "inputs"):
             return inputs.get(e[2], ABSENT)
         if e[0] == "path":
-            base = self.value_then(work, version, on, inputs, e[1], env, depth)
+            base = self.value_then(work, version, on, inputs, e[1], env, erased, depth)
             if base is None or base is ABSENT:
                 return base
-            got = [self.member_then(work, version, work.objects[x], e[2], depth) if x in work.objects else None
+            if isinstance(base, Alone):
+                return None
+            got = [self.member_then(work, version, work.objects[x], e[2], erased, depth) if x in work.objects else None
                    for x in (base if isinstance(base, tuple) else (base,)) if isinstance(x, str) or not isinstance(base, tuple)]
             if None in got:
                 return None
@@ -4127,7 +4139,7 @@ class Runner:
         except (NotRunnable, Refused):
             return None
 
-    def member_then(self, work, version, o, n, depth):
+    def member_then(self, work, version, o, n, erased, depth):
         """A member of an object, as a version's type named it: an attribute under the name each version since gave it,
         or the value one set aside."""
         tn = self.type_then(work, o.id, o.type, version)
@@ -4137,18 +4149,33 @@ class Runner:
             if n in (then.get("derived_attributes") or {}):
                 spec = then["derived_attributes"][n]
                 return None if depth >= 8 else self.value_then(
-                    work, version, o, {}, flowexpr.parse(str(spec.get("expression"))), {}, depth + 1)
+                    work, version, o, {}, flowexpr.parse(str(spec.get("expression"))), {}, erased, depth + 1)
             if n in (then.get("attributes") or {}):
+                end = then["attributes"][n] or {}
+                end = end if computed_end(kinds, end) else None
                 for u in range(version + 1, work.version + 1):
                     if (u, n) in o.aside:
                         return o.aside[(u, n)]
                     was, now = (self.type_then(work, o.id, o.type, v) for v in (u - 1, u))
-                    for base, into, given in (getattr(work, "moved", None) or {}).get(u, ()):
-                        if was != now and (base, into) == (was, now):
-                            n = next((to for to, e in given.items() if e == n), n)
-                    n = next((to for base, frm, to in (getattr(work, "renames", None) or {}).get(u, ())
-                              if frm == n and work.is_a(now, base)), n)
-                if n not in ((self.kinds.get(o.type) or {}).get("attributes") or {}):
+                    if was != now:
+                        n = next((to for base, into, given in (getattr(work, "moved", None) or {}).get(u, ())
+                                  if (base, into) == (was, now) for to, e in given.items() if e == n), n)
+                    else:
+                        n = next((to for base, frm, to in (getattr(work, "renames", None) or {}).get(u, ())
+                                  if frm == n and work.is_a(now, base)), n)
+                spec = ((self.kinds.get(o.type) or {}).get("attributes") or {}).get(n)
+                if end and not (spec and computed_end(self.kinds, spec)):
+                    # one computed, whether the erased object's own end, which stores it, names the object: the others
+                    # it held are not looked for
+                    gone = work.objects.get(erased)
+                    was = None if gone is None else self.type_then(work, gone.id, gone.type, version)
+                    while was and was != end["reference"].rstrip("[]"):
+                        was = (kinds.get(was) or {}).get("extends")
+                    if not was:
+                        return None
+                    held = self.member_then(work, version, gone, end["opposite"], erased, depth)
+                    return None if held is None else Alone((erased,) if held == o.id else ())
+                if spec is None:
                     return o.attrs.get(n, ABSENT)       # a dropped attribute's kept value
         try:
             return Evaluator(work, o.type, o.id).member(o.id, n)
@@ -4165,27 +4192,17 @@ class Runner:
                 tn = moved["from"]
         return tn
 
-    def personal_under(self, store, tn, a, version):
-        """Whether attribute `a` of type `tn`, named as the installed version names it, was personal under a version:
-        its name taken back through each later version's renames, and read in that version's declaration (ADR-0146
-        decision 2). The installed version is the runner's own."""
+    def personal_under(self, store, o, a, version):
+        """Whether attribute `a` of an object, named as the installed version names it, was personal under a version:
+        its name and the object's type taken back first (ADR-0146 decision 2). The installed version is the runner's
+        own."""
         if version >= store.version:
             kinds = self.kinds
         else:
             kinds = (getattr(store, "history", None) or {}).get(version) or {}
-            a = self.named_under(store, tn, a, version)
-        spec = ((kinds.get(tn) or {}).get("attributes") or {}).get(a)
+            a = self.name_then(store, o, version, a)
+        spec = ((kinds.get(self.type_then(store, o.id, o.type, version)) or {}).get("attributes") or {}).get(a)
         return bool((spec or {}).get("personal"))
-
-    @staticmethod
-    def named_under(store, tn, a, version):
-        """Attribute `a` of type `tn`, named as the installed version names it, as a version named it: taken back
-        through each later version's renames."""
-        for u in range(store.version, version, -1):
-            for base, frm, to in (getattr(store, "renames", None) or {}).get(u, ()):
-                if a == to and store.is_a(tn, base):
-                    a = frm
-        return a
 
     def identity_attrs(self, tn):
         """The attributes of type identity a type's objects hold, its bases' among them, where an erased actor's
@@ -4272,11 +4289,10 @@ class Runner:
             for d, rows in o.spans.items():
                 if d == "state":
                     continue
-                now = self.personal_under(work, o.type, d, work.version)
+                now = self.personal_under(work, o, d, work.version)
                 for row in rows:
                     if row.get("value", ABSENT) is not ABSENT and (now or self.personal_under(
-                            work, self.type_then(work, o.id, o.type, row.get("declaration_version", work.version)), d,
-                            row.get("declaration_version", work.version))):
+                            work, o, d, row.get("declaration_version", work.version))):
                         row["value"] = ABSENT
 
     # ── the erasure's walk down (storage-schema.md §9 step 12, ADR-0160 decision 2) ─────────────────────────────────
@@ -4286,31 +4302,39 @@ class Runner:
         a personal attribute it wrote is cleared while the object still holds what flowed in; the walk continues down.
         Every other object so redacted gets one `redact` event, caused by the erasure's event (ADR-0160)."""
         work, t = ctx.work, self.kinds.get(o.type) or {}
-        holding = {a for a, sp in (t.get("attributes") or {}).items() if (sp or {}).get("personal")}
-        redacted, cleared = {}, {}
-        for e in [e for e in work.events if e["object"] == o.id]:
-            x = (t.get("transitions") or {}).get(e["transition"]) or {}
-            # and an input named for what the installed version marks personal, as a later rename found it; the walk
-            # down reads the event's step as its version declared it, so what it holds is named as that version named
-            # it
-            v = e["declaration_version"]
-            renamed = {k: a for a in holding
-                       if (k := self.named_under(work, self.type_then(work, o.id, o.type, v), a, v)) != a}
-            tainted = {n for n in e.get("inputs") or ()
-                       if input_personal(t, x, n) or n in holding or n in renamed}
-            held_then = {self.named_under(work, self.type_then(work, o.id, o.type, v), a, v) for a in holding}
-            self.walk_down(ctx, e, tainted, held_then, redacted, cleared)
-            self.walk_up(ctx, e, tainted, redacted)
+        own = [e for e in work.events if e["object"] == o.id]
+        # personal now, or under a version one of its events was written under, as the core's
+        holding = {a for a, sp in (t.get("attributes") or {}).items() if (sp or {}).get("personal") or any(
+            self.personal_under(work, o, a, v) for v in {e["declaration_version"] for e in own})}
+        redacted, cleared = self.flowed_from(ctx, o, own, holding, lambda e, n: n in holding or input_personal(
+            t, (t.get("transitions") or {}).get(e["transition"]) or {}, n))
         for oid in sorted(set(redacted) | set(cleared), key=lambda i: work.objects[i].id_order):
             p = work.objects[oid]
             if oid == o.id or p.erased:
                 continue                # an erased object holds nothing personal to redact
-            for a in cleared.get(oid, ()):
-                if is_set_attribute(((self.kinds.get(p.type) or {}).get("attributes") or {}).get(a) or {}):
-                    p.attrs[a] = ()
-                else:
-                    p.attrs.pop(a, None)
+            self.clear(p, cleared.get(oid, ()))
             self.redact_event(ctx, p)
+
+    def flowed_from(self, ctx, o, own, holding, personal):
+        """What flowed between an erased object's own events and others': by object, the inputs redacted in its events
+        and the attributes holding a copy still. `holding` is the attributes the value came from, by their installed
+        names, and `personal` whether an input of one of the events is so. The walk down reads the event's step as its
+        version declared it, so what it holds is named as that version named it."""
+        redacted, cleared = {}, {}
+        for e in own:
+            held = {self.name_then(ctx.work, o, e["declaration_version"], a) for a in holding}
+            tainted = {n for n in e.get("inputs") or () if n in held or personal(e, n)}
+            self.walk_down(ctx, e, tainted, held, redacted, cleared)
+            self.walk_up(ctx, e, tainted, redacted)
+        return redacted, cleared
+
+    def clear(self, p, names):
+        """The attributes named cleared, a set emptied."""
+        for a in names:
+            if is_set_attribute(((self.kinds.get(p.type) or {}).get("attributes") or {}).get(a) or {}):
+                p.attrs[a] = ()
+            else:
+                p.attrs.pop(a, None)
 
     def walk_up(self, ctx, e, tainted, redacted):
         """The callers that passed a tainted value on (storage-schema.md §9 step 3): up the event's cause chain, each
@@ -4390,7 +4414,7 @@ class Runner:
                               for x in exprs)}
             # each attribute the installed version declares, by the name `under` gave it, which the object's write
             # index holds by its installed name
-            installed = {self.named_under(work, p.type, a, under): a
+            installed = {self.name_then(work, p, under, a): a
                          for a in ((self.kinds.get(p.type) or {}).get("attributes") or {})}
             next_holding = set()
             for n in passed:
@@ -4400,7 +4424,8 @@ class Runner:
                     if not (((pt.get("attributes") or {}).get(a) or {}).get("personal")):
                         continue
                     next_holding.add(a)
-                    if a in installed and p.writes.get(installed[a]) == f["position"]:
+                    if a in installed and f["position"] == p.writes.get(
+                            installed[a], p.carried.get(installed[a])):
                         cleared.setdefault(p.id, set()).add(installed[a])
             if passed:
                 self.walk_down(ctx, f, passed, next_holding, redacted, cleared)

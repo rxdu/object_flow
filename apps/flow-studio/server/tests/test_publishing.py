@@ -5575,6 +5575,33 @@ _MAILED = (("email: { type: string, optional: true, personal: true }",
            ("required_inputs: [email]", "required_inputs: [mail]"),
            ("inputs: { email: inputs.address }",
             "inputs: { mail: inputs.address }"))
+# the call in a loop over the contacts that join it, and what its pair or its
+# set dropped leaves
+_LOOPED = _reach(
+    ("effect: [ { call: { target: contact, transition: set_email, inputs: "
+     "{ email: inputs.address } } } ]",
+     "effect: [ { foreach: { item: c, array: contacts, limit: 5, steps: [ "
+     "{ call: { target: c, transition: set_email, inputs: "
+     "{ email: inputs.address } } } ] } } ]"),
+    ("      referrer: {", "      contacts: { reference: \"Contact[]\", "
+     "opposite: held_by }\n      referrer: {"),
+    ("      email: {", "      held_by: { reference: Customer, "
+     "opposite: contacts, optional: true }\n      mate: { reference: Contact,"
+     " optional: true }\n      email: {"),
+    ("      leave: {", "      join: { kind: internal, from: [ACTIVE], "
+     "optional_inputs: [held_by, mate], description: Joins a customer. }\n"
+     "      leave: {"))
+_UNCALLED = ((_CALL, ""), (", only_via: [Customer.update]", ""))
+_MATE = ("      email: {", "      mate: { reference: Contact, optional: true }"
+         "\n      email: {")
+_JOIN = ("      leave: {", "      join: { kind: internal, from: [ACTIVE], "
+         "optional_inputs: [mate], description: Joins a customer. }\n"
+         "      leave: {")
+_UNPAIRED = _reach(*_UNCALLED, _MATE, _JOIN)
+_UNSET = _reach(
+    *_UNCALLED, _MATE, ("      mate: {", "      held_by: { reference: "
+                        "Customer, optional: true }\n      mate: {"),
+    (_JOIN[0], _JOIN[1].replace("[mate]", "[held_by, mate]")))
 # each case: the version filed under or before, those published after it, when
 # the proposals are filed, and whether they are decided before
 REACHES = {
@@ -5613,6 +5640,35 @@ REACHES = {
         "migration:\n  description: The mail is an email.\n"
         "  renamed_attributes:\n    Contact: { mail: email }\n")], False,
         True),
+    "the email renamed, its holder moved before": (_reach(*_MAILED), [
+        _reach(*_MAILED).replace("Contact", "Person") + (
+            "migration:\n  description: A contact is a person.\n"
+            "  moved_types:\n    Contact: [ { to: Person } ]\n"),
+        REACH.replace("Contact", "Person") + (
+            "migration:\n  description: The mail is an email.\n"
+            "  renamed_attributes:\n    Person: { mail: email }\n")],
+        False, True),
+    "the email renamed by its holder's move": (_reach(*_MAILED), [
+        REACH.replace("Contact", "Person") + (
+            "migration:\n  description: A contact is a person.\n"
+            "  moved_types:\n    Contact: [ { to: Person, attributes: "
+            "{ email: mail } } ]\n")], False, True),
+    "a loop": (_LOOPED, [], False, False),
+    "a loop, its pair dropped": (_LOOPED, [_UNPAIRED], False, False),
+    "a loop, its pair dropped, decided": (_LOOPED, [_UNPAIRED], False, True),
+    "a loop, its set dropped": (_LOOPED, [_UNSET], False, False),
+    "a loop's mates, unreadable since": (_LOOPED.replace(
+        "target: c,", "target: c.mate,"), [_UNPAIRED], False, False),
+    "a loop unreadable since, its items alone": (_LOOPED.replace(
+        "array: contacts,",
+        'array: "if true then contacts else contacts",'), [_LOOPED.replace(
+            ", effect: [ { foreach: { item: c, array: contacts, limit: 5, "
+            "steps: [ { call: { target: c, transition: set_email, inputs: "
+            "{ email: inputs.address } } } ] } } ]", "").replace(
+                ", only_via: [Customer.update]", "")], False, False),
+    "a loop over mates, unreadable since": (_LOOPED.replace(
+        "array: contacts,", "array: contacts.mate,"), [_UNPAIRED], False,
+        False),
 }
 
 
@@ -5626,7 +5682,10 @@ def test_an_erasure_takes_only_the_erased_persons_values_alike(tee, case):
     first, published, after, decided = REACHES[case]
     load(tee, "crm", first)
     ana, bo = made(tee, "Contact", "add"), made(tee, "Contact", "add")
-    of = [made(tee, "Customer", "open", contact=c, referrer=r)
+    # no path tells the two apart where it cannot be read, only what each names
+    of = [made(tee, "Customer", "open",
+               contact=made(tee, "Contact", "add") if "alone" in case else c,
+               **({} if "unreadable" in case else {"referrer": r}))
           for c, r in ((ana, bo), (bo, ana))]
 
     def took(oid: str, xn: str, **kw) -> dict:
@@ -5640,6 +5699,12 @@ def test_an_erasure_takes_only_the_erased_persons_values_alike(tee, case):
             "address": f"{who}@x.org", "memo": "rang"})["object_id"]
             for on, who in zip(of, ("ana", "bo"))]
 
+    if "loop" in case:
+        for c, on in zip((ana, bo), of):
+            joined, mate = c, {}
+            if "mates" in case:
+                joined, mate = made(tee, "Contact", "add"), {"mate": c}
+            took(joined, "join", inputs={"held_by": on, **mate})
     tee.found.clear()
     filed = [] if after else file()
     for p in filed if decided else ():
@@ -5663,4 +5728,164 @@ def test_an_erasure_takes_only_the_erased_persons_values_alike(tee, case):
     assert held(filed[0]) == (pending[0], {"memo": "rang"})
     assert held(filed[1]) == (pending[1], {"address": "bo@x.org",
                                            "memo": "rang"})
+    alike(tee)
+
+
+MEMBER = """module: club
+categories: [live, closed]
+types:
+  Member:
+    description: A member.
+    tracking: record
+    attributes:
+      nick: { type: string, optional: true }
+      name: { type: string, optional: true, personal: true }
+    states:
+      IN: { category: live, description: In. }
+      OUT: { category: closed, final: true, description: Out. }
+    transitions:
+      join: { kind: initial, to: IN, optional_inputs: [nick, name], description: Joins. }
+      leave: { kind: external, from: [IN], to: OUT, description: Leaves. }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them. }
+"""
+
+
+@pytest.mark.parametrize("to", ["nick", "alias"])
+def test_a_publish_moving_an_erased_object_redacts_what_its_target_marks_alike(
+        tee, to):
+    """A member erased while the nick was not personal, then moved into a
+    type that marks it so, under its name or another the move gives it: both
+    runners redact it, and leave another member's
+    (publish-and-import.md §1, ADR-0146 decision 2, D747)."""
+    load(tee, "club", MEMBER)
+    ana, bo = (made(tee, "Member", "join", nick=f"{n}-nick", name=n)
+               for n in ("ana", "bo"))
+    v = tee.post("/v1/request", {"transition": "forget", "actor": OP,
+                                 "object_id": ana,
+                                 "inputs": {"reason": "asked"}})
+    assert v["kind"] == "satisfied", v
+    tee.found.clear()
+    given = f", attributes: {{ {to}: nick }}" if to != "nick" else ""
+    moved = MEMBER.replace("  Member:\n", "  Guest:\n").replace(
+        "nick: { type: string, optional: true }",
+        f"{to}: {{ type: string, optional: true, personal: true }}").replace(
+            "optional_inputs: [nick, name]", f"optional_inputs: [{to}, name]")
+    approved(tee, dry_run(tee, {"club": moved + (
+        "migration:\n  description: A member is a guest.\n  moved_types:\n"
+        f"    Member: [ {{ to: Guest{given} }} ]\n")})[0])
+    held = [tee.post("/v1/get", {"id": oid}) for oid in (ana, bo)]
+    assert [h["type"] for h in held] == ["Guest", "Guest"]
+    assert [h["attributes"].get(to) for h in held] == [None, "bo-nick"]
+    alike(tee)
+
+
+CALLS = """module: crm
+categories: [live, closed]
+types:
+  Contact:
+    description: A contact.
+    tracking: record
+    attributes:
+      email: { type: string, optional: true, personal: true }
+      name: { type: string, optional: true, personal: true }
+      channel: { reference: Channel }
+    states:
+      ACTIVE: { category: live, description: Active. }
+      GONE: { category: closed, final: true, description: Gone. }
+    transitions:
+      add: { kind: initial, to: ACTIVE, required_inputs: [channel], optional_inputs: [email], description: Adds one. }
+      leave: { kind: external, from: [ACTIVE], to: GONE, description: Leaves. }
+      ping: { kind: internal, from: [ACTIVE], description: Logs its address., effect: [ { call: { target: channel, transition: log, inputs: { address: email } } } ] }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets them. }
+  Channel:
+    description: A channel.
+    tracking: record
+    attributes:
+      label: { type: string }
+      last: { type: string, optional: true, personal: true }
+    states:
+      LIVE: { category: live, description: Live. }
+      SHUT: { category: closed, final: true, description: Shut. }
+    transitions:
+      make: { kind: initial, to: LIVE, required_inputs: [label], description: Makes one. }
+      shut: { kind: external, from: [LIVE], to: SHUT, description: Shuts it. }
+      log: { kind: internal, from: [LIVE], inputs: { address: { type: string } }, only_via: [Contact.ping], description: Logs an address., effect: [ { assign: { location: last, expr: inputs.address } } ] }
+      forget: { kind: erasure, inputs: { reason: { type: string } }, description: Forgets it. }
+"""
+# what the copy's holder, or the person, became since, and the copy's name
+COPIES = {
+    "nothing": ([], "last"),
+    "its holder moved": ([CALLS.replace("Channel", "Line").replace(
+        "      last: {", "      latest: {").replace(
+            "location: last,", "location: latest,") + (
+        "migration:\n  description: A channel is a line.\n  moved_types:\n"
+        "    Channel: [ { to: Line, attributes: { latest: last } } ]\n")],
+        "latest"),
+    "its holder moved, then renamed": ([
+        CALLS.replace("Channel", "Line").replace(
+            "      last: {", "      late: {").replace(
+                "location: last,", "location: late,") + (
+            "migration:\n  description: A channel is a line.\n"
+            "  moved_types:\n    Channel: [ { to: Line, attributes: "
+            "{ late: last } } ]\n"),
+        CALLS.replace("Channel", "Line").replace(
+            "      last: {", "      latest: {").replace(
+                "location: last,", "location: latest,") + (
+            "migration:\n  description: Late is latest.\n"
+            "  renamed_attributes:\n    Line: { late: latest }\n")],
+        "latest"),
+    "the person moved": ([CALLS.replace("Contact", "Person").replace(
+        "      email: {", "      address: {").replace(
+            "[email]", "[address]").replace(
+                "address: email }", "address: address }") + (
+        "migration:\n  description: A contact is a person.\n  moved_types:\n"
+        "    Contact: [ { to: Person, attributes: { address: email } } ]\n")],
+        "last"),
+    "the person moved, then unmarked": ([
+        CALLS.replace("Contact", "Person") + (
+            "migration:\n  description: A contact is a person.\n"
+            "  moved_types:\n    Contact: [ { to: Person } ]\n"),
+        CALLS.replace("Contact", "Person").replace(
+            "email: { type: string, optional: true, personal: true }",
+            "email: { type: string, optional: true }")], "last"),
+}
+
+
+@pytest.mark.parametrize("before", [False, True])
+@pytest.mark.parametrize("case", COPIES)
+def test_an_erasure_takes_a_copy_a_moved_object_holds_alike(tee, case,
+                                                            before):
+    """An erasure clears the copy of the person's value another object
+    holds, whichever of the two a version since moved or renamed, and leaves
+    another person's, on both runners (storage-schema.md §9, D749, D750). So
+    does a publish marking the value personal of one erased before
+    (publish-and-import.md §1, D741, D751)."""
+    published, name = COPIES[case]
+    load(tee, "crm", CALLS.replace(
+        "email: { type: string, optional: true, personal: true }",
+        "email: { type: string, optional: true }") if before else CALLS)
+    published = published or ([CALLS] if before else [])
+
+    def took(oid: str, xn: str, **inputs) -> None:
+        v = tee.post("/v1/request", {"transition": xn, "actor": OP,
+                                     "object_id": oid, "inputs": inputs})
+        assert v["kind"] == "satisfied", v
+
+    pairs = []
+    for who in ("ana", "bo"):
+        channel = made(tee, "Channel", "make", label="mail")
+        contact = made(tee, "Contact", "add", channel=channel,
+                       email=f"{who}@x.org")
+        took(contact, "ping")
+        pairs.append((contact, channel))
+    tee.found.clear()
+    if before:
+        took(pairs[0][0], "forget", reason="asked")
+    for text in published:
+        approved(tee, dry_run(tee, {"crm": text})[0])
+    if not before:
+        took(pairs[0][0], "forget", reason="asked")
+    held = [tee.post("/v1/get", {"id": c})["attributes"].get(name)
+            for _, c in pairs]
+    assert held == [None, "bo@x.org"]
     alike(tee)

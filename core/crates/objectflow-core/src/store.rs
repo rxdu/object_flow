@@ -5564,13 +5564,16 @@ impl Store {
             // erasure it completes does (declaration-syntax.md §6.4)
             let erased = x.parts_mut()?.erased;
             // each judged under the name the version before gave it: a
-            // rename's old one, where the version renamed it, a moved object
-            // holding its target's names already (ADR-0146 decision 2)
+            // rename's old one, where the version renamed it, or the one a
+            // move gives it from (ADR-0146 decision 2)
             let moved = was.type_ != x.type_;
             let before = |n: &str| {
+                if moved {
+                    return m.given(&was.type_, &x.type_, n).unwrap_or(n).to_string();
+                }
                 m.renamed_attributes
                     .iter()
-                    .find(|(owner, _, to)| !moved && to == n && new.is_a(&x.type_, owner))
+                    .find(|(owner, _, to)| to == n && new.is_a(&x.type_, owner))
                     .map_or_else(|| n.to_string(), |(_, from, _)| from.clone())
             };
             let newly: Vec<(String, String)> = t
@@ -5582,6 +5585,14 @@ impl Store {
                     old_t
                         .and_then(|ot| ot.attribute(named))
                         .is_some_and(|oa| !oa.personal)
+                })
+                // what a move copies, its own name's alone: the value it was
+                // copied from is kept under its own
+                .map(|(n, named)| {
+                    let copied =
+                        moved && named != n && new.renamed_by_move(old_t, &x.type_, &n).is_none();
+                    let named = if copied { n.clone() } else { named };
+                    (n, named)
                 })
                 .collect();
             // redacted once every object has migrated, as publish-and-import.md
@@ -5620,11 +5631,20 @@ impl Store {
             let mut taint = crate::request::Taint::default();
             let mut inputs_redacted: BTreeSet<String> = BTreeSet::new();
             let old_t = old.type_(&was_type);
+            let moves = crate::request::moves_in(&own);
             for e in own.iter().filter(|e| e.position < publish_position) {
-                let type_ = crate::request::type_then(&own, &x.type_, e.declaration_version);
+                let type_ = crate::request::type_then(&own, &was_type, e.declaration_version);
                 let attrs: BTreeSet<String> = named
                     .iter()
-                    .map(|(_, was)| then.named_under(e.declaration_version, &type_, was))
+                    .map(|(_, was)| {
+                        then.named_between(
+                            e.declaration_version,
+                            old.version,
+                            &was_type,
+                            &moves,
+                            was,
+                        )
+                    })
                     .collect();
                 let fresh = newly_personal_inputs(old_t, t, &e.transition);
                 // a list an each took: each field the change newly marks
@@ -5807,25 +5827,25 @@ impl Store {
                 cause: Some(publish_position),
                 ..event
             };
-            // a renamed one's copies in the events before the publish, each
-            // under the name its event's version gave it, which the pass over
-            // the attributes' names does not reach (ADR-0146 decision 2)
-            if named.iter().any(|(n, was)| n != was) {
-                let own = read_events(&tx, "object_id = ?1", &x.id)?;
-                let mut then = World::new(&old, now);
-                then.earlier = &*earlier;
-                for e in own.iter().filter(|e| e.position < publish_position) {
-                    let type_ = crate::request::type_then(&own, &x.type_, e.declaration_version);
-                    for (_, was) in named.iter().filter(|(n, was)| n != was) {
-                        let name = then.named_under(e.declaration_version, &type_, was);
-                        let held =
-                            |part: &str| e.payload[part].get(&name).is_some_and(|v| !v.is_null());
-                        if held("wrote") || e.payload["corrected"].get(&name).is_some() {
-                            change_set.redacted_writes.push((e.position, name.clone()));
-                        }
-                        if held("inputs") {
-                            change_set.redacted_inputs.push((e.position, name.clone()));
-                        }
+            // its copies in the events a version named it otherwise under,
+            // renamed by this one or an earlier, which the pass over the
+            // attributes' names does not reach (ADR-0146 decision 2)
+            let mut then = World::new(&old, now);
+            then.earlier = &*earlier;
+            for e in own.iter().filter(|e| e.position < publish_position) {
+                let under = crate::request::written_under(e);
+                for (n, was) in &named {
+                    let name = then.named_under(under, &was_type, &moves, was);
+                    if name == *n {
+                        continue;
+                    }
+                    let held =
+                        |part: &str| e.payload[part].get(&name).is_some_and(|v| !v.is_null());
+                    if held("wrote") || e.payload["corrected"].get(&name).is_some() {
+                        change_set.redacted_writes.push((e.position, name.clone()));
+                    }
+                    if held("inputs") {
+                        change_set.redacted_inputs.push((e.position, name.clone()));
                     }
                 }
             }
@@ -5860,6 +5880,47 @@ impl Store {
                     }
                 };
                 let was = p.attrs.clone();
+                // each copy by the name this publish gives it, where it
+                // moves the object, and gone from the event that carries it
+                let mut named = named;
+                let mut copies: Vec<(String, i64)> = Vec::new();
+                let held = w.get(&id).map_err(StoreError::from)?;
+                for (a, flowed) in &cleared {
+                    let Some(held) = held.filter(|h| h.type_ != p.type_) else {
+                        copies.push((a.clone(), *flowed));
+                        continue;
+                    };
+                    let left = old.type_(&held.type_);
+                    for (k, _) in new
+                        .type_(&p.type_)
+                        .into_iter()
+                        .flat_map(|t| t.attributes.iter())
+                    {
+                        let from = new.renamed_by_move(left, &p.type_, k).unwrap_or(k);
+                        if from == a && p.attrs.get(k) == held.attrs.get(a) {
+                            if k != a {
+                                named.remove(a);
+                                named.insert(k.clone());
+                            }
+                            copies.push((k.clone(), *flowed));
+                        }
+                    }
+                }
+                let cleared = copies;
+                for (_, _, e) in change_set
+                    .writes
+                    .iter_mut()
+                    .filter(|(o, _, e)| o.id == id && e.source == "migrated")
+                {
+                    for (a, _) in &cleared {
+                        let copy = p.attrs.get(a).map(crate::wire::encode);
+                        if let Some(v) = e.payload["wrote"].get_mut(a)
+                            && copy.as_ref() == Some(v)
+                        {
+                            *v = serde_json::Value::Null;
+                        }
+                    }
+                }
                 if !p.held_parts().map_err(StoreError::from)?.erased {
                     for (a, flowed) in &cleared {
                         let stored_set = new

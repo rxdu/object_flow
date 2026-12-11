@@ -1485,6 +1485,21 @@ pub struct Migration {
 }
 
 impl Migration {
+    /// The attribute of the type an object left that a move to another
+    /// gives one of that type's from, where it gives it by a name.
+    pub fn given(&self, from: &str, to: &str, attribute: &str) -> Option<&str> {
+        self.moved_types
+            .iter()
+            .filter(|(left, _)| left == from)
+            .flat_map(|(_, entries)| entries)
+            .filter(|e| e.to == to)
+            .flat_map(|e| &e.attributes)
+            .find_map(|(a, e)| match e {
+                Expr::Name(from) if a == attribute => Some(from.as_str()),
+                _ => None,
+            })
+    }
+
     fn extend(&mut self, other: Migration) {
         self.removed_states.extend(other.removed_states);
         self.removed_members.extend(other.removed_members);
@@ -3384,6 +3399,35 @@ impl Library {
         t.inherited
             .get(attribute)
             .map_or(t.name.as_str(), String::as_str)
+    }
+
+    /// The attribute a move into a type of this version renames one of the
+    /// type's from: the one of the type left it gives it by name, unless the
+    /// type carries that one by its own name too, which makes it a copy.
+    /// `left` is the type left, as the version before declared it.
+    pub(crate) fn renamed_by_move(
+        &self,
+        left: Option<&Type>,
+        to: &str,
+        attribute: &str,
+    ) -> Option<&str> {
+        let left = left?;
+        let source = self.migration.given(&left.name, to, attribute)?;
+        let was = left.attribute(source)?;
+        let given = self.migration.moved_types.iter().any(|(from, entries)| {
+            *from == left.name
+                && entries
+                    .iter()
+                    .any(|e| e.to == to && e.attributes.iter().any(|(a, _)| a == source))
+        });
+        let carried = self
+            .type_(to)
+            .and_then(|t| t.attribute(source))
+            .is_some_and(|now| {
+                (was.declared == now.declared && was.many == now.many)
+                    || crate::publish::carries(&self.migration, was, now)
+            });
+        (given || !carried).then_some(source)
     }
 
     /// Whether a type is the one wanted, or extends it.

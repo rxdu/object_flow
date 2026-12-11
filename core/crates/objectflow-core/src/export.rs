@@ -364,11 +364,7 @@ fn object_row(world: &World<'_>, then: &mut TypesThen<'_, '_>, o: &Object) -> Re
             let own = own.as_deref().unwrap_or_default();
             let indexed = world.parts(o)?.writes.get(a.as_str()).copied();
             if let Some(version) = crate::request::declared_under(world, own, indexed, &o.type_, a)?
-                && world.personal_under(
-                    version,
-                    &crate::request::type_then(own, &o.type_, version),
-                    a,
-                )
+                && world.personal_under(version, &o.type_, &crate::request::moves_in(own), a)
             {
                 continue;
             }
@@ -413,7 +409,11 @@ fn once_personal(world: &World<'_>, type_: &str, attribute: &str) -> bool {
         .earlier
         .keys()
         .filter(|v| **v != world.lib.version)
-        .any(|v| types.iter().any(|x| world.personal_under(*v, x, attribute)))
+        .any(|v| {
+            types
+                .iter()
+                .any(|x| world.personal_under(*v, x, &[], attribute))
+        })
 }
 
 /// The objects of a type's family, by id, the family read a type at a time.
@@ -459,7 +459,20 @@ fn event_row(world: &World<'_>, then: &mut TypesThen<'_, '_>, e: &Event) -> Resu
         transition = proposed;
         proposal = true;
     }
-    let was = WrittenUnder::of(world, type_.as_deref(), &transition, e, under, &written);
+    let moves = if proposal {
+        &[][..]
+    } else {
+        &then.read(&e.object_id)?.1
+    };
+    let was = WrittenUnder::of(
+        world,
+        type_.as_deref(),
+        &transition,
+        e,
+        under,
+        &written,
+        moves,
+    );
     let mut payload = e.payload.clone();
     // each personal field of each entry of a list an each takes, judged as an
     // erasure judges it, the list itself kept (ADR-0290 decision 3)
@@ -610,17 +623,18 @@ impl<'l> WrittenUnder<'l> {
         e: &Event,
         under: i64,
         (then_under, then_recorded): &(String, String),
+        moves: &[Event],
     ) -> Self {
         let recorded = world
             .type_at(e.declaration_version, then_recorded)
             .and_then(|t| t.transition(transition).map(|x| (t, x)));
         let renamed = now
-            .and_then(|n| world.lib.type_(n))
-            .map(|t| {
+            .and_then(|n| world.lib.type_(n).map(|t| (n, t)))
+            .map(|(n, t)| {
                 t.attributes
                     .iter()
                     .filter(|(_, spec)| spec.personal)
-                    .map(|(a, _)| (world.named_under(under, then_under, a), a))
+                    .map(|(a, _)| (world.named_under(under, n, moves, a), a))
                     .filter(|(k, a)| k != *a)
                     .map(|(k, _)| k)
                     .collect()
@@ -728,11 +742,10 @@ fn interval_rows(
                     .type_(&s.type_)
                     .and_then(|t| t.attribute(&s.dimension))
                     .is_some_and(|a| a.personal)
-                    || world.personal_under(
-                        s.span.declaration_version,
-                        &declaration_type,
-                        &s.dimension,
-                    ));
+                    || {
+                        let (now, moves) = then.read(&s.object_id)?;
+                        world.personal_under(s.span.declaration_version, now, moves, &s.dimension)
+                    });
             at_cursor.push((s.cursor, true, span_row(s, &declaration_type, personal)));
         }
         // stable: each cursor's retractions first, then its rows as read
@@ -776,7 +789,8 @@ pub(crate) fn intervals_as_walked(world: &World<'_>, type_: &str) -> Vec<String>
                     || &**dimension != "state"
                         && world.personal_under(
                             sp.declaration_version,
-                            &declaration_type,
+                            &o.type_,
+                            &crate::request::moves_in(&own),
                             dimension,
                         );
                 let cursor = if sp.legacy {

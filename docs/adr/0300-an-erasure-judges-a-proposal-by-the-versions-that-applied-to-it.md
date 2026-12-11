@@ -3,7 +3,7 @@
 - **Status:** **Decided** 2026-12-11 under the author's direction that a confident recommendation be accepted (ADR-0127's status), the author having asked the same day for the fault it answers fixed before 0.35.0 ("go ahead and start the session, /loop until you complete the above fixes").
 - **Date:** 2026-12-11
 - **Refines:** ADR-0299 decision 5 (its fifteenth question, D715: which versions' calls a proposal is read by, and what a target that cannot be read gives)
-- **Relates to:** `DESIGN.md` §8; D715; D745; D746; ADR-0146 decision 2; ADR-0229; ADR-0246
+- **Relates to:** `DESIGN.md` §8; D715; D745; D746; ADR-0146 decision 2; ADR-0229
 
 ## Context
 
