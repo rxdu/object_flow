@@ -869,6 +869,9 @@ impl Run {
             if t.mirror {
                 continue;
             }
+            if let Some(detail) = stranded(&world, o, t, &events) {
+                return fail("part", detail);
+            }
             // an object in a state some transition of its type reaches; a
             // built-in type's objects the engine makes in the state it
             // gives them, a proposal filed pending among them
@@ -986,6 +989,79 @@ impl Run {
         }
         None
     }
+}
+
+/// Where a whole in a final state holds a part in none (§1 row 4, "a part
+/// alive under a whole in a terminal state", ADR-0147, ADR-0299): a part
+/// of a composite end the transition that ended the whole cascades on, its
+/// end not surviving every final state; one the import wrote so, the whole
+/// ended by an import, while no request has written the whole or the part
+/// since, is as the legacy record has it. An end survives a final
+/// transition no cascade of it names, the coverage rule's other half (the
+/// model's check 37). Each object's events are given by its id.
+pub fn stranded(
+    world: &objectflow_core::world::World<'_>,
+    o: &objectflow_core::world::Object,
+    t: &Type,
+    events: &BTreeMap<String, Vec<objectflow_core::store::Event>>,
+) -> Option<String> {
+    if !t.state(&o.state).is_some_and(|s| s.is_final) {
+        return None;
+    }
+    let none = Vec::new();
+    let own = events.get(&o.id).unwrap_or(&none);
+    let ended = own
+        .iter()
+        .rev()
+        .find(|e| e.changes_state && e.to_state == o.state)?;
+    let requested = |es: &[objectflow_core::store::Event]| {
+        es.iter().any(|e| !e.imported && e.source != "migrated")
+    };
+    for (n, a) in t.attributes.iter().filter(|(_, a)| a.composite) {
+        if a.survives_always {
+            continue;
+        }
+        let by_request = !ended.imported && ended.source != "migrated";
+        if by_request && !a.cascade.iter().any(|c| c.on.contains(&ended.transition)) {
+            continue;
+        }
+        // read as the engine reads the end, a derived one from its far side
+        let held = Evaluator::new(world, Some(t), Some(&o.id))
+            .eval(&objectflow_core::expr::Expr::Name(n.clone()))
+            .unwrap_or(Value::Absent);
+        let parts: Vec<String> = match held {
+            Value::Object(id) => vec![id],
+            Value::Set(xs) => xs
+                .into_iter()
+                .filter_map(|x| match x {
+                    Value::Object(id) => Some(id),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        for p in parts {
+            let Ok(Some(part)) = world.get(&p) else {
+                continue;
+            };
+            let done = world
+                .lib
+                .type_(&part.type_)
+                .and_then(|pt| pt.state(&part.state))
+                .is_some_and(|s| s.is_final);
+            if done {
+                continue;
+            }
+            if ended.imported && !requested(own) && !requested(events.get(&p).unwrap_or(&none)) {
+                continue;
+            }
+            return Some(format!(
+                "{p} is in {}, under {}, which {} left in {}",
+                part.state, o.id, ended.transition, o.state
+            ));
+        }
+    }
+    None
 }
 
 /// Where a fold of an object's events does not reproduce its row (§1, "an

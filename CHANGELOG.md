@@ -22,6 +22,7 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ### Fixed
 
+- The adversarial harness checks its row 4, a part alive under a whole in a final state, but one its end lets survive and one the import wrote so until a request writes the whole or the part; its text said it checked every row, and it checked no such pair (D742).
 - A publish newly marking an attribute or an input personal redacts, on objects already erased, what an erasure under the new marking would: an input it newly marks in the objects' own events, and the copies their callers' events passed in and the events they caused took, where it cleared the attribute in the objects' own events alone (D735, D741).
 - A publish reports an `admit` no object's violation needs as the notice `admit_unused:<Type>.<invariant>`, but one the installed version's migration holds unchanged, as the declaration syntax promised; nothing reported it (D739).
 - The reference runner's refresh records on its event what the object held before it, so its transition row's `.held` reads it, as the core's does, where it read every member absent (D744).
