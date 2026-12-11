@@ -1794,9 +1794,13 @@ fn impact(
         // each discharged by the move, none covering the target's (ADR-0229
         // decision 4)
         let moved_from = moving.get(&o.id).map(|(from, _)| from.as_str());
+        // a standing admission covers its invariant while the version leaves
+        // the invariant unchanged, compared parsed; a changed one is
+        // discharged, and its violation is a decision again (ADR-0299)
+        let kept = |n: &str| invariant_unchanged(old.type_(&o.type_), t, n);
         for n in admissions
             .iter()
-            .filter(|n| moved_from.is_some() || !failing.contains(n))
+            .filter(|n| moved_from.is_some() || !failing.contains(n) || !kept(n))
         {
             match moved_from {
                 Some(from) => found.add(
@@ -1804,6 +1808,15 @@ fn impact(
                     format!("discharged:{from}.{n}"),
                     format!(
                         "these objects hold an admitted violation of {from}.{n}, an invariant of the type they move from, which the move discharges"
+                    ),
+                    Some(&o.id),
+                ),
+                None if !kept(n) => found.add(
+                    Severity::Notice,
+                    format!("discharged:{}.{n}", o.type_),
+                    format!(
+                        "these objects hold an admitted violation of {}.{n}, which the version changes, so the publish discharges it",
+                        o.type_
                     ),
                     Some(&o.id),
                 ),
@@ -1819,7 +1832,7 @@ fn impact(
             }
         }
         for n in failing {
-            if moved_from.is_none() && admissions.contains(&n) {
+            if moved_from.is_none() && admissions.contains(&n) && kept(&n) {
                 continue;
             }
             // a kind's new invariant applies to recordings after the publish,
@@ -2291,6 +2304,31 @@ fn attribute_notices(world: &World<'_>, new: &Library, found: &mut Found) -> Res
         }
     }
     Ok(())
+}
+
+/// Whether an invariant of a type reads alike in the installed version and
+/// the change, compared parsed: a declared one by its expression, a state's
+/// requirement by the attributes it requires, and every other generated one,
+/// an attribute's uniqueness or an actor's identity, by its name, so a
+/// standing admission of it still covers it (`publish-and-import.md` §1,
+/// ADR-0299).
+fn invariant_unchanged(old_t: Option<&Type>, new_t: &Type, n: &str) -> bool {
+    let Some(old_t) = old_t else {
+        return false;
+    };
+    let declared = |t: &Type| {
+        t.invariants
+            .iter()
+            .find(|(m, _)| m == n)
+            .map(|(_, e)| e.clone())
+    };
+    let required = |t: &Type| {
+        t.states
+            .iter()
+            .find(|(s, _)| format!("{}_invariant", s.to_lowercase()) == n)
+            .map(|(_, s)| s.required_attributes.clone())
+    };
+    declared(old_t) == declared(new_t) && required(old_t) == required(new_t)
 }
 
 #[cfg(test)]
@@ -3323,6 +3361,62 @@ types:
             );
         let r = run(&s, &again, &other);
         assert!(unused(&r), "{:#?}", r.findings);
+    }
+
+    /// A standing admission covers its invariant while the version leaves
+    /// it unchanged, compared parsed; changed, it is discharged and the
+    /// violation is a decision again, which an admit records anew
+    /// (`publish-and-import.md` §1, ADR-0299 decision 5, D740).
+    #[test]
+    fn a_standing_admission_covers_only_the_invariant_it_admitted() {
+        let (mut s, [_, _, bare], _, _) = fleet();
+        let publish = |s: &mut Store, text: &str| {
+            let change = draft(s, text);
+            created(&req(s, "submit", (&change, false), json!({})));
+            let v = s
+                .snapshot()
+                .unwrap()
+                .whole(&change)
+                .unwrap()
+                .unwrap()
+                .version;
+            let (verdict, report) = approve(s, &change, v);
+            assert!(
+                matches!(verdict, Verdict::Satisfied { .. }),
+                "{verdict:?} {report:#?}"
+            );
+        };
+        publish(&mut s, &v2(true, true, true));
+        let was = "\"state != Robot.READY or grade is not null\"";
+        // written otherwise, the same parsed: still covered
+        let spaced =
+            v2(true, true, false).replace(was, "\"state  !=  Robot.READY or grade is not null\"");
+        let change = draft(&mut s, &spaced);
+        let r = run(&s, &change, &spaced);
+        assert!(
+            r.accepted && ids(&r, "invariant:Robot.graded_when_ready").is_empty(),
+            "{:#?}",
+            r.findings
+        );
+        // changed, and still failing: discharged, and a decision again
+        let tighter = "\"state != Robot.READY or (grade is not null and serial is not null)\"";
+        let changed = v2(true, true, false).replace(was, tighter);
+        let r = run(&s, &change, &changed);
+        assert!(!r.accepted);
+        assert_eq!(
+            ids(&r, "invariant:Robot.graded_when_ready"),
+            vec![bare.clone()]
+        );
+        assert!(
+            notice(&r, "discharged:Robot.graded_when_ready"),
+            "{:#?}",
+            r.findings
+        );
+        // admitted again, its admission stands, recorded anew
+        publish(&mut s, &v2(true, true, true).replace(was, tighter));
+        let w = s.snapshot().unwrap();
+        let o = w.whole(&bare).unwrap().unwrap();
+        assert!(w.parts(o).unwrap().admissions.contains("graded_when_ready"));
     }
 
     #[test]

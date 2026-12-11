@@ -481,6 +481,26 @@ def report_person_dimensions(new):
     return sorted(d for tn in new.homes for d in flowrun.person_dimensions(store, tn))
 
 
+def invariant_unchanged(old_kinds, kinds, tn, n):
+    """Whether an invariant of a type reads alike in the installed version and the change, compared parsed: a declared
+    one by its expression, a state's requirement by the attributes it requires, and every other generated one, an
+    attribute's uniqueness or an actor's identity, by its name, so a standing admission of it still covers it
+    (publish-and-import.md §1, ADR-0299)."""
+    import flowrun
+    old, t = old_kinds.get(tn), kinds.get(tn) or {}
+    if old is None:
+        return False
+
+    def declared(k):
+        spec = (k.get("invariants") or {}).get(n)
+        return None if spec is None else flowrun.parsed(str(spec.get("expression", "")))
+
+    def required(k):
+        return next((list(st.get("required_attributes") or []) for s, st in (k.get("states") or {}).items()
+                     if f"{s.lower()}_invariant" == n), None)
+    return declared(old) == declared(t) and required(old) == required(t)
+
+
 def admitted(new, qualified):
     """Whether the change's `admit` covers an invariant, by its name on the type or a type it extends."""
     return bool(admits_of(new, qualified))
@@ -1093,16 +1113,23 @@ def impact(store, new, found, actor, change_id, ran=None, reads=None):
         # a moved object's admissions admitted its old type's invariants, each discharged by the move, none covering
         # the target's (ADR-0229 decision 4)
         moved_from = moving.get(oid)
+        # a standing admission covers its invariant while the version leaves the invariant unchanged, compared parsed;
+        # a changed one is discharged, and its violation is a decision again (ADR-0299)
+        kept = lambda n: invariant_unchanged(store.kinds, kinds, o.type, n)
         for n in sorted(o.admissions):
             if moved_from is not None:
                 found.add("notice", f"discharged:{moved_from}.{n}",
                           f"these objects hold an admitted violation of {moved_from}.{n}, an invariant of the type they "
                           "move from, which the move discharges", oid)
+            elif not kept(n):
+                found.add("notice", f"discharged:{o.type}.{n}",
+                          f"these objects hold an admitted violation of {o.type}.{n}, which the version changes, so the "
+                          "publish discharges it", oid)
             elif n not in failing:
                 found.add("notice", f"discharged:{o.type}.{n}",
                           f"these objects hold an admitted violation of {o.type}.{n} that the version cures", oid)
         for n in failing:
-            if n in o.admissions and moved_from is None:
+            if n in o.admissions and moved_from is None and kept(n):
                 continue
             if o.type in new.observations:
                 # a kind's new invariant applies to later recordings, and nothing can change these (ADR-0146)

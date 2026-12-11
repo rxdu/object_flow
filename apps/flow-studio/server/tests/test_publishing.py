@@ -5492,3 +5492,25 @@ def test_an_admit_no_violation_needs_is_a_notice_alike(tee):
     _c, codes = dry_run(tee, {"fleet": text})
     assert "admit_unused:Robot.graded_when_ready" not in codes, codes
     alike(tee)
+
+
+def test_a_standing_admission_covers_only_the_invariant_it_admitted_alike(tee):
+    """A standing admission covers its invariant while the version leaves it
+    unchanged, compared parsed; changed, it is discharged and the violation
+    is a decision again, on both runners (publish-and-import.md §1,
+    ADR-0299, D740)."""
+    load(tee, "fleet", FLEET_V1)
+    made(tee, "Robot", "add", serial="R2")
+    tee.found.clear()
+    approved(tee, dry_run(tee, {"fleet": fleet_v2(True, True, True)})[0])
+    was = '"state != Robot.READY or grade is not null"'
+    spaced = fleet_v2(True, True, False).replace(
+        was, '"state  !=  Robot.READY or grade is not null"')
+    _c, codes = dry_run(tee, {"fleet": spaced})
+    assert "invariant:Robot.graded_when_ready" not in codes, codes
+    changed = fleet_v2(True, True, False).replace(
+        was, '"state != Robot.READY or (grade is not null and serial is not null)"')
+    _c, codes = dry_run(tee, {"fleet": changed})
+    assert {"invariant:Robot.graded_when_ready",
+            "discharged:Robot.graded_when_ready"} <= codes, codes
+    alike(tee)
