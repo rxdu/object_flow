@@ -3,23 +3,7 @@
 Operational lessons from working on this project. See [`adr/`](adr/) for design decisions and [`../TODO.md`](../TODO.md) for open work.
 
 ### Design detail outran the stated goal
-
-- **Pattern:** During initial ideation, design decisions were generated at a rate faster than the objective was established — actor models, delegation chains and proposal semantics were proposed before it was confirmed whether the project was internal tooling, a released library, or an open-source protocol. Those three imply different first versions, and the work rested on an unverified reading of the motivation. It took two explicit interventions ("I wonder if you're clear about what I want first") to surface it.
-- **Correction:** In open-ended design, state the understood objective back explicitly before extending the model, and separate what was actually said from what was inferred. Structural decisions that follow from the stated model are safe to continue; decisions that depend on organisational context are not, and should be flagged as resting on assumptions rather than presented alongside the rest.
-- **Context:** Early-stage design discussion, no code. Applies to any project where the framing is still being negotiated.
-- **Recurrence, 2026-09-23:** at larger scale. Eighty decisions and two hundred findings were taken against a one-paragraph purpose, and the record never had a requirements document. When the author stated the fuller objective — a data-driven engine that records its own flow data, takes user datapoints and formulas, and helps flows converge — it reversed at least one explicit exclusion (analytics over the log) and conflicted with seven more positions (`PRD.md` §9). Each decision had been checked against the model and the case studies, and none against a stated requirement, because there was none to check against. Keep a PRD, and test each new decision against its use cases. The author made this a standing rule on 2026-09-23, on accepting ADR-0081 to ADR-0086: the PRD is the baseline, and a design choice is checked against it, never the reverse. `DESIGN.md` states it in its preamble.
-
-### Idealization is not a slow start to implementation
-
-- **Pattern:** Offering to scaffold a repository at the end of a conceptual discussion, when the request was to think about the idea.
-- **Correction:** When told the work is at the idealization stage, treat that as the deliverable, not as a preamble. Capture decisions when asked, and otherwise state explicitly what is being held only in conversation so it is a visible risk rather than a silent one.
-- **Context:** This project; applies generally to design-first work.
-
-### The design record did not name its first consumer
-
-- **Pattern:** DESIGN.md described its examples as a strawman and TODO.md listed domain questions as unanswered, while the real first consumer — a production system in a sibling repository — already answered several of them and contradicted others. A reviewer inferred the wrong first consumer from the strawman names and had to be corrected by the author.
-- **Correction:** Name the first consumer in the design record, with the location of its repository, before listing any domain question as open, and check that repository for evidence before extending the model. A question whose answer sits in a repository the author already owns is not an open question.
-- **Context:** This project; applies to any design whose first customer already exists as code.
+- **Now a rule:** `CLAUDE.md`, *Design*: `docs/PRD.md` is the baseline, and each design choice names the requirement or use case it serves, marked Said, Carried or Inferred.
 
 ### A boundary frozen on an atypical first consumer costs one deferral per later case
 
@@ -55,11 +39,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 
 
 ### A specification's examples must be run against its own rules, mechanically
-
-- **Pattern:** Three successive drafts of a declaration language shipped worked examples that violated checks the same document defined. Each time a reviewer found them by hand, and each time the next draft introduced fresh ones: a state reachable by nothing, an authority list naming the wrong parent, a transition reading an input it never declared, a required attribute no creation wrote. Hand review caught them, but only after a full review round, and never all of them.
-- **Correction:** When a document defines rules and also contains examples, write the checker before the third draft and run it on every edit. `scripts/check-syntax-doc.py` parses the fenced examples and runs the mechanically decidable subset; it caught two real defects on its first run and three of four deliberately injected ones on its second, and the fourth exposed a bug in the checker rather than in the document. A checker that has never been shown to fail is not evidence.
-- **Context:** Any specification carrying examples: a language, an API reference, a schema. The cost is an hour; the alternative is one review round per defect.
-- **Recurrence, 2026-09-24:** the check that a quoted publish report matches the declarations (ADR-0109) reported clean on its first run because it verified nothing: a non-greedy regex over the document paired each block's closing fence with the next block's opening one, so the quoted block was never read. Planting a wrong line in the quote exposed it; fences are now paired line by line. Planting a misspelt state in the same change found that check 19 ignored a bare state (D380).
+- **Now a check:** `scripts/check-syntax-doc.py` validates `declaration-syntax.md` against its own rules, in `scripts/check-all`'s checks lane, which `CLAUDE.md` *Gates* requires before a design commit.
 
 ### A term the checks depend on but the grammar never defines
 
@@ -69,10 +49,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Context:** Any document with a normative body and a separate list of validations — a language spec, a lint ruleset, an API contract with a conformance suite. It generalises: when a defect is found by a mechanism, ask what else that mechanism would find, and run it, before declaring the defect closed.
 
 ### A rule and its check are two halves that drift apart
-
-- **Pattern:** A specification stated its rules where a reader meets each construct and listed what publishing verifies in one section at the end. Four times across three iterations a rule was changed and its check was not, so the document recommended a construct the checker rejected. Each was found by a human reviewer one iteration late, and each fix was scoped to the instance. Twelve normative statements turned out to cite no check at all.
-- **Correction:** Make the link mechanical and in the direction that fails loudly. Every sentence asserting that something is rejected must name the check enforcing it, and a checker rule fails the build when one does not. Reviewing for the link by attention is what had already been tried three times.
-- **Context:** Any document pairing a normative body with a separate conformance list — a language spec, a lint ruleset, an API contract with a test suite. Related to "a term the checks depend on but the grammar never defines": both are the seam between the two halves, and both were first fixed one instance at a time.
+- **Now a check:** check 52 (`scripts/check-syntax-doc.py`, ADR-0062) fails a normative sentence in `declaration-syntax.md` that cites no check. It checks that a citation is there, not that it is right (ADR-0063).
 
 ### The newest mechanism is the least-checked thing in the document
 
@@ -81,23 +58,18 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Context:** Any self-checking artefact — a spec with a conformance suite, a lint rule added after a bug, a test that asserts a policy. Related to "a rule and its check are two halves that drift apart".
 
 ### A renamed fragment needs a sweep with a saved command, not a grep at the time
-
-- **Pattern:** One expression, `a.event`, was corrected to `a.at_event` three separate times over two days — first in the specification, then in the design document, then in two decision records and a case study. Each fix swept the file in front of it. The same shape recurred with a renamed concept, where replacing a word in one document left thirteen files using the old one, and with an outcome-grammar change whose superseded form survived inside the very decision record that introduced the grammar.
-- **Correction:** When a name or a notation changes, write the sweep as a command that returns nothing and keep it — in the checker, in a script, or at minimum quoted in the commit message so the next person can rerun it. `scripts/check-corpus.py` is where this repository keeps them, alongside the cross-reference and amendment sweeps. A grep run once proves the file you were editing is clean and nothing else. Where the superseded form appears in a historical record that should not be rewritten, annotate it in place with what the current spelling is, which is what this repository does for decisions that were later amended.
-- **Context:** Any corpus where one decision is described in several documents. Related to "scoping a fix to one syntactic form leaves the same defect everywhere else", of which this is the narrowest and most repeatable instance.
-- **Recurrence, 2026-09-24:** the review against PRD revision 5 changed three rules stated in many places — "consumer" in three senses, "the attempt log holds no inputs", "a personal value may be counted" — and the repair corrected the sites the reviewers cited and grepped by eye for the rest. An independent verification then found twenty-two more sites across seven documents (D361, D368). The sweep that would have caught them is a search for the old phrase over the whole tree, read site by site, run before the repair is called done.
+- **Now a check:** a renamed name or notation gets its retired spelling added to `RETIRED` in `scripts/check-corpus.py`, which sweeps the record on every gate; a grep run once clears only the file edited.
 
 ### A scripted edit keyed on a common pattern must assert where it matched
 
 - **Pattern:** A script inserted a recommendation under each of thirteen numbered questions by matching `^<n>\. ` with a multiline regex. Four numbers matched an earlier list first: two design goals at the top of the document and, worse, the five-step name-resolution order that a publish check depends on. The document still parsed, every line was still valid, both checkers reported clean, and the corruption survived four commits until a reviewer reading the file noticed it. The `edit()` helper used everywhere else in this repository asserts the match count is exactly one; the script that did the damage did not.
 - **Correction:** Assert where a scripted edit matched, or scope the search to the section first. A helper that refuses an ambiguous match is the cheap version and it already existed. Do not expect a post-hoc check to save you here: an inserted indented paragraph between two list items is structurally identical to a legitimate continuation, so nothing mechanical can tell them apart. What is checkable is *where a distinctive block is allowed to be*, which is what `scripts/check-corpus.py` now verifies for these.
 - **Context:** Any scripted edit to prose. Related to "a renamed fragment needs a sweep with a saved command not a grep at the time"; both are about a change whose blast radius was wider than the place it was aimed at.
+- **Also, after `cargo fmt` (2026-10-05, 2026-10-06, 2026-10-14):** a target the formatter reflowed matches nothing, so a bare `str.replace` leaves a mutation unapplied, an expectation unchanged or a test asserting nothing. Assert each target's count (`assert s.count(old) == 1`), inside helper loops too, and re-read the region after formatting. Trust a new test once a mutant of what it holds has made it fail.
+- **Also, in list documents (2026-10-06, 2026-10-18):** replace whole lines, from an entry's start to its line end. An insertion anchored on a phrase mid-line split an author's decision in `TODO.md`, and the gate passed, since no check reads a TODO line's sense. After a scripted edit to prose, read every changed line of `git diff` whole.
 
 ### Two documents describing one design need an owner per rule, written down
-
-- **Pattern:** The model document and the language specification both stated about thirty-two rules. Six had drifted to the superseded version, including how invariant symmetry is decided, where a conditional may appear, whether a bound is optional, and whether a reference is an attribute type. It had happened before with the outcome grammar, which was restated in the model document and had gone stale in three of six lines. Each individual drift was cheap to fix and none was caught by either checker, because both statements were internally consistent and neither document knew the other existed.
-- **Correction:** State the division of ownership in the documents themselves, at the top, where an editor will see it before adding a rule: this document says what a thing means, that one says how it is written, and when they disagree the one with a checker wins. Then delete rather than duplicate. A pointer that goes stale is a broken link, which is mechanical; a restatement that goes stale is a contradiction, which is not.
-- **Context:** Any pair of documents describing one system at different levels — a model and a schema, an API guide and its reference, a protocol and its wire format.
+- **Now a rule:** ADR-0148 decision 1: every rule has one normative home, other documents cite it and add no condition, and `scripts/check-corpus.py` resolves the citations. A behaviour promised outside its home cites the field or rule there; where none exists, decide it or withdraw the sentence (D300).
 
 ### A verified list that names the DDL and not the behaviour
 
@@ -152,18 +124,13 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Pattern:** An audit agent reported that production shows its audit trail only to administrators, citing the permission that gates the `/audit-logs` routes. The lines said what the agent said, so the gap was recorded as "verified" and a rule was designed to close it: withhold who acted from every reader without `AUDIT_VIEW`. Production shows each record's activity, with usernames, to anyone who may view the record; the permission gates only the cross-record trail. The rule was stricter than the system it claimed to reproduce, and it broke the assignment metrics for ordinary readers (D285). An independent verification found it by reading the other endpoints.
 - **Correction:** To verify a claim about what a system does, look for the counter-example, not the cited line: search for every other path that reads the same data before recording what "only" or "every" means. A cited line proves the citation exists; the claim needs the negative search.
 - **Context:** Any audit or review that turns a sub-agent's or a reader's finding into a design decision, and above all a finding phrased with "only", "never" or "every".
+- **Also (2026-10-14):** a reviewer's statement about what the project promises is a claim to check against the ADRs before it changes a guide; a review's claim that ADR-0180 promised no `/metrics` names contradicted ADR-0183.
 
 ### Before narrowing or widening a semantic rule, find what relied on the old one
 
 - **Pattern:** To match one production rule — a slot with no role never blocks completion — ADR-0103's first draft made an element whose filter is unknown drop out of every aggregate. D20 had been closed on 2026-09-08 by making a guard over an erased value fail closed, and the change reopened it inside guards: `none(a in approvals where a.approver == actor.id)` would pass for an erased approver (D284). The production rule never needed it; a presence test expresses it.
 - **Correction:** Before changing what an expression means, search the register and the decisions for every resolution that cites the rule being changed, and restate the change so that each still holds. Prefer expressing the new case in the existing language, and change the semantics only where that cannot be done.
 - **Context:** Expression semantics, type rules and any shared definition in this repository, where a resolution is often a property of the semantics rather than a line anyone can point to.
-
-### A behaviour promised in prose across documents needs its mechanism in the document that owns it
-
-- **Pattern:** Four documents — `DESIGN.md` §11, `publish-and-import.md` §4, the cutover plan and ADR-0100 — promised that a metric over a gap in legacy history "counts it as unknown time and reports as incomplete". The document that defines what a metric returns, and the API shape it returns in, defined `complete` by visibility alone and had no notion of a gap. Every checker passed, since each sentence was consistent with its neighbours, and three independent reviewers found it only by reading the promise against the owning definition (D300).
-- **Correction:** When a document promises that the engine reports, marks or says something, find the field or rule in the document that owns that output — the syntax, the schema or the API — and cite it. If none exists, the promise is either a design decision to take or a sentence to withdraw; do not let it stand in several places as though repetition made it true.
-- **Context:** This repository's split between the model, the language, the schema and the API, and any design record where several documents describe one behaviour.
 
 ### A shell heredoc that is not quoted executes the backticks in the prose it carries
 
@@ -178,10 +145,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Context:** Decision records and design prose in this repository, where examples are read as statements of what exists.
 
 ### A worked example is judged by what it reveals about the design, not by how faithfully it models the domain
-
-- **Pattern:** Reviewing the design against PRD revision 5, part of the effort on the worked example went into making its transitions match production: a role check on the engineer-of-record, a serial rule on opening stock, a guard on a user leaving, version numbers in the flow review's variant module. The author clarified, not for the first time, that the example exists to verify the engine can meet the needs, and that a particular transition's logic matters much less than whether the example reveals design defects, shows the design's strengths and makes it more complete before building.
-- **Correction:** Choose and judge each case of the example by the engine mechanism or PRD requirement it stresses, and whether it found a defect or rules one out. Use production's rules as evidence of what the engine must be able to express, not as a specification the example must reproduce. When a domain slip turns up, fix it cheaply and ask what general design question it points at: the opening-stock case matters because a creation into a mid-lifecycle state can bypass the guards of the path it skips without counting as an override, not because of the serial.
-- **Context:** `unit-journey.md`, `flow-review.md` and the worked-example page, and any example written to test a design rather than to ship.
+- **Now a rule:** `CLAUDE.md`, *Design*: judge a worked example or case study by the mechanism or requirement it stresses, not by its fidelity to a production rule.
 
 ### A rename follows the convention the old name followed
 
@@ -203,23 +167,8 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Context:** ObjectFlow's PRD and every decision that narrows or widens the author's stated boundary.
 
 
-### A cutoff that judges saved input is read from the clock, not estimated
-
-- **Pattern:** The walkthrough page counts a reviewer's verdict only if it was saved after `REVISED`, the time its content last changed. Twice on 2026-09-25 the cutoff was set to a round time estimated ahead of the publish (08:05Z published at 08:01Z, then 09:00Z published at about 08:15Z), so any verdict saved between the publish and the cutoff would have been shown as belonging to an earlier version and not counted. Neither discarded a mark, because none was saved in the window; the second was found only when the next cutoff was about to be estimated the same way.
-- **Correction:** Take the cutoff from `date -u` just before the build, and check the saved verdicts before publishing, so a mark made against the version being replaced is known.
-- **Context:** Published pages that compare stored timestamps against a revision time: the walkthrough's verdicts, and anything else that marks input stale.
-
-### Publish only what a build that succeeded produced
-
-- **Pattern:** A page's build and its publication were sent as one parallel batch on 2026-09-26. The build failed, on a recursive schema definition the vocabulary walker followed forever, and the publication went ahead with the previous build's file, so a version went out that did not contain the change it was published for.
-- **Correction:** Run the build and its checks first, and publish in a later step, only after they succeed. Anything that consumes a build's output waits for the build's result.
-- **Context:** The walkthrough and specification pages, and any artifact generated from repository files.
-
 ### A quote is checked against the page's raw text, not a fetcher's summary
-
-- **Pattern:** On 2026-09-26 two things read through a fetch tool that summarises a page with a model came back wrong. ADR-0118 and `flow-format.md` Appendix A.4 quoted Cube's query format as listing "dimensions to group by", and the page says "An array of dimensions". A summary of Jira's approval-step page said the step "does not require a Premium edition", which the page does not say and Atlassian's overview contradicts. Both read as quotations, and the first was committed as one.
-- **Correction:** Before a quotation goes into a document, fetch the page's raw text (`curl`, strip the markup) and find the quoted words in it; use the summarising fetch to locate a page, never as the source of a quote. A researcher asked for quotes is told the same, and its quotes are sampled against the raw text.
-- **Context:** Any document that cites external sources: ADRs, the format's Appendix A, case studies.
+- **Now a rule:** `docs/research/README.md`, *Findings per source*: each figure and quotation is checked against the page's raw text, fetched with `curl` and its markup stripped, never against a summarising tool's output.
 
 ### A sentence that cites a check is proven by a probe before it is committed
 
@@ -227,20 +176,11 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Correction:** For every "(step N, code)" a new or edited sentence carries, and every test or planted defect a record cites as holding a claim, run a mutation that breaks the rule and see that code fire, or read the implementing code; where neither shows it, say the rule is unchecked instead of citing a check.
 - **Context:** `flow-format.md` and any document that says which check, test or planted defect enforces a rule, an ADR's Consequences and retractions among them.
 - **Recurrence, the other way (2026-11-06):** a `TODO.md` follow-up recorded that the names check misses a subtype's `<attribute>_unique` for an inherited attribute, read from `check/names.rs`, whose loop compares the suffix with the type's `attributes`. The `doc` it reads already holds each type with its bases merged in (`check/view.rs` `inherit`), and a probe found both checkers refusing it. A claim that a check does not fire is proven by a probe as one that it fires is: load the case and read the findings before recording the gap.
-
+- **Also (2026-10-01, `a405582` and `4398230`):** two commits claimed a check "proven by a plant" that did not exist, and when it was written it failed. Write the plant in the same edit as the check, both ways (refused, and a near miss accepted), and plant each kind a kind function leaves untold.
+- **Also (2026-10-15, 2026-10-16):** record "no longer reachable", "settled" or "moot" only with a probe's result on both backends. A run's outcome goes into a record only from its output; a record drafted mid-run leaves a marked gap (D693).
 
 ### Prose inside an inline YAML mapping is quoted
-
-- **Pattern:** Twice on 2026-09-26 and 2026-09-27, writing flow modules by hand, a description with a comma inside an inline mapping, `{ category: todo, description: Applied, waiting to be screened. }`, was cut by YAML into a description and a second key, and step 2 reported only "Additional properties are not allowed ('waiting to be screened.' was unexpected)". `flow-format.md` §2 rule 4 already required the quoting; the author of the rule broke it, in the orders study and then in three modules of the Jira catalogue.
-- **Correction:** Quote every prose value written inside `{ … }`, a description above all, or write it in the block form where YAML reads it whole. The checker now names a key that could not be a name as a value cut at a comma, citing the rule (D394).
-- **Recurred twice 2026-11-21**, building #102, in modules written inside Rust tests (`export.rs`): `description: A memo, kept as the secret.` and `description: The lines, told.` were each refused at the later version's publish, `check:schema`, the version before having loaded unchecked. A test module that a publish checks is written as a shipped one is, and run through the checker once before the test relies on it.
-- **Context:** YAML flow descriptions, and any YAML whose inline mappings hold prose.
-
-### A section number is read from the file, not recalled
-
-- **Pattern:** On 2026-09-27, writing register entry D424, `declaration-syntax.md` §4.4 and `DESIGN.md` §5.2 were cited from memory for text that sits under §4.2 and §5.4; the same session, an ADR's rejected alternative said an aggregate over an absent set is unknown, which no document states, and earlier a catalogue note cited `case-study-payments.md` §5 for an idiom that section contradicts. The first two were caught before the commit only because the sections were then looked up.
-- **Correction:** Find the heading a cited line sits under with a command, such as `awk 'NR<=N && /^#+ /{h=$0} NR==N{print h}' file`, before writing the `§`; and hold a rejected alternative's reasons to the same standard as a decision's, since a reader re-evaluating the decision will rely on them.
-- **Context:** Any document that cites another by section, and ADRs' rejected alternatives.
+- **Now a check:** `flow-format.md` §2 rule 4 requires the quotes, and both checkers report the rest of a value cut at a comma (`scripts/check-flows.py`, the core's `check/schema.rs`).
 
 ### A claim that a document says something is found in it before it is written, and its absence is shown by a search that cannot hide it
 
@@ -250,6 +190,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Recurred** 2026-09-28: ADR-0134's draft decided a reused key's remedy as though none existed, and ADR-0105 §6 had decided it; a reader of the decision records caught it before the commit. A claim that something is undecided is a claim about every decision record, and is searched for across `docs/adr/` first.
 - **Recurred** 2026-10-09: a design paragraph's draft said the publish report had carried three fields "since 2026-10-08", from memory; `git log -S` over `publish-and-import.md` dated them 2026-09-25, 2026-10-08 and 2026-10-09, and the clause was dropped before the commit. When something entered the record is read from `git log -S`, never recalled.
 - **Recurred twice 2026-10-19, for code.** ADR-0219 said a change was "to both backends", from memory, where the reference runner keeps no such guard; and a `TODO.md` entry said the Flow Studio's server refused a query's `params` and that its core backend "would forward it", read off its key list alone, where the server forwards unchecked and the runner serves no query. Each was written as a finding and caught a step later, before anything was built on it. A claim about how another component behaves is checked against it, its path read end to end or a request sent, before it is written; one that cannot be is written as a hypothesis with what it rests on.
+- **Also, section numbers (2026-09-27):** find the heading a cited line sits under with a command, `awk 'NR<=N && /^#+ /{h=$0} NR==N{print h}' file`, before writing the `§`. Hold a rejected alternative's reasons to a decision's standard. A release named in prose is one in `Cargo.toml` or `CHANGELOG.md` (2026-10-14).
 
 ### A changed rule is searched for by its old wording across the record, not only edited where the decision names it
 
@@ -257,6 +198,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Correction:** When a decision changes a rule, search the whole record for the old rule's distinctive words (here "supersession" beside "erase") before committing, and fix or mark every hit. A decision's list of consequences is where the author of the decision thought the rule lived, not where it lives.
 - **Context:** Any ADR that changes a rule stated in more than one document, especially `DESIGN.md`, the syntax, the format and their check tables.
 - **Recurred** 2026-10-22, for a review's list: the review briefs named the stale lines to correct, and searching their old wording across `docs/` found six more, two of them glossary rows. A list of places to correct is where its reviewer looked, and is searched past like a decision's consequences.
+- **Also:** search a check's status by its number too (`grep -n "^| <n> |" docs/design/*.md`), `core-checker.md` §2 first (2026-10-08). A change that ends a stated limitation searches the limitation's wording and its negations (`not yet`, `does not page`), the README and the guides first (ADR-0179, 2026-10-11). A renamed code, flag or message is searched in every guide, not only its reference page (D675, 2026-10-14).
 
 ### A whole-record review is split so that every document has a reader, and the split is checked against the file list
 
@@ -271,12 +213,11 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Context:** Shell loops over the check scripts, and any loop that reports a status.
 - **Recurrence, 2026-09-29:** the scenarios and corpus checks ran in the background, and the command that printed their statuses also ran `git commit`, so the commit (`c98dfd4`) was made before `scenarios rc=1` and `corpus rc=1` were read. The new notice had changed the notices a quoted publish report lists. A status is read, and a failure handled, before the step that depends on it runs, never chained after it in one command.
 - **Recurred 2026-11-04, in 0.13.0's release gate:** the PostgreSQL upgrade check ran as `(python … | grep -v NOTICE) > log; echo exit $?`, so the stage printed `exit 0` for a check that had raised, its log ending in a traceback. A pipe's status is its last command's, here the filter's. Set `set -o pipefail` in a script that pipes a check through a filter, or read `${PIPESTATUS[0]}`, and read the log's last lines whatever the status says.
+- **Recurred** 2026-10-05 (`7ba2fcf`), 2026-10-09 and 2026-10-10 in ad-hoc loops (`echo "$(basename $c) rc=$?"`), and on 2026-10-10 in the gates script itself, where every design check read `rc=0` for nine commits (`9aa9eed` to `fb935d2`). Run the design checks as `scripts/check-all --lane checks`, never as a loop written from memory.
+- **Also (2026-09-26):** a page's build and its publication, sent as one parallel batch, published the previous build's file when the build failed. Anything that consumes a build's output waits for the build's result.
 
 ### A release gate's scripts kept only in a scratch directory are lost with it
-
-- **Pattern:** 0.13.0's release gate needed the scripts that ran 0.12.0's, kept in a session's scratch directory, which no longer held them. Rebuilt from the session's transcript, the PostgreSQL upgrade check came back without an edit made to it on 2026-10-24, which read `/health`'s `503` as an answer while an upgrade is due. Run with the rebuilt copy, the check raised on that `503`, and the stage reported it passed.
-- **Correction:** Keep a release gate's scripts in the repository, beside the gates they run, so each release runs the copy the last one ran. Until then, rebuild a lost script from its last printed copy, not from its first version and the edits a search finds.
-- **Context:** ObjectFlow's release gate (`TODO.md`, *F. The release gate*); 2026-11-04.
+- **Now a rule:** the release gate's scripts live in `scripts/release/`, and `CLAUDE.md` *Gates* requires `scripts/release/gate` on the release commit, never a scratch copy.
 
 ### A check that claims to read a language parses it
 
@@ -302,11 +243,6 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Correction:** Before resolving a defect about what the engine records or counts, grep the worked scenarios (`metric-scenarios.md`, the examples files) for the construct: a scenario marked "determined" is a decision already taken, and a resolution must agree with it or say why it overturns it.
 - **Context:** ObjectFlow design documents; any rule about attempts, events, intervals or metric rows.
 
-### A commit message claimed a plant that did not exist
-- **Pattern:** On 2026-10-01 two commits (`a405582`, `4398230`) said ADR-0146's "a range is an int" check was "proven by a plant". No plant existed: the only `range` in the flow checker's plants was a literal-conversion fixture. When the plant was finally written it failed. The check made no finding on a set-typed range, since `value_kind` leaves sets untold, and it accepted `2.5`, since every number literal is typed `number`. The claim was written from the plan, not from a run.
-- **Correction:** Claim "proven by a plant" or "caught" only for a plant whose output line was read in this run. Write the plant in the same edit as the check, both ways (refused, and a near miss accepted), and grep the run's output for its line before the commit message names it. A check that relies on a kind function must be planted with each kind that function leaves untold.
-- **Context:** ObjectFlow's checkers and their plants; any commit message or defect resolution that cites a proof.
-
 ### A self-test's case can pass or fail through a rule it was not written for
 - **Pattern:** On 2026-10-04, writing self-tests for ADR-0147's runner rules, three cases tested something other than their name. A request dated three days back was refused by the interval check, since the order's own state began later, so removing the bound left the test passing. A planted object that collided with the new one came first in id order and named its own `code_unique`, so the invariant-order case failed whatever the order was. A proposal step lacked the operator's alias, so it was refused as `actor_known` before reaching the rule. Each was found only by reverting the rule and seeing which test failed, or failed to.
 - **Correction:** Build a self-test's case so that only the rule under test can decide it: keep other objects out of its way (no planted object that itself breaks an invariant step 7 checks across the store), date it so that no other check refuses it, and give every alias a step uses. Then revert the rule on a copy and confirm that this test, and not another, fails.
@@ -317,26 +253,17 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Correction:** A test of the logic a page calls is not a test of the page. Before calling a page done, use it: open it in a browser, the cached Playwright Chromium driven over the DevTools protocol where no Chrome is installed, and take the steps a user would. Inside an async loop in a handler, keep progress in a ref, never in render state.
 - **Context:** React, TypeScript; the Flow Studio's front end, 2026-10-04.
 
-### `pkill -f` and `pgrep -f` matched the shell that ran them
-- **Pattern:** Stopping the Flow Studio's servers with `pkill -f "python -m flowstudio"`, and later with `pgrep -f "...|python -m flowstudio$"` inside a kill loop, the pattern also matched the Bash command line that carried it, so the shell killed itself and the command ended with status 144; it happened twice in one session.
-- **Correction:** Stop a background process by the id recorded when it was started (`cmd & echo $!`). Where a pattern is unavoidable, bracket one character, `pgrep -f "[v]ite/bin/vite.js"`, so the pattern cannot match its own command line.
-- **Recurred 2026-10-05, past the bracket.** `ps … | grep "[c]heck-" | xargs kill`, run in the same command as `for c in scripts/check-*.py; …`, killed that command's own shell: the bracket keeps `grep` from matching itself, but the shell's command line held the text `check-` from the loop it was about to run. So a bracket is no defence when the command that kills is also the command that does the work. Kill by the ids already read, and start the work in a separate command once they are gone.
-- **Recurred again 2026-10-05, the lesson in hand.** A smoke test of the core's service ended with `pkill -f "objectflow-service --port 18731"` in the command that started it, and killed that shell (status 144). Knowing the lesson did not stop it, since the kill was an afterthought appended to a working command. Start a server in its own command, keep its id (`echo $! > pidfile`), and stop it by that id in a separate command, every time, so no command ever carries a pattern that names what it runs.
-- **Recurred 2026-10-13.** A probe of the label request started a service in the background, asked it two requests and ended with `kill $(pgrep -f "lbl/s.sqlite")` in the same command; the pattern matched that command's own shell (status 144) and left the service running, found afterwards by `ps` with a bracketed pattern and stopped by its pid. A pid looked up by a pattern is a `pkill` in two steps: the rule against name patterns covers the lookup, not only the kill.
-- **Recurred 2026-10-18, silently.** Three wait loops, `until ! pgrep -f "scripts/check-all"` and the like, matched their own command lines and never ended; nothing failed, so they held a shell each for up to 13 hours until a listing of processes showed them. In a wait loop too, bracket a character of the pattern, or wait on the recorded id (`while kill -0 "$pid"`), or on the file the work writes last.
-- **Recurred 2026-10-18 again, loudly.** To stop two gates I ran `pgrep -f "gate.sh /home/…/objectflow-gate-D"`, and the pattern matched the command carrying it: the shell killed itself, status 144. A process is found by its working directory (`readlink /proc/<pid>/cwd`) or by the id recorded at its start, never by a pattern in a command line one is typing.
-- **Recurred 2026-10-20.** Stopping a valgrind run that had hung, I ran `pkill -f` with the run's output path, which my own command line held too, and the shell killed itself (exit 144), the run untouched; it was then stopped by the ids read from the process list. Knowing the rule did not stop it a second time: a process a command may need to stop has its id recorded where it starts (`$!`, `Popen.pid`), and `pkill -f` is not used at all.
-- **Context:** Shell, any session that starts and stops servers or background checks.
-
 ### A differential test covers only what its corpus contains
 - **Pattern:** The Rust core's parser was held to Python's over all 280 expressions of the design, and a parser made right-associative for `-` still passed: no expression in the design chains `-`, `/`, `or` or `and`, so associativity was never compared. Only reverting a rule on a copy showed it.
 - **Correction:** Beside the real corpus, give a differential test a hand-written set that reaches each construct the grammar defines, the rules a corpus happens not to use among them: chains of each left-associative operator, nesting, every literal, and inputs that must fail. Then break one rule at a time and see the test fail.
 - **Context:** Any oracle comparison over a corpus; the core's `tests/parse_like_python.rs`, 2026-10-04.
+- **Also (2026-10-17, D696):** the core and the runner agreed by sharing a defect on a shape no corpus flow held. Check that the corpus exercises each construct, decided and refused, before taking the backends' agreement as evidence, and run a design document's canonical example of a construct on both.
 
 ### "None fails" cannot see a regression when "not run" is allowed
 - **Pattern:** The Rust core's first slice was judged by the replay of every example, none allowed to fail and any allowed to be not run. A core with its state check broken still passed. The one example the check decided carried on past the state and reached an effect the slice does not run, so it turned from passed to not run, which the criterion allowed.
 - **Correction:** Where an outcome may honestly be "not run", hold what passes with a ratchet: record each example that passes, and fail when one stops passing. Then break a rule on a copy and see the comparison fail.
 - **Context:** Differential testing of a partial implementation against an oracle; the core's replay, `apps/flow-studio/server/tests/core_passing.txt`, 2026-10-04.
+- **Also (2026-10-08, D543):** a comparison that counts "not run" on both sides as agreement passed new `publish` examples neither side ran. A new case's pass proves nothing until it is shown to run, here by breaking the feature and seeing the comparison fail.
 
 ### A lenient oracle hides its callers' breaches of the wire
 - **Pattern:** The Flow Studio's two players sent a decimal from an example's YAML as a JSON number, where ADR-0150's wire carries it as a string. The Python reference runner accepted the number, and every example that sends one passed against it. The Rust core decodes the wire strictly and refused the input as `invalid_input`, which made the replay look like a fault in the core.
@@ -364,13 +291,6 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Correction:** When a slice makes a new state of the store reachable, such as a second version, search the rules that quantify over it ("any version", "every event") for ones an earlier slice met only trivially, and either build them or answer the newly reachable case as not run.
 - **Context:** The Rust core's publishing and erasure; ADR-0146 decision 2, ADR-0155 decision 6; found 2026-10-05.
 
-### `$?` after a command substitution reports the substitution
-- **Pattern:** A loop ran the ten design checks and printed each status as `echo "$(basename $c) rc=$?"`. The command substitution runs before `$?` expands, and resets it, so every check printed `rc=0` whatever it returned. The corpus check had failed on three missing back-links, its saved output said so, and the docs commit went in on the false report.
-- **Correction:** Capture the status first, `rc=$?`, before any other expansion on the line, and print a name with no substitution in it. Read each check's verdict line from its output too, never the loop's summary alone.
-- **Context:** Shell loops over `scripts/check-*.py` in ObjectFlow; commit `7ba2fcf` (ADR-0155's first docs), found and repaired 2026-10-05.
-- **Recurred** 2026-10-09 and 2026-10-10, in the same form: `echo -n "$(basename $c .py)=$? "`, written ad hoc beside a gates script that captures `rc=$?` correctly. On 2026-10-10 the corpus check reported a finding while the loop printed `check-corpus=0`, which exposed it; rerun with the status captured first, all ten passed, so the commit of 2026-10-09 made on the bad loop's word was sound by luck. The correction stands; an ad-hoc loop is where it is forgotten, so write the loop from the gates script rather than from memory.
-- **Recurred again, 2026-10-10, in the gates script itself**, which the note above wrongly says captured the status correctly: `line="$line $(basename $c .py) rc=$? ;"`. Every design check's status in the gate summaries read `rc=0` for nine commits, `9aa9eed` to `fb935d2`, while `check-flow-format-doc` failed with 11 and then 12 findings and `check-corpus`, at `fb935d2`, with three. Found when that check, run alone for a new edit, exited 1. The note's claim was not verified when written; it is corrected here. The gates script now captures `rc=$?` as the statement after the command and prints each check's own last line beside its status, so a `rc=0` beside "12 finding(s)" is a contradiction on one line. Separately, ADR-0176's docs commit ran one design check of the ten, `check-flow-docs`, and so missed the back-links `check-corpus` asks for: a docs-only commit runs all ten.
-
 ### Check that a decision's clauses can hold together at every step between
 - **Pattern:** ADR-0156 decision 5 said both that each slice of the checker joins the dry run as it lands and that a sandbox runs the core's checks only when the last slice lands. Before the last slice the only dry runs are a sandbox's, so the two clauses could not both hold; it was found only when the first slice was wired in.
 - **Correction:** When a decision sets a rule for the steps along the way and another for the end, read them together at an intermediate step before recording it; where they conflict, say which governs.
@@ -386,17 +306,8 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Correction:** Draft a `DeclarationChange` with every module of the new version; when a publish's effect is surprising, read the installed declaration after each version before suspecting the engine.
 - **Context:** ObjectFlow's `DeclarationChange` and `scripts/replay-scenarios.py`; ADR-0155, `declaration-syntax.md` §6.6; found 2026-10-06.
 
-### Assert every scripted replacement, after rustfmt above all
-- **Pattern:** Python edit scripts replaced text with a bare `str.replace`, which does nothing where the text is not found. Twice in one session the target had been reflowed by `cargo fmt` since it was read: a mutation ran unmutated and passed, and a test kept an expectation the script meant to change, costing a debugging round each time.
-- **Correction:** In every edit script, assert the count of each target before replacing (`assert s.count(old) == 1`), and after `cargo fmt` re-read the region before scripting an edit to it; a mutation that passes is first checked for having applied at all.
-- **Pattern (2026-10-06):** Striking a TODO entry by replacing a prefix of its line kept the line's tail, which a later edit then glued onto another entry; the assertion that the prefix occurred once passed, so it caught nothing.
-- **Correction (2026-10-06):** In list documents, replace whole lines: find the entry's start and its line end, and replace from one to the other.
-- **Context:** Scripted edits to the Rust core in ObjectFlow; found 2026-10-05 and again 2026-10-06.
-
 ### Run the gates in one call, never in parallel calls that share a shell
-- **Pattern:** Three gate commands sent as parallel tool calls shared one shell: the first's `cd core` landed between the others' steps, so the studio's tests ran from the wrong directory and printed a stale output file's "28 passed", the checks' glob matched nothing, and the replay did not start. A passing line from a run that did not happen nearly stood as a result.
-- **Correction:** Run gates sequentially, each from an absolute path, deleting each output file before its run so a stale one cannot be read as fresh; read the exit code of the run itself.
-- **Context:** Claude Code's Bash tool, whose parallel calls share a working directory; ObjectFlow's gates, 2026-10-06.
+- **Now a rule:** the gates run as `scripts/check-all` (`core/README.md`, *Checks*), one call that gives each gate its own log and exit status from an absolute root.
 
 ### Restore a mutated file from a saved copy, never from git
 - **Pattern:** Checking a mutation by hand, I restored the file with `git checkout --`, which put back the last commit and discarded the slice's uncommitted edits to it along with the mutation. Only a later grep showed the edits were gone.
@@ -407,11 +318,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Pattern:** The studio's server, started by the front end's tests and stopped with SIGTERM, started the core's service as its child and closed it in a `finally`; Python's default SIGTERM handling exits without running `finally`, so every test run left the core's services running under init. A Python test of my own then failed before its cleanup and left its server and core running too. Only listing the processes afterwards showed them.
 - **Correction:** A server that starts a child turns SIGTERM into an ordinary exit (`signal.signal(SIGTERM, lambda *_: sys.exit(0))`) and closes the child on every path; a test that starts a process stops it in a `finally`; and after a run that starts processes, list them (`ps -eo pid,ppid,comm`) and confirm none is left, before and after a mutation as well.
 - **Context:** The Flow Studio's core backend, its pytest and Vitest suites; ObjectFlow, 2026-10-06.
-
-### A mutation that does not build tests nothing
-- **Pattern:** Checking that a parity test catches a reordered type list, I mutated the Rust service with an expression that did not compile; the test run reported "2 failed, 5 errors in 0.52s", which reads as the mutation caught, though every test had failed at building the service.
-- **Correction:** Build the mutated code first and confirm it builds, then confirm the failure is the assertion the mutation targets (print the `E ... assert` line), not an error before it; a run that ends far faster than the passing one is the sign.
-- **Context:** Mutation checks across a language boundary, a Python test over a Rust service; ObjectFlow, 2026-10-06.
+- **Also (2026-10-13):** a Rust helper that spawns the service puts the child in its kill-on-drop guard before anything that can panic. When a test command hangs, list the processes it started first.
 
 ### A gate that prints nothing has not been shown to run
 - **Pattern:** I listed "the flowrun self-test" among the gates and ran it as `python3 scripts/flowrun.py --self-test`; the script has no entry point, so the command imported the module, did nothing and exited 0, and the gate list reported it as passing for several commits. The runner's self-test does run, inside `check-flows.py`.
@@ -424,16 +331,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Context:** ObjectFlow's core, whose `scripts/check` denies warnings; 2026-10-07.
 
 - **Recurred 2026-10-14**, the lesson in hand: a function returning two vectors of pairs failed the gate on `type_complexity`, the change's own test suites having passed without clippy. Run it as part of the suites, not after them.
-### Write a mutation's pattern from the formatted file
-- **Pattern:** Twice in one session a mutation's search text was written from code as first typed, before `cargo fmt` reflowed it; the substitution matched nothing, the build and test ran on unchanged code, and the run's "ok" read for a moment as a result.
-- **Correction:** Read the lines to mutate from the file as it stands after formatting, and treat a pattern that does not match as a failed mutation run, not as a pass; the helper should stop on it rather than go on to build.
-- **Context:** Mutation testing in ObjectFlow's core with scripted substitutions; 2026-10-07.
-
-
-### Wait on a run's own output, not a file a previous run wrote
-- **Pattern:** A background gate run removed and rewrote a shared `gates.out` only after a first step, and the wait that polled that file for its last line found the previous run's complete file and showed its results as current; the stale counts were caught only by noticing they had not moved.
-- **Correction:** Wait on the background task's own output file, or have the run write to a fresh file it names, and check a figure that must have changed, such as the test count after adding a test.
-- **Context:** ObjectFlow's gates run in the background from the agent's shell; 2026-10-07.
+- **Also (2026-10-14, 2026-10-17, 2026-10-24):** run clippy on its own with `-D warnings`, as CI does, and read its output before the gate starts. Run `cargo fmt` after the last edit, a release commit's one-line fix included, since a scripted edit never produces rustfmt's layout.
 
 ### Before narrowing a bulk read, find what it checks over the whole
 - **Pattern:** To save a read of a type's ids, the bulk read of objects' records was given only the ids it would fill; the read of the type's intervals refuses any interval whose object is not among the ids it is given, as a sign of a damaged store, so every other object's intervals were refused and the probe failed. The narrowing would have silently weakened that check had the reader skipped unknown ids instead.
@@ -450,6 +348,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Correction:** Stop a process by the pid its starter reported, or select by a pattern the command cannot contain, a character class such as `vit[e]`; and list what remains with the same kind of pattern before trusting that nothing does.
 - **Context:** The agent's shell, stopping the Flow Studio's development servers and probes; 2026-10-07.
 - **Recurred** 2026-10-10, through the correction itself: the loop used character classes for some alternatives (`[w]atch.sh`, `[p]ytest -q`) and left others literal (`cargo test --all-features`, `replay-scenarios`, `pnpm check`), so the second `ps | grep -E` matched the shell running it and killed it, exit 144, with an orphaned core service left behind. A class guards only the alternative it is in. Stop the gates by the pid the background task reports, never by a list of patterns, and when a list is unavoidable, print the matches and kill in a second command after reading them.
+- **Recurred** 2026-10-05 (three times), 2026-10-13, 2026-10-18 (twice) and 2026-10-20, the lesson in hand each time: a kill appended to the command that started the work, a pid looked up with `pgrep -f`, which is a `pkill` in two steps, and wait loops (`until ! pgrep -f …`) that matched themselves and held a shell each for up to 13 hours. A character class, as the correction above allows, is no defence when the command that kills also does the work. Record a process's id where it starts (`$!`, `Popen.pid`) and stop it by that id in a separate command; wait with `kill -0 "$pid"`; find other processes by `readlink /proc/<pid>/cwd`; do not use `pkill -f` at all.
 
 ### A probe that starts a service must not end in a pipe it holds
 - **Pattern:** A scratch script that started the core's service through the studio's `Core()` was piped into `tail`; when the script failed partway, the service it started outlived it holding the pipe's write end, so `tail` never saw the end of its input and the command hung, twice, while a mutation the command was to restore stayed in the source file.
@@ -471,16 +370,8 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Correction:** Give each driven run a fresh profile, `mkdtemp`, with `--no-restore-session-state`, and delete it after. Before calling behaviour a page's, check from the server's log how many clients are talking to it. Reading App's load effect while chasing this did find a real race, a superseded load still sent, now closed; but it was found by reading, not observed, and is reported so.
 - **Context:** The Flow Studio's front end driven by hand through Chromium's DevTools protocol; 2026-10-08.
 
-### "Not run" on both sides is agreement that compares nothing
-- **Pattern:** The comparison of every example passed with the new `publish` examples in it, and a TODO note then claimed the comparison played their publish steps through both backends. It had not: the comparison gives its player a bundle, a player given one had no reader, and each publish step was not run on either side, which the comparison counts as alike. The stale declaration it would have found (D543) waited until the claim was checked.
-- **Correction:** Where a comparison counts the same "not run" on both sides as agreement, a new case's passing proves nothing until its outcome is read: check that it ran, here by breaking the feature and seeing the comparison fail, before saying the comparison holds it.
-- **Context:** The Flow Studio's backend comparison and any oracle test that tolerates unimplemented paths; 2026-10-08.
-
 ### Files the running checks import were edited under them
-- **Pattern:** With every check running in the background for one decision (ADR-0167), the next decision's work began at once and edited `scripts/replay-scenarios.py` and the studio's sandbox, both of which the run imports in its last stages; the run then passed on a state no commit would hold, and could not stand as evidence for either.
-- **Correction:** While a run of the checks is going, change nothing it imports: draft in the scratchpad, or commit the first change before starting the second. A run that overlapped an edit is rerun, and a change that went uncommitted meanwhile is split out and checked alone, here on a worktree of its own commit.
-- **Context:** The repository's gate run (core, studio, web, the doc checkers and both replays); 2026-10-08.
-- **Recurred twice** 2026-10-22, for documents: `TODO.md` and this file were edited while the doc checkers ran, once correcting a count and once recording an author's direction. A document a checker reads is an input like a script; before editing during a run, find its readers (`grep -ln TODO.md scripts/check-*.py`) and rerun them after.
+- **Now a rule:** `CLAUDE.md`, *Gates*: edit nothing in the tree while a gate runs on it, a document a checker reads included; rerun any run an edit overlapped.
 
 ### A question put to the author without a recommendation, three times
 - **Pattern:** Two questions recorded for the author in one session, what the scenarios' port declared and whether check 44 should hold a mirror, listed options and asked "to decide" with no recommendation, against the standing rule that no question goes out without one. Each time the author answered "go with your recommendation", which did not exist, and the recommendation had to be formed after the fact and the ADR's status written to say so. It recurred a third time the same day in another shape: a question raised about check 30 was announced with a recommendation "to be recorded after" the commit in flight, and the author asked for the recommendation before it existed (ADR-0170).
@@ -493,14 +384,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Context:** Oracle and comparison tests between the core and the Python reference, ObjectFlow; 2026-10-08.
 
 ### A filtered run hid a crash
-- **Pattern:** A self-test run was piped through `grep "check 10"` to show only the new cases' lines, and its output was read as all cases passing; the script had failed to load on a syntax error, the traceback had no matching line, and the empty result looked like success. The success was reported to the author before the exit status was looked at.
-- **Correction:** A filtered view of a run is evidence only with the run's exit status beside it, and a count of the expected result lines: save the output, print the status, count the lines expected and show everything else. The same holds for a mutation runner, where a build failure must be told apart from a kill.
-- **Context:** Every gate and self-test run through a pipe, ObjectFlow; 2026-10-08.
-
-### A check enforced, its inventory row left behind
-- **Pattern:** Five checks were enforced in one day (12, 32, 30, 10, 36), each recorded in `declaration-syntax.md` §10, `flow-format.md` §7 and `TODO.md`, while `core-checker.md` §2, the table saying which part of the reference enforces each check, kept saying "neither" for all five until building the sixth found it.
-- **Correction:** Before recording a check's enforcement, search the design for every place that states its status, by its number (`grep -n "^| <n> |" docs/design/*.md`) as well as by its words, and change each; the inventory is the one a reader consults first.
-- **Context:** `declaration-syntax.md` §10's checks and the documents that track them, ObjectFlow; 2026-10-08.
+- **Now a rule:** `CLAUDE.md`, *Gates*: read a gate's exit status, not only its last lines; a filtered view counts only beside the status.
 
 ### A walk's expected results are read from a run of that walk
 - **Pattern:** Writing the Flow Studio's manual test guide on 2026-10-09, walk 5 said the dry run of `service-v2.yaml` shows "two notices", read from a dry run made over an empty sandbox; the walk opens a job first, which adds a third, the backfill of `ServiceJob.site` reaching it. Three more steps (the clock's *Advance*, the diagram following the type tab, a migrated object's history) were written as expected without having been watched, and *Advance* turned out to show nothing anywhere on the page. A run of each walk exactly as written caught all four before the commit.
@@ -511,12 +395,14 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Pattern:** The deployment service's tests checked that a store of another release, and a retention given without a store, are refused, by running the service to its exit with `Command::output()`. Mutating either refusal away let the service start and serve, and the test waited on it for twenty minutes instead of failing, until its process was stopped by hand.
 - **Correction:** A test that a server refuses to start spawns it and polls `try_wait` against a deadline, stopping the child and failing when the deadline passes; mutate the refusal to see the test fail, not hang, before trusting it.
 - **Context:** Rust integration tests that run a service binary, `objectflow-service/tests/deployment.rs`, ObjectFlow; 2026-10-10.
+- **Also (2026-10-13):** a mutant that let the service start turned such a test, waiting with `output()`, into one that hung the mutation run; a bounded wait makes the regression a failure.
 
 ### The gates run as a tracked background task, never behind a bare `&`
 - **Pattern:** Three times on 2026-10-10 the full gates were started as `bash watch.sh > /dev/null 2>&1 &`: nothing announced their end, and the redirect threw away clippy's status line, which the gate script prints first; once it hid clippy's refusal of `expect()` in a new integration test until the core's check failed on it minutes later.
 - **Correction:** Start the gates with the tool's background mode, whose end is announced and whose output is kept; where a run was already started bare, watch it by its pid in a background task that prints the result file and clippy's log when the pid ends. Run clippy over a new test file before the gates, not only its tests.
 - **Context:** The full gates, `scratchpad/watch.sh`, ObjectFlow; 2026-10-10.
 - **Recurrence, 2026-10-10:** a fourth bare `&` minutes after this entry was written, so the habit was not enough: the gate script now runs clippy itself and writes its status into the result file with every other gate's, so a run started any way keeps it.
+- **Also (2026-10-07):** wait on the task's own output file, or a fresh file the run names, never a shared file a previous run wrote; check a figure that must change, such as the test count after adding a test.
 
 ### A new finding code is unheld until the oracle lists it
 - **Pattern:** ADR-0176's `veto` notice was ported to the core's checker and its plants exported, and the oracle passed; a mutation that dropped every `veto` from the core still passed, because `checker_oracle.rs` compares only the codes in its `COVERED` list, and a new code is in none.
@@ -532,6 +418,8 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Pattern:** Two deployment tests copied the same release fixture to `fresh_store("upgrade-reimbursement")`, a name the process id alone made unique; cargo runs a test binary's tests on threads of one process, so both wrote one file, and one test's upgrade met the other's half-copied or already-upgraded store. It passed in every gate run from the upgrade's commit until one run under load, where it failed as a 503 `engine_mismatch` that looked like an upgrade fault.
 - **Correction:** A scratch path is unique per test, not per process: the test's own name or tag in it, never a name derived only from the fixture being copied.
 - **Context:** Rust integration tests with temporary files, ObjectFlow's `deployment.rs`; 2026-10-11.
+- **Now partly a test:** `every_tests_directory_is_its_own` (`deployment.rs`) fails on a `fresh_store` name that file makes twice. A name made elsewhere, or at run time, is unchecked.
+- **Also (2026-10-14, 2026-10-18):** a helper that makes a named resource for another gives it a prefix of its own (`pg-<name>`). When a test meets "replaced" or "missing" for its own files, look for a sibling sharing the name before suspecting the code.
 
 ### A process started after `cd` in the background is a subshell's child
 - **Pattern:** Probes started a service as `cd $P && service --port 0 & echo $! > svc.pid` and stopped it by that pid; `cd … && cmd &` backgrounds the whole list as a subshell, so `$!` named the subshell, the kill reached it, and five services stayed running until a `ps` before the next probe found them.
@@ -539,43 +427,27 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Context:** Shell probes of the engine's service, ObjectFlow; 2026-10-11.
 - **Recurred** 2026-10-13: a first-publish check started `D=… && rm … && service … &`, an `&&` list without `cd`, which backgrounds as a subshell all the same; its `$!` was the subshell's, the service ran on for 98 minutes, and `ps -p <that pid>` confirmed the wrong process stopped. A cold reviewer found it. Any `a && b &` is a subshell: start the process alone on its line, and check `ps` by what it runs (its store's path), never by the pid just killed.
 
-### A feature's documentation commit searches every document for its absence
-- **Pattern:** ADR-0179 built paging and its commit updated `wire.md` and `integrate.md`, which said "pages hold everything today"; the README's status line, "it does not page reads", stayed, and both third-review agents read it as current.
-- **Correction:** When a change ends a stated limitation, search the whole repository for the limitation's wording and its negations (`not page`, `pages hold`, `not yet`) before committing, the README and the guides first.
-- **Context:** Documentation of shipped features, ObjectFlow; 2026-10-11.
-
 ### A recommendation that reverses a design sentence is checked against the PRD first
-- **Pattern:** Asked to recommend on the third review's questions, I recommended refusing an actor in a final state, reversing `DESIGN.md` §5.8, and the author accepted it; implementing it, the scenarios' replay failed on §40, which the PRD's UC-22 requires: "the departed user's request is recorded as theirs", with revision 10's rationale "a departed one is recorded". The recommendation contradicted the baseline, unchecked.
-- **Correction:** Before recommending a decision that reverses or narrows a design statement, search the PRD for the requirement and the use case behind that statement, and put any conflict to the author with the recommendation, as a PRD revision to approve, not after the decision is taken.
-- **Context:** Design recommendations in ObjectFlow, whose PRD is the baseline every design choice is checked against; 2026-10-11.
-
+- **Now a rule:** `CLAUDE.md`, *Design*: a design choice names the PRD row it serves; before reversing a design sentence, find that row, and propose a PRD revision where they disagree.
 
 ### Restricting who may call an operation is checked against the design's capability statements
-- **Pattern:** Building the production review's MAINTAIN finding, I made `maintain` the operator's act, as `upgrade` is, the recommendation I had written into `TODO.md` myself; `DESIGN.md` §10 says "who may ... maintain ... is decided by upper-layer applications (ADR-0114)", withdrawing exactly such a capability. I had checked F3's engine-level refusal against the PRD the same hour and found T6 and N7 against it, but searched nothing for `maintain`; the same mistake as the lesson above, a second time in one session.
+- **Pattern:** Building the production review's MAINTAIN finding, I made `maintain` the operator's act, as `upgrade` is, the recommendation I had written into `TODO.md` myself; `DESIGN.md` §10 says "who may ... maintain ... is decided by upper-layer applications (ADR-0114)", withdrawing exactly such a capability. I had checked F3's engine-level refusal against the PRD the same hour and found T6 and N7 against it, but searched nothing for `maintain`; the same mistake as "A recommendation that reverses a design sentence is checked against the PRD first", a second time in one session.
 - **Correction:** Before any change that narrows who may call an operation or take a transition, grep `DESIGN.md`, the PRD and the ADRs for the operation's name and for "capabilit", "authoriz" and "upper layer"; fix a finding by validating what the store validates (the actor's identity and state), never by adding a role, unless the author decides a PRD or design revision.
 - **Context:** ObjectFlow, whose engine authenticates and authorizes nobody by design (PRD N7, ADR-0114); reviewers' recommendations to add an authorization check are the case to watch; 2026-10-11.
 - **Recurred 2026-10-13, as a restriction of when, not who.** Fixing the tenth review's PROPOSAL-RACE, I pinned a proposal to its object's version at filing, refusing any approval after the object moved; `DESIGN.md` §9 says an approval re-evaluates every guard "under the current declaration" and filing checks "short of the object's state and the guards", so a proposal may be filed before its object reaches the state its transition leaves, and an older test, a job's handover proposed while it was still `OPEN`, failed. The fix let the approver name what it read (`target_version`) instead. A change that narrows when a decision may be taken is checked against the design's statement of that decision as a change of who may take it is.
+- **Recurred 2026-10-14:** ADR-0201 and ADR-0202 refused an agent's read by a personal member, against PRD T5, a Must: "the engine filters no read by who is asking". Before deciding any behaviour about actors, visibility or storage, read the PRD's §6 rows that govern it and cite them; a decision against a Must is a PRD §12 revision for the author.
 
 ### A module constant appended to a test file can shadow one of the same name
-- **Pattern:** A flow appended to a test file as a constant under the name of an older test's flow rebound it at import, so the older test loaded the newer flow and failed, while the new test, run alone with `-k`, passed: `TALLY` on 2026-10-12, `MEMOS` on 2026-11-17 and `CARDS` on 2026-11-18. A name that is a value did the same on 2026-10-13: two deployment tests each took `fresh_store("beside")`, and each deleted the other's store.
-- **Correction:** `apps/flow-studio/server/tests/test_test_modules.py` refuses a name bound twice at a Studio test module's top. It does not see a name that is a value, a store's, a socket's or a directory's: grep for one (`grep -n 'fresh_store("<name>")'`), and run the whole file, not only the new test.
-- **Context:** Python test modules with flows as module constants, the Flow Studio's server tests above all; 2026-10-12.
+- **Now a test:** `apps/flow-studio/server/tests/test_test_modules.py` fails on a name bound twice at a test module's top.
 
 ### Read the gates' verdict before committing, never in the same command
 - **Pattern:** I ran `grep` over the gates' summary and `git commit` in one chained command, so the commit ran whatever the summary said: the gates had reported `FAILED core` (a library test asserting the answer `no_retention` replaced), and `d813e62` was committed failing; the fix followed in its own commit.
 - **Correction:** Read the gates' summary in one call; commit in the next, only on "every gate passed". Never chain `git commit` after a command whose output decides whether to commit. *Recurred 2026-11-17*: 0.29.0's record, `b84166b`, was committed after `grep -E '^(FAILED|check-all:)' … && git commit`, the grep matching the `FAILED` line as readily as the passing one; the lane had failed on `check-soundness`, from a defect of its own, and the commit, two documents, was checked on its own tree after, failing the same way. A grep's success says a line was found, not which.
 - **Context:** ObjectFlow's `scripts/check-all` before each commit, run in the background; 2026-10-12.
+- **Recurred 2026-10-16** (`c28866d`): one chain read the gate's tail and committed a run ending `check-all: 2 failed`. Where a failing commit lands anyway, fix it forward in a commit that says so; never rewrite it unasked.
 
 ### A commit's gates are the design checks too, not a chosen few
-- **Pattern:** Committing #68 (2026-11-04), I ran the core's tests, the Python checker's self-test, the Studio's publishing tests, `check-flow-format-doc` and `check-flow-docs`, and committed. The commit added ADR-0256, which refines ADR-0229 and ADR-0252, and neither header named it; `check-corpus`, which I had not run, refuses that. The full gate found it on the next change's run, after the commit.
-- **Correction:** Before committing a change that touches the design record, an ADR, `flow-format.md` or a guide, run every design check: the `checks` lane, `scripts/check-all --lane checks`, which runs them all in a few minutes. A hand-picked subset is chosen from what the change was meant to touch, and the checks exist for what it touched besides.
-- **Context:** This repository's `scripts/check-*.py`, `check-corpus` among them, which reads each ADR's Refines line against the refined ADR's header.
-- **Recurred** 2026-12-10, fixing D713: the fix's commit edited the register, and I committed it after the lint alone; the lane run after it found the status lines' counts stale. Every later fix ran the lane before its commit.
-
-### A mutation that matched nothing passed as a surviving mutant
-- **Pattern:** A mutant applied with `sed` against a line `cargo fmt` had since rewrapped matched nothing, so the file was unchanged and its test passed, read at first as a mutant the test missed (2026-10-12, the fourth review's minors).
-- **Correction:** Apply every mutant by a script that asserts its pattern matched once, as the Python edits do, and match across whitespace (`\s*`) where a formatter may have wrapped the line; a mutant that did not apply is reported, never run.
-- **Context:** Mutation checks over Rust formatted by rustfmt; any formatter.
+- **Now a rule:** `CLAUDE.md`, *Gates*: a commit touching the design record, an ADR, `flow-format.md` or a guide runs every design check, `scripts/check-all --lane checks`; a hand-picked few miss the rest.
 
 ### A fix tested at its function, not along the finding's path, was claimed whole
 - **Pattern:** The fourth review's refused-restore finding was "fixed" by giving the quick check a connection that carries no log in on close, and tested by calling that function; the start, the path the finding took, opened the file once before it on a plain connection, which still wrote the log in. The changelog, the guide and the message claimed it fixed; the fifth review measured it not (D609, 2026-10-12).
@@ -592,11 +464,6 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Correction:** Before a message advises a fix in the flow's language, write the fix into a sample and run it; check the form in `declaration-syntax.md` rather than recalling it.
 - **Context:** Any checker message or doc that prescribes code.
 
-### A test helper that panicked holding a child left a service running
-- **Pattern:** The deployment tests' `start()` spawned the service and panicked when its first line was not the expected one, before wrapping the child in the guard that kills it on drop; a new warning line printed first, the test failed, and the orphaned service held the test command's pipe open, so the command hung for ten minutes (2026-10-13).
-- **Correction:** Kill and reap a spawned child on every path out of the helper, or wrap it in its guard before anything that can fail; and when a test command hangs, list the processes it started before anything else.
-- **Context:** Rust integration tests that spawn the service; any test harness that spawns processes.
-
 ### A remedy recommended without measuring what it costs the engine
 - **Pattern:** The fifth review's ERASE-LIMIT fix had a notice recommend a bounding invariant, `count(x in lines) <= n`, and the samples declare it, trusting `DESIGN.md` §5.6 that such a traversal invariant is checked from the related objects; the core checked it on its whole type after every write, and a go-live of the shipped sample went from 13 ms a write to 2.8 s (sixth production review P8, 2026-10-13).
 - **Correction:** Before a notice, a guide or a sample recommends a construct, measure a write with it on a store of realistic size; and hold each cost a design document states with a test that fails when the implementation does more, as the whole-type reads now counted do.
@@ -606,11 +473,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Pattern:** ADR-0192 decision 7 said to refuse a second service on a store, to answer a reviewer's "ambiguous start line"; ADR-0178 decision 2 had decided that a second process may share a store, an upgrade's old copy among them, and two deployment tests held it. The tests caught it; the decision text had not looked (2026-10-13).
 - **Correction:** Before deciding a behaviour, grep the ADRs for the area it touches and read the decisions there; where a finding asks only for a word, give the word rather than reverse a decision, and say in the new ADR which one it keeps.
 - **Context:** ObjectFlow's ADRs, decided on a standing instruction; any project with a decision record.
-
-### A mutation that turned a failing test into a hanging one
-- **Pattern:** A test that started the service on a read-only store expected it to exit, and waited with `output()`; the mutant that let the service start made the test wait for good, and the mutation run with it, until the service was stopped by hand (2026-10-13).
-- **Correction:** A test that runs a process expected to exit waits for it within a bound, then kills it and fails, so a regression fails the test rather than hanging it; a mutation check of such a test is what shows the difference.
-- **Context:** Integration tests that spawn the service; mutation checks of them.
+- **Also, wording (2026-10-14):** ADR-0205 decision 2 was first written "Unknown is absent data alone", which would have reversed ADR-0047's unknown division by zero. A definition of a term is a claim about every use of it: read each sentence against the decisions that define the same term, and word it at the scope of the evidence.
 
 ### A consumer the search listed, and nobody read
 - **Pattern:** Before rewriting the guides, a search for what reads them listed `apps/flow-studio/server/tests/test_golive.py`, which takes `write-a-flow.md`'s purchasing module from the page, and `scripts/check-flow-docs.py` checks every document's YAML blocks; neither was read, a first line naming each block's file was added, and three gates failed (2026-10-13).
@@ -673,9 +536,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Context:** The checkers' and the publish path's scaling tests; 2026-10-14.
 
 ### A bundled dependency's build flags are part of the program
-- **Pattern:** `libsqlite3-sys`'s bundled build sets `SQLITE_ENABLE_MEMORY_MANAGEMENT`, which puts every connection's page cache behind one mutex for the process. Nothing in the repository said so, and four heavy reads at once each took 11.2 s where one took 2.2 s, for two review rounds.
-- **Correction:** When work at once does not scale, read the options a bundled C dependency is compiled with (`PRAGMA compile_options`, or its build script), set the ones that matter in the repository's build configuration, and hold each with a test that fails a build without it.
-- **Context:** The core's SQLite, and any `-sys` crate built from source; 2026-10-14.
+- **Now a check:** the root `.cargo/config.toml`, which every build reads, sets SQLite's `LIBSQLITE3_FLAGS`, and `objectflow-core`'s `build.rs` stops a build without it (ADR-0202). Read a bundled crate's compile options when concurrency stalls.
 
 ### A fix classified at the wrong grain
 - **Pattern:** ADR-0200 sent a read of one object to a pool where any rule of its type grew with the store. A `get`, which evaluates no condition, then waited behind reports because a guard on one transition read a metric: 25.5 s, a major in the next review.
@@ -688,34 +549,12 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Context:** The checkers' fan-out walk; any memoized iterative walk; 2026-10-14.
 
 ### Staging everything stages what a run left behind
-- **Pattern:** Commit `24e7ff6` staged with `git add -A` and took `t40k.pid`, a process id a reviewer's run wrote at the repository's root.
-- **Correction:** Before staging, read `git status --short` and every untracked path in it; stage only what the change made.
-- **Context:** Commits in this repository; 2026-10-14.
-
-### A release named that does not exist
-- **Pattern:** Writing the guides for the masked idempotency digest, I wrote "a key a store recorded before release 0.3.0"; no release 0.3.0 is planned, the next being 1.0.0. Caught on rereading, before the commit.
-- **Correction:** Name what distinguishes the data ("a digest made with personal values in it, as release 0.2.0 made them"), or a release that exists; never a version number not in `Cargo.toml` or the changelog.
-- **Context:** The guides and the changelog; 2026-10-14.
-
-### A check widened without reading how the engine applies what it judges
-- **Pattern:** Extending `unbounded_reach` from erasures to every transition, I tested it on planted flows and counted it over the examples, without reading how the engine applies a loop's limit: to what its `where` keeps, not to the set. The gate's scenario module then showed six notices on filtered loops, each advising a bound on the whole set, which was wrong.
-- **Correction:** Before widening a check, read how the engine applies the construct it judges, run it over the realistic modules (the scenarios, not only the examples), and read every new finding before recording an expectation.
-- **Context:** The checkers' notices; 2026-10-14.
-
-### A renamed code left behind in one guide
-- **Pattern:** I changed an agent's personal-query refusal from `malformed_filter` to `personal` after writing the guides, and updated `wire.md` and `errors.md` but not `agents.md`; the next review found the guide naming the old code.
-- **Correction:** After renaming a code, a flag or a message, search every document for the old one before committing.
-- **Context:** The guides; 2026-10-14.
+- **Now a rule:** `CLAUDE.md`, *Commits*: stage files by name, after reading every untracked path in `git status --short`, never with `git add -A` or a directory; read `git show --stat` before a push.
 
 ### A special case written on an unchecked belief
 - **Pattern:** I exempted the operator from the personal guard, believing it was no stored object and so had no kind; it is a built-in human, so the exemption was dead, which only an equivalent mutant showed.
 - **Correction:** Check how an actor or entity resolves before writing a case for it; and treat a surviving mutant as a question about the code, not only the test: an equivalent one marks a branch to remove.
 - **Context:** The service's actor checks; 2026-10-14.
-
-### A fix that lived in the build's environment
-- **Pattern:** ADR-0201's SQLite flag sat in `core/.cargo/config.toml`, which cargo reads only for a build run from `core/`; a build from the repository's root brought the collapse back, and only a start-log line said so.
-- **Correction:** Put build configuration where every build in the repository reads it, and make a build without a setting the program needs stop, rather than test for it after the fact.
-- **Context:** The core's build; 2026-10-14.
 
 ### A value found by how it was written, where its type said where it was
 - **Pattern:** ADR-0202 replaced an erased identity in the attributes an effect wrote from `actor.id`, the path the review had shown. The next review copied it once more, `requester: requested_by`, and it survived; the checkers already required every runnable copy to be of type `identity`.
@@ -727,26 +566,10 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Correction:** Where a rule protects a class of value, apply it through every way the language reaches that value, reusing the reading that already follows them; and plant a case for each way.
 - **Context:** The checkers' personal-data rules; 2026-10-14.
 
-### A guard decided against a PRD row it never read
-- **Pattern:** ADR-0201 decision 4 and ADR-0202 decision 3 made the engine refuse an agent's, then an unknown actor's, read by a personal member, reading the actor's kind. PRD T5, a Must, says "the engine filters no read by who is asking"; neither ADR checked it, and an independent critique of ADR-0204 found the conflict.
-- **Correction:** Before deciding any behaviour about actors, visibility or storage, read the PRD's §6 rows that govern it, and cite them in the ADR; a decision that contradicts a Must is a PRD §12 revision for the author, never a quiet exception.
-- **Context:** ADRs decided under a standing instruction; 2026-10-14.
-
-### A reviewer's claim about a promise taken without checking the decision
-- **Pattern:** The fifteenth operator wrote that `/metrics`' names are not promised by ADR-0180; I put that into `operate.md`, ADR-0202 and the register. ADR-0183 holds those names under ADR-0180's promise.
-- **Correction:** A reviewer's statement about what the project promises is a claim to check against the ADRs before it changes a guide; cite the decision it rests on.
-- **Context:** Folding review findings into the guides; 2026-10-14.
-
-
 ### One value standing for absent data and for a failed computation
 - **Pattern:** The evaluator answered an arithmetic past its bound as absent, the same value as data nobody had supplied, and recorded the difference in a flag beside it that only the effect path read. A derivation answered null, a query's filter dropped the object from its matches and from their negation, an invariant held and admitted the write it should refuse, and a guard masked it with `is null`. Each place read the absence as absence.
 - **Correction:** A failure is not a value. Make it an error the evaluator returns, distinct from the value domain, so every caller must handle it and none can read it as data; keep "unknown" for what the language defines as unknown. Exempt only where the answer stands without it, such as the side of an `or` that does not decide.
 - **Context:** The core's evaluator and the reference runner (ADR-0205 decision 2); 2026-10-14.
-
-### A decision worded wider than its evidence
-- **Pattern:** I wrote ADR-0205 decision 2 as "Unknown is absent data alone". The audit's evidence and my recommendation were about arithmetic past its bound, and ADR-0047 keeps a division by zero unknown. Built as worded, it would have made `done / total` with `total` 0 refuse the read of every object it is derived on. It was found only while building.
-- **Correction:** Before recording a decision, read each sentence against the decisions that define the same term, and word it at the scope of the evidence. A definition of a term ("unknown means …") is a claim about every existing use of it.
-- **Context:** ADRs written from audit findings; 2026-10-14.
 
 ### A tee test that cannot reach a runtime refusal
 - **Pattern:** The Studio's sandbox runs the checker on what it loads, so a tee test can hold only flows both checkers accept. Once the checkers refuse a construct at publish, the runtime refusal of the same construct, in the runner as in the core, is reachable only through an expression whose type the checkers cannot tell, and a mutant of it survives a tee test written with the plain construct.
@@ -774,29 +597,12 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Context:** `objectflow-harness`, ADR-0204 §3's promises; 2026-10-14. It recurred on 2026-11-24: D702 refused a keyed retry by an actor that no longer acts, and the key oracle still expected `key_reused`, found four commits later.
 
 ### A start reordered, its announcement with it
-- **Pattern:** Binding the service's addresses before the store was opened, to keep a refused start from touching the store's files, moved the "listening on" line ahead of the store's opening. The deployment tests, like an operator's script, read that line as "it serves", and six of them raced the store's creation.
-- **Correction:** When reordering a start, keep what each line it says means. Here the bind moved and the line stayed where the service begins to serve.
-- **Context:** `objectflow-service`'s start; 2026-10-14.
-
-### Two tests on one store
-- **Pattern:** A new deployment test named its store `restored`, as an older test already did. Tests run at once in one process and share the store's path, so the two collided and one failed now and then. It passed alone, which looked like a flaky test rather than a fault of the new one.
-- **Correction:** Give each test's store a name of its own, and check for a repeated name when adding a test: `grep 'fresh_store("' … | sort | uniq -d`.
-- **Context:** `objectflow-service/tests/deployment.rs`; 2026-10-14.
-
-### A test rewritten by an unchecked replace
-- **Pattern:** A probe was turned into the real test by string replacements on its text. One, its final `eprintln!` into an assertion, matched nothing, since the formatter had reflowed the line, and the replace raised nothing. The test asserted nothing and passed; only a mutant disabling the behaviour it was for showed it.
-- **Correction:** Every scripted edit checks that its target occurs exactly once, inside helper loops as well as at the top; a new test is trusted once a mutant of what it holds has made it fail.
-- **Context:** Python edit scripts over rustfmt-formatted Rust; `objectflow-service`'s unit tests; 2026-10-14.
+- **Now a test:** the service says `listening on` only once its store is open (`objectflow-service`'s `main.rs`), and the deployment tests wait for that line; a reordered start keeps it last.
 
 ### A scripted edit of several files makes every assertion before its first write
 - **Pattern:** Moving two examples out of `service.examples.yaml` into a file of their own, a script wrote the trimmed file, then asserted the slice it would copy into the new one; the assertion failed, so the examples were gone from the first file and never written to the second. Git had the original, so nothing was lost, but only because the file was otherwise unmodified.
 - **Correction:** Compute every new text and make every assertion first, then write all the files at the end, in one block with nothing that can fail between the writes. Where a file already has uncommitted changes, copy it to the scratchpad before the script runs.
 - **Context:** Scripted edits that move text between files, in any repository; found 2026-10-14.
-
-### Clippy runs as CI runs it, and is read before the gate starts
-- **Pattern:** Clippy and `scripts/check-all` were started in one background command, clippy without `-D warnings`. Only the gate's verdict was read, so two `needless_borrow` warnings went unseen until the gate failed on them 20 minutes later.
-- **Correction:** Run clippy on its own, with `-- -D warnings` as CI does, and read its output before starting the gate. A warning is an error the gate will find.
-- **Context:** Rust work in this repository, `scripts/check-all`; found 2026-10-14.
 
 ### Changing which error an evaluation returns means reading every caller that branches on it
 - **Pattern:** An int literal past 64 bits (the values audit's L3), then a duration literal past them, were made to answer `NotRun::OutOfRange` where they had answered a value or `NotRun::Unsupported`. `reads::literal_out_of_range` matched only `Unsupported`, so a reader's filter holding such a literal made `query` return an error instead of refusing `malformed_filter`, and a metric read's filter answered `value_in_range`. L3's commit carried it unseen, since no test sent that literal in a filter; the gate caught it only when the duration case met an existing test.
@@ -810,7 +616,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 
 ### Changing a shared sample changes every test that reads it
 - **Pattern:** Closing `reimbursement.yaml`'s claim types to the agent (`taken_by: [human, service]`) passed the sample's own 26 examples and the oracle, then failed a Studio test that asserted a line's `amend` offer depended on no one: the type's `taken_by` now records the taker's kind for every transition of it. The samples are fixtures for tests across the repository, not only for their examples files.
-- **Correction:** Before gating a change to a sample under `docs/design/flow-format/examples/` or `apps/flow-studio/flows/`, grep every test suite for the sample's file name and the types changed, and read what each asserts about them.
+- **Correction:** Before gating a change to a sample under `docs/design/flow-format/examples/`, grep every test suite for the sample's file name and the types changed, and read what each asserts about them.
 - **Context:** The flow format's samples, the Studio's tee tests; found 2026-10-15.
 
 ### Tightening what a request body takes means finding every client that sends it
@@ -818,15 +624,11 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Correction:** Before refusing a key a wire body did not refuse, grep every client that builds that body (the Studio's `flowstudio/`, the scripts, the harness, the guides' examples) for the keys it sends, and widen a fix only where the defect reaches.
 - **Context:** `objectflow-service`'s request decoding, the Flow Studio server; found 2026-10-15.
 
-### "No longer reachable" is a probe's result, not an inference
-- **Pattern:** Closing an audit's runner item, a TODO line said its last case (a derived category read as a pair) was no longer reachable because a later checker fix typed category reads. Nothing had been run; a probe written to check the claim before committing showed the case published and differed on the two backends.
-- **Correction:** Before recording that a defect is unreachable, settled by another fix or moot, run the case: load it, make the request, compare the answers. Write the claim only with the probe's result, and if an unprobed claim was drafted, say so where it is corrected.
-- **Context:** The values audit's R items, the Flow Studio's sandbox and the reference runner; found 2026-10-15.
-
 ### A mutant whose edit did not apply proves nothing, and looks like one that survived
 - **Pattern:** A mutation script's anchor no longer matched after rustfmt reflowed the line; its assertion failed, the file was unchanged, and the test run that followed reported `ok`, which read as a surviving mutant. In the same script an unbalanced parenthesis stopped bash before the last six mutants and before the final restore.
 - **Correction:** Chain each mutant's run on its edit (`mut … && run …`), so an edit that does not apply runs nothing; check the script with `bash -n` first; read the current text of the line to mutate after formatting, not the text as written; and confirm every file matches its backup afterwards.
 - **Context:** Mutation checks over both checkers, the core and the runner; found 2026-10-15.
+- **Also (2026-10-07, 2026-10-12):** write a mutation's pattern from the file as formatted, and match across whitespace (`\s*`) where a formatter may wrap; a pattern that matches nothing is a failed run, never a surviving mutant.
 
 ### Know which component answers before claiming two agree
 - **Pattern:** A differential battery compared "both checkers" by loading each batch on the Studio's two backends. The core-backed backend checks a load with the Python flow checker before forwarding it, and the core's own sandbox load runs no checker, so the "core checker" side was the Python checker again. Three commits and the TODO claimed the two checkers agreed on 10,314 expressions; only a mutant of the Rust checker surviving the battery showed the core's checker had never been asked.
@@ -838,11 +640,6 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Correction:** After adding a case to an existing test, find the function that holds it (by line) and run that name; see the case fail with its fix undone before calling it held. Shape a regression case so the old behaviour exits too, so the test fails rather than hangs.
 - **Context:** `objectflow-service` deployment tests; found 2026-10-16.
 
-### Read the gate's verdict, then commit, in two steps
-- **Pattern:** A command read the gate's tail and committed in one chain, so a run ending `check-all: 2 failed` was committed (`c28866d`) before its verdict was read; the new check had refused a design document's module the gate holds.
-- **Correction:** Never chain `git commit` after reading a gate's output. Read the verdict first; commit in a separate step, only on `every gate passed`. Where a failing commit lands anyway, fix forward with a commit that says so, never rewrite it unasked.
-- **Context:** Every gated commit in this repository; found 2026-10-16.
-
 ### A sentence a checker parses is found by its regex, not its text
 - **Pattern:** Adding a notice to `flow-format.md` §7 changed "reports twenty notices" to "twenty-one". A grep of the scripts for the sentence's words found nothing, but `check-flow-format-doc.py` locates the paragraph with `reports \w+ notices`, which a hyphenated count does not match, so the gate read every notice as unstated (2026-10-16).
 - **Correction:** Before rewording prose a gate holds, grep the checkers for its anchor words one at a time (`notices`, `reports`), not for the phrase, and run that checker alone before the full gate. Where the prose is correct English, widen the pattern rather than bending the prose to it.
@@ -852,21 +649,12 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Pattern:** Before adding the `absent` notice, a scan of the examples and of `check-flow-docs.py`'s modules found one hit and was reported as the corpus's only case. `check-scenarios.py` assembles `metric-scenarios.md`'s versions on its own, and its version 15 held a second, live case, which only the full gate's replay found (2026-10-16).
 - **Correction:** A scan for a new check's hits runs over the examples, the design documents' modules and the scenarios' assembled versions, or says which it covered; a count of hits is stated as a count over those sources, never as "the corpus's".
 - **Context:** ObjectFlow's checkers; the module sources are `docs/design/flow-format/examples/`, `check-flow-docs.py` and `check-scenarios.py`.
-
-### A result goes into a record after the run that measures it
-- **Pattern:** The harness's read-set condition was written into `adversarial-harness.md` and `TODO.md` as passing forty seeds of 300 while that run was still going; it failed, finding D693, and both records had to be corrected (2026-10-16).
-- **Correction:** Write a run's outcome into a document only from its output. Where the documentation is drafted while the run goes, leave the outcome as a marked gap and fill it from the result, never from the expected result.
-- **Context:** Any record of a test or harness run in this repository: `TODO.md`, the design documents' Built sections, `CHANGELOG.md`.
+- **Also (2026-10-14):** before widening a check, read how the engine applies the construct it judges (a loop's limit applies to what its `where` keeps), run it over the scenarios as well as the examples, and read every new finding.
 
 ### A mutant that loops outlives the timeout that ended its cargo
 - **Pattern:** A mutant removing the visited set from ADR-0212's walk over references made the test loop for ever on a reference cycle, as it should. The mutation script ran `cargo test` under Python's `subprocess` timeout, which killed `cargo` and reported the mutant killed, but the test binary `cargo` had started kept running, found ten minutes later still looping.
 - **Correction:** After a mutant run that timed out, list the test binaries still running (`ps -eo pid,etime,cmd | grep objectflow_core-`) and stop each by pid before the next run; or run the test binary under `timeout` itself, which signals the process that loops rather than its parent.
 - **Context:** Mutation testing in ObjectFlow's core, any test that can fail by not ending; 2026-10-17.
-
-### Two backends agreeing says nothing of a shape neither has run
-- **Pattern:** An invariant's scan of a type included the object written, against ADR-0061 decision 1, in the core and the reference runner alike (D696): a no-overlap rule refused every booking. The tee compares the two on every corpus flow, and no corpus flow held an invariant scanning a whole type, every scan following a relationship; the two agreed by sharing the defect, and nothing ran the shape until an application asked about bookings.
-- **Correction:** For each construct the format offers, check that the corpus exercises it, a decided case and a refused one, before taking the backends' agreement as evidence about it; a construct no flow uses is untested in both, however often the tee passes. When a design document gives a construct's canonical example, as `declaration-syntax.md` §3.4 gives the overlap, run that example on both backends.
-- **Context:** ObjectFlow's two backends and their tee; any oracle pair; 2026-10-17.
 
 ### A test's expectation copied from what the code answered encodes its defect
 - **Pattern:** Writing D696's test, I asserted that an overlap's refusal names the room and the booking, because the core answered so, and justified it by a loose reading of `DESIGN.md` §5.5 ("every object a reference in the failing clause evaluates to"). The rule that governs a scan is the next sentence's, an aggregate naming what its `where` selects; the tee test, run against the reference runner, found the core naming what its index narrowing read (D697).
@@ -878,21 +666,10 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Correction:** When a read slows on a database across a socket, count its statements first (`pg_stat_statements`, reset before the read, read after) and compare the database's time with the read's; where the database's is a small part, the cost is round trips, and the fix is fewer statements, a fact held per connection or rows read by many ids at once, not the server's settings.
 - **Context:** ObjectFlow's core on PostgreSQL (ADR-0213), any store written against an embedded database first; 2026-10-17.
 
-### A gate started on unformatted code is a gate wasted
-- **Pattern:** Twice in one day a 45-minute `scripts/check-all` ran on Rust I had edited with scripted replacements and not formatted; its `core` check stops at `cargo fmt --check`, so the run ended with the core's lints and SQLite tests never run, and the gate had to be taken again.
-- **Correction:** Run `cargo fmt` and `cargo clippy --all-targets --all-features -- -D warnings` in `core/` as the last step of every change, before freezing a snapshot or starting the gate; a scripted edit never produces rustfmt's layout.
-- **Context:** ObjectFlow's core, edits made by script; 2026-10-17.
-- **Recurred 2026-10-24**, cutting 0.5.3: the release commit's one-line edit to `deployment.rs`'s fixture list, made by a script after the code's own changes were formatted, pushed the line past rustfmt's width, and the release branch's 35-minute gate ended with the core's lints and SQLite tests never run. The correction holds for every edit, a release commit's included, however small: `cargo fmt` runs after the last edit, not after the last edit of code.
-
 ### A snapshot made with git diff leaves new files out
 - **Pattern:** To gate a change on a worktree while working on, I froze it with `git diff HEAD > patch` and applied that; `git diff` shows no untracked file, so a new ADR was missing from the snapshot, and `check-corpus` reported every reference to it as broken. Committing the same patch with `git apply --cached` would have left the ADR out of the commit too.
 - **Correction:** Mark new files first (`git add -N <file>`, or `git add -A` and `git diff --cached`), or list `git status --short | grep '^??'` before freezing a snapshot, and check the worktree holds them.
 - **Context:** ObjectFlow's gates on a frozen worktree, any patch-based snapshot; 2026-10-18.
-
-### A replacement anchored mid-line splits the line it anchors in
-- **Pattern:** To add a note after an author's decision in `TODO.md`, I replaced a sentence in the middle of its line with the sentence, a newline and the note; the rest of the decision's line went to the end of the note, and the gate passed, since no check reads a TODO line's sense. It was found only when staging the note alone for its commit.
-- **Correction:** Anchor a scripted insertion of a line on a whole line (its end included), never on a phrase inside one, and after any scripted edit to prose run `git diff` and read every changed line whole, as the rules on editing documents say.
-- **Context:** ObjectFlow's TODO.md and documents edited by script; 2026-10-18.
 
 ### The release job's tests run as no gate ran them
 - **Pattern:** `release.yml` runs `cargo test --release --locked` on its own runner; every gate ran the tests as a debug build. The first tag, v0.3.0, found a test whose precondition was a duration, a submit of 600 types taking over 500 ms, which the optimised build on the runner finished in 465 ms, so the release published nothing and its tag had to be moved.
@@ -903,23 +680,13 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Recurred 2026-10-19, past the correction.** v0.4.0's release job failed `a_held_writer_is_seen_in_health_and_metrics`, which slept 600 ms and looked once for an approval of 600 types still holding the writer; the runner's optimised build had finished it. The release job's command had passed here, 428 tests, since this machine is slower than the runner: running it locally clears no test whose precondition is a duration, only a faster machine would. The test now watches the approval while it runs and sizes it up, and a sweep of the deployment tests' sleeps found no other waiting on work it does not control. Its cap, copied from 0.3.0's fix, was unreachable, 16,200 types being 5.2 MB past a body's 2 MB; a check that the cap is reached is part of the fix, here a mutant run to it. Correction added: when a timing test fails once, sweep for its pattern rather than fixing the one instance.
 - **Recurred 2026-12-09, at 0.34.0's gate,** the first run whole on the machine ADR-0297 moved the gates to: `a_read_past_its_deadline_is_stopped`, written before this lesson and left as it was by both sweeps, needed its filter over 150 notes to outlast `--read-timeout 1 s`, and the optimised build here answered it in 0.95 s, every run alone. Its twin `a_submits_dry_run_past_the_deadline_is_answered_not_locked` passed with 0.4 s to spare. A test that work is stopped at a deadline has a timing precondition too: the work must outlast the deadline, and a faster machine shortens it. Such a test sizes its work until the deadline stops it, awaits each answer for a bounded time so a deadline never read fails it rather than holding it, and is among the tests the release gate runs alone.
 
-### Test helpers that make resources by name share one namespace
-- **Pattern:** A PostgreSQL test I named `stopping`, as its SQLite twin was named, failed the twin: `served_on_postgresql` calls `fresh_store(name)` for its password file, which removed and remade the directory holding the twin's store under its running service, answered `store_replaced`. Two older PostgreSQL tests, `stalled` and `beside`, shared names with SQLite tests the same way, a flake waiting for the two to overlap.
-- **Correction:** A helper that makes a named resource on another helper's behalf gives it a prefix of its own (`pg-<name>`), so no test's choice of name can reach another's; and when a test meets "replaced" or "missing" for its own files, look for a sibling sharing the name before suspecting the code.
-- **Context:** ObjectFlow's deployment tests, any test suite run in parallel with per-test directories; 2026-10-18.
-- **Recurred the same day,** past the helper: two PostgreSQL tests made their password file's directory with `fresh_store("replaced")` and `fresh_store("restored")` themselves, the names of two tests on a file, and two gates failed one of them under load. A rule each test must remember is now a test: `every_tests_directory_is_its_own` reads the file and fails on a name made twice.
-
 ### A sample added to a corpus meets the tests that count it
 - **Pattern:** Adding `bookings.yaml` to the examples, I ran the tests that read the samples (the checker's oracle, the harness, the publish of every sample, the studio's replays) and the gate still failed at its first step: `load_like_python` asserted "the design's eleven modules", and the studio's `test_every_examples_file_is_replayed` ten examples files; neither reads the new sample, both count the corpus.
 - **Correction:** Before gating an addition to a corpus, search for its count as well as its name, the number and the word (`== 11`, `eleven`, `len(FILES)`), and run the whole workspace's tests, not those that name the corpus.
 - **Context:** ObjectFlow's examples directory, any test pinned to the size of a fixture set; 2026-10-18.
 
 ### A gate's FAILED line is not its end
-- **Pattern:** A gate failed at its first step, and I took the `FAILED` line in its log for the run's end, fixed the cause and started a second run in the same worktree; `check-all` runs every step after a failure, so the first run went on beside the second for half an hour. Then, finding the second run's `check-corpus` failing, I edited the snapshots' `TODO.md` and `DESIGN.md` while both gates still ran, breaking the rule that no gated file is edited during a gate run.
-- **Correction:** A gate run ends when its process exits: wait on that (its task's notification, or an exit file the command writes last), never on a line of its log; stop a run before starting another in its worktree; and once a gate has found what to fix, stop it, fix the snapshot, and gate it again from the start.
-- **Context:** ObjectFlow's gates on frozen worktrees, `scripts/check-all`; 2026-10-18. Both runs were discarded and the snapshots gated again.
-- **Recurred twice more the same day, the lesson in hand.** Restarting three gates on reading their `FAILED` lines, I started each again while the run before still went on in its worktree, and the logs, truncated under a writer still at its offset, began with NUL bytes and lost the failure's name. Knowing the rule did not stop it, so it is now a tool's: each gate starts through a script that takes a lock on its worktree (`flock -n`) for the whole run and refuses a second, and writes its exit file only as the run ends.
-- **And once more,** the lock in place: I copied a fix into two snapshots whose runs I took for ended, testing with a process pattern that never matched, since a gate runs `scripts/check-all` by a relative path. The script now also hashes every file of the snapshot as its gate starts and again as it ends, and reports a run whose files changed as that, never as passed; it first made them read-only, which failed five tests that copy a fixture store out of the tree and found the copy unwritable. A run's state is read from its lock (`flock -n` on `.gate.lock`), not from the process list.
+- **Now a rule:** `CLAUDE.md`, *Gates*: a gate ends at its exit status, not its first FAILED line, since `scripts/check-all` runs every gate to its end; stop a run before starting another, and edit nothing while it runs.
 
 ### A snapshot staged by its files' contents loses their modes
 - **Pattern:** To commit exactly a gated snapshot, I staged each of its files with `git hash-object` and `git update-index --cacheinfo 100644,...`; `scripts/check-all`, executable, was committed `100644`, which CI, running it by its path, would have refused. Caught before the push by `git status` showing the mode as changed, and the commit amended.
@@ -966,9 +733,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Context:** Any document rewrite in a repository whose decisions are tracked in `TODO.md` and ADRs; the README especially, which many items touch.
 
 ### A test that keeps its directory when it passes leaks one per run
-- **Pattern:** The deployment tests make each store in `/tmp/objectflow-<test>-<pid>`, and most keep it when they pass, for a failure's files to be read. Every run of the suite, each gate's two among them, left about seventy more: 20,181 directories and 23 GB by 2026-10-21, with the debug build at 120 GiB and the session's scratch at 69 GB, `/home` at 82%, before the author asked that the disk not be filled.
-- **Correction:** A helper that makes a test's directory removes the same test's directories whose process is gone (`fresh_store`'s `sweep_stale`, by `/proc`, a live run's kept), so one per test remains. Clean scratch builds, measurement stores and their databases once their results are recorded, and look at `du -sh core/target` at the end of a release.
-- **Context:** Rust integration tests writing outside `target/`; any long session of gates, profiles and releases on a shared machine.
+- **Now a test:** `fresh_store` sweeps dead runs' test directories (`sweep_stale` in `deployment.rs`, tested by `a_stale_tests_directory_is_swept`).
 
 ### A filter's cost measured where its matches are dense says nothing of its worst case
 - **Pattern:** Measuring whether a filter on a derived attribute needs an index, the first filter tried, `over_policy_lines > 0`, matched a third of the six-year store's claims and read its first page in 26 ms, which would have closed the item. A page stops at its fiftieth match, so a dense filter reads a few hundred objects; the same derivation matching none, `over_policy_lines > 2`, read the type whole for one page, 3.7 s.
@@ -985,11 +750,6 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Pattern:** On 2026-10-24, building ADR-0229, a planted defect that carried a moved object's old admissions survived every test, and looked equivalent: the test's target had no invariant of the old one's name, so the faulty rule gave the same answer. Given a target invariant of that name, the test failed with no defect planted: the install admitted the target's violation and then discharged it on the same event, leaving a violation nobody admitted.
 - **Correction:** Before judging a surviving planted defect equivalent, write the case in which it would change the outcome, and run that case on the code as it stands.
 - **Context:** Planted defects against any rule of the engine; the core's publish tests (`publish.rs`).
-
-### A new place a personal value is copied to needs every erasure rule
-- **Pattern:** ADR-0209 added `wrote` to each event on 2026-10-16. The erasure nulled it by the installed version's personal attributes alone, so an attribute a later version dropped or retyped kept its value in the event that set it, though the erasure cleared the same event's inputs, which it already judged under the version that wrote them. A probe of the dropped case found it on 2026-10-24.
-- **Correction:** When the record gains a place a value is copied to, test its erasure under a version that unmarked, dropped and retyped the attribute, as the inputs' tests do.
-- **Context:** The core's erasure (`request.rs`), event payloads and the interval index.
 
 ### A decision that ends an invariant needs every reader of it re-checked
 - **Pattern:** ADR-0229 let an object change its type, and a move reach a type another module declared. Four sites still read as if neither could happen, each found after the feature was built and passed its tests: the move's rules judged against the moving module's own previous text; the erasure's walks reading each step under the object's type now; the install judging what a target newly marks personal against the old version's type of the target's name; and the referent check run only for objects that moved, so a mapping's own references went unchecked. The 0.6.0 review and the walk's probe found them on 2026-10-25, each reproduced before its fix.
@@ -1037,9 +797,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Context:** ObjectFlow's one-off measurement scripts on the development machine, which do not sample. `load.py`, `idle.py` and `throughput.py` sample their runs, and the two gates refuse to decide a shared one (ADR-0235, ADR-0236).
 
 ### A push is gated by the full gate, whatever its diff touches
-- **Pattern:** On 2026-11-01 the commit recording 0.10.0's gates, `5391c2a`, changed `TODO.md` and one sentence of `docs/guides/operate.md`. I ran `check-corpus` and `check-guides`, the two checks I took to read those files, and pushed it as the release's commit. `scripts/check-all` runs six checks that read markdown, `check-traceability` and `check-flow-docs` among them, so the push went out on a partial gate. `check.yml` ran the full gate on `main` and passed before the tag, so nothing was published ungated.
-- **Correction:** Before any push, run `scripts/check-all` on both backends on the tree pushed, a docs-only commit included. Choosing checks by which files they seem to read is a partial gate.
-- **Context:** ObjectFlow's pushes, a release's record commits above all (TODO, *F. The release gate*).
+- **Now a rule:** `CLAUDE.md`, *Gates*: every push runs the whole gate on both backends first, a docs-only push included.
 
 ### A quotation of Markdown source brings its links into the page
 - **Pattern:** A research note quoted a source written in Markdown as written, its links included: a Microsoft Graph page for #55's research, and Jira's OpenAPI descriptions, a link to the anchor `#pagination`, for #57's. Each link became the note's own, and `check-corpus` failed on anchors the note does not have, the second time only in the full gate. A code span did not help: the check reads a link's syntax anywhere on a line.
@@ -1061,11 +819,6 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Correction:** After a probe that makes more than a few hundred tables in a sandbox, count the `sandbox_%` schemas left on the check database, and drop each large one that way before running the suite. A store test failing `53200` as its sandbox opens points at such an orphan, not at the test.
 - **Context:** ObjectFlow's PostgreSQL sandboxes (`db.rs`, `drop_orphaned_sandboxes`) on `scripts/setup/postgres-check-db`.
 
-### A directory staged whole takes in the file that is never committed
-- **Pattern:** On 2026-11-04, the commit for #58 staged `docs/design` as a directory, with `git add`, and took in the untracked `docs/design/jira-flows.html`, which is never committed. It was seen in the commit's file list before any push, and the commit was amended at the author's word.
-- **Correction:** Stage each changed file by name, from `git status --short`, and never a directory that holds `docs/design/jira-flows.html`. Read the commit's file list, `git show --stat`, before pushing it.
-- **Context:** this repository's working tree, where `docs/design/jira-flows.html` stays untracked.
-
 ### A wider variant on a type a deep recursion returns overflows the test thread first
 - **Pattern:** On 2026-11-04 `Ty::Record(String, Obj)` was added to the checker's `Ty`, which `Typing::of` returns through every frame of its recursion over an expression. The enum grew from about 32 bytes to 56, and the checker oracle's test thread, with Rust's default 2 MiB stack, overflowed on a plant the service's threads checked without trouble. With `RUST_MIN_STACK` raised the same run passed, so it was depth, not a loop.
 - **Correction:** Box a large payload on a type a deep recursion holds in each frame, `Record(Box<(String, Obj)>)`, so the type stays as small as its other variants. A stack overflow that a larger `RUST_MIN_STACK` cures is a frame grown, to be found in the types the recursion returns and holds, and in the locals of its match's arms. On 2026-11-14, building #96, `add_months`'s typing written inline in `of()`, two typed arguments and two messages, overflowed the oracle again; moved to an `#[inline(never)]` method, `months_moved`, it passed. Type a new function in a method of its own, and run `tests/checker_oracle.rs` after any change to `of()`. On 2026-11-15, building #97, one more arm calling such a method, for `whole` and `is_whole`, overflowed it again, and passed with `RUST_MIN_STACK` at 4 MiB; typing `length`, `trim`, `add_months`, `whole` and `is_whole` in one method, `typed_function`, through a single arm of `of()`, passed on the default stack. Add a function to that method, never an arm of its own. On 2026-11-18, teaching the typer an object's rows, `intervals(m)`'s rows built with `format!` in `of()` and a row's member read there overflowed it again; moved to `spans_of` and `Typing::row_member`, it passed. On 2026-11-21, building #102, two `format!` branches added to `check/names.rs`'s `name_errors`, which recurses no deeper itself, overflowed it again on the default stack and passed with `RUST_MIN_STACK` raised; moved to `#[inline(never)]` helpers, `untaken_read` and `unbounded_limit`, it passed. A large frame above the recursion takes its headroom as surely as one inside it. On 2026-12-03, building ADR-0295, a follow's where typed inline in `expression_type_errors`, a `format!` and a `serde_json::Map` per clause, overflowed it again; moved to the `#[inline(never)]` `follow_where_types`, it passed.
@@ -1075,6 +828,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Pattern:** On 2026-11-12, planting defects for #85, the runner judged a mutant caught where any output line held " failed". cargo's summary of a passing run reads "1 passed; 0 failed", so a mutant of the core model's `taken_by` generator was reported caught while the test it ran passed. Its test had no actor of the one kind a member hid, so no assertion reached the defect.
 - **Correction:** Judge a mutant caught on a failure count above zero (`[1-9]\d* failed`), cargo's "test result: FAILED", or the plant runner's own "NOT", and print the line that decided it. Count a non-zero exit with none of these as caught too, naming its last line: a plant that raises prints no "NOT", and a runner reading text alone reported #89's C6 survived where its plant had raised. Read each caught mutant's deciding line before counting it. A test of a hidden name needs the case the name hides: here, an actor of the hidden kind. Run the clean check first and plant nothing unless it passes: on 2026-11-18 the oracle overflowed its stack on the clean change, the run went on, and five core mutants were counted caught on that same overflow. A stack overflow or a build error is no result, never a catch.
 - **Context:** Planted-defect runs over cargo, pytest and `check-flows.py`'s plants in this repository.
+- **Also (2026-10-06):** a mutant that does not build tests nothing, though its run reads as caught ("2 failed, 5 errors in 0.52s"). Build the mutant first, and read the assertion line it fails; a run far faster than the passing one is the sign.
 
 ### A function inserted by anchoring on another's signature takes that function's doc comment and attributes
 - **Pattern:** On 2026-11-12, building #89, a script inserted `history_pair_errors` directly before the text `pub fn migration_pair_errors(`. The doc comment and `#[allow(clippy::too_many_arguments)]` above that signature then sat above the new function, and clippy refused the old one for its eight arguments. A doc comment moved so raises no warning at all.
@@ -1103,7 +857,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Context:** Every comment and doc comment in the repository.
 
 ### The release scripts stop the check database when they finish
-- **Pattern:** On 2026-11-24, the full gate before 0.32.1's release record was pushed ran right after `scripts/release/verify`. Verify stops `objectflow-check-db` as it ends (`scripts/release/verify:64`), as the release gate does (`scripts/release/gate:123`), and stopping removes the container. The gate's PostgreSQL lane failed 373 tests in 47 s against no database.
+- **Pattern:** On 2026-11-24, the full gate before 0.32.1's release record was pushed ran right after `scripts/release/verify`. Verify stops `objectflow-check-db` as it ends (`scripts/release/verify:64`), as the release gate does (`scripts/release/gate:138`), and stopping removes the container. The gate's PostgreSQL lane failed 373 tests in 47 s against no database.
 - **Correction:** After `scripts/release/gate` or `scripts/release/verify`, run `scripts/setup/postgres-check-db` before the next `scripts/check-all`. Read a PostgreSQL lane that fails hundreds of tests in seconds as a missing database first.
 - **Context:** ObjectFlow's release procedure, `core/README.md`'s *Releases*.
 
@@ -1157,6 +911,7 @@ Operational lessons from working on this project. See [`adr/`](adr/) for design 
 - **Pattern:** D745 to D752's tests each read the place its fix wrote: the row, the event, the attribute renamed. A search of every column for the erased value, after each thing a version can do, then found D753 to D758 on 2026-12-11: index rows, kept columns, set tables and a correction's record still held it. Probing what a version adds, by comparing a dry run's rules with the installed store, found D761 and D762 the same day. A mutation run of each fix's lines found cases no test held.
 - **Correction:** Test an erasure by searching every column of the store for the value (the `stored` helper in `publish.rs`'s tests), after each version change: drop, retype, rename, move, correct, add again. Judge a publish's rules over what the installed store then holds, not over the simulation. Before calling a fix held, break each of its lines in turn and see a test fail.
 - **Context:** The core's erasure and a publish's redaction (`request.rs`, `store.rs`), and the reference runner's twins.
+- **Also (2026-10-24):** when the record gains a place a value is copied to, such as ADR-0209's `wrote`, test its erasure under a version that unmarked, dropped and retyped the attribute.
 
 ### What a part of a request broke, judged by what a rule reads
 - **Pattern:** An erasure admitted a failing rule because the rule read what the erasure took. A rule that read the erased person and that the erasure's own effect broke was admitted too, an ungated write (F2). D759 widened what counts as read, and so widened the bypass (D765).
