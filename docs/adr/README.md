@@ -176,7 +176,7 @@
 | [0172](0172-the-internal-form-stays-as-the-reference-checkers-path.md) | The internal form stays as the reference checker's path | Decided by the author |
 | [0173](0173-the-procurement-reviews-questions-decided.md) | The procurement review's questions, decided | Decided by the author |
 | [0174](0174-a-deployments-service-its-first-slice.md) | A deployment's service, its first slice | Accepted (ADR-0182); decision 7 replaced by ADR-0175 — superseded in part by ADR-0213 |
-| [0175](0175-the-evaluators-http-transport.md) | The evaluators' HTTP transport | Accepted (ADR-0182) |
+| [0175](0175-the-evaluators-http-transport.md) | The evaluators' HTTP transport | Accepted (ADR-0182) — superseded in part by ADR-0302 |
 | [0176](0176-the-second-procurement-reviews-questions-decided.md) | The second procurement review's questions, decided | Decided by the author |
 | [0177](0177-an-engine-releases-upgrade-as-built.md) | An engine release's upgrade, as built | Accepted (ADR-0182) |
 | [0178](0178-more-than-one-request-at-a-time.md) | More than one request at a time | Accepted (ADR-0182) |
@@ -213,7 +213,7 @@
 | [0210](0210-five-questions-decided-as-recommended.md) | Five questions decided as recommended | Decided by the author — later refined by ADR-0234 |
 | [0211](0211-seven-questions-decided-as-recommended.md) | Seven questions decided as recommended | Decided by the author — later refined by ADR-0212 |
 | [0212](0212-a-dry-runs-class-says-what-excluding-it-uncovers.md) | A dry run's class says what excluding it uncovers | Decided by the author |
-| [0213](0213-postgresql-in-1-0-0.md) | PostgreSQL in 1.0.0 | Decided by the author (decisions 1 and 8), and as recommended at the author's direction (2 to 7) — the release 0.3.0 since ADR-0214 |
+| [0213](0213-postgresql-in-1-0-0.md) | PostgreSQL in 1.0.0 | Decided by the author (decisions 1 and 8), and as recommended at the author's direction (2 to 7) — the release 0.3.0 since ADR-0214; its TLS provider aws-lc-rs since ADR-0302 |
 | [0214](0214-a-release-before-1-0-0.md) | A release before 1.0.0, 0.3.0 | Decided by the author (decision 1), and as recommended at the author's direction (2 to 5) |
 | [0215](0215-a-reads-deadline-bounded-at-postgresqls-client.md) | A read's deadline bounded at PostgreSQL's client | Decided by the author |
 | [0216](0216-a-member-added-after-format-1-yields-to-a-types-own.md) | A member added after format 1 yields to a type's own | Decided under the author's direction |
@@ -302,4 +302,5 @@
 | [0299](0299-what-the-third-cold-reading-left-open-answered.md) | What the third cold reading left open, answered | Decisions 1–4 and 6 decided under the author's direction; decision 5 decided by the author |
 | [0300](0300-an-erasure-judges-a-proposal-by-the-versions-that-applied-to-it.md) | An erasure judges a proposal by the versions that applied to it | Decided under the author's direction |
 | [0301](0301-a-followers-refusal-names-the-follower.md) | A follower's refusal names the follower | Decided by the author |
+| [0302](0302-the-cores-tls-on-aws-lc-rs.md) | The core's TLS on aws-lc-rs | Decided by the author |
 | [0183](0183-production-readiness-the-authors-four-decisions-and-the-services-hardening.md) | Production readiness: the author's four decisions, and the service's hardening | Decisions 1–4 decided by the author; 5–10 built under them; SIGTERM's dependency put to the author |

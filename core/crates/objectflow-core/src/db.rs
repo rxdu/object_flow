@@ -1915,15 +1915,16 @@ fn catalog_mark() -> String {
     format!("objectflow catalog {h:016x}")
 }
 
-/// TLS for a PostgreSQL connection, through rustls on ring with the
+/// TLS for a PostgreSQL connection, through rustls on aws-lc-rs with the
 /// platform's trust store, as the evaluator client has it; used where the
 /// connection string's `sslmode` asks for it, `prefer` by default
-/// (ADR-0213 decision 3). A certificate is always verified, host and chain.
+/// (ADR-0213 decision 3, ADR-0302). A certificate is always verified, host
+/// and chain.
 fn tls() -> Result<tokio_postgres_rustls::MakeRustlsConnect> {
     use rustls_platform_verifier::BuilderVerifierExt;
     let fault = |e: rustls::Error| Error(Fault::Unsupported(format!("TLS: {e}")));
     let config = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
-        rustls::crypto::ring::default_provider(),
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .map_err(fault)?

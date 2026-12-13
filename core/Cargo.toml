@@ -23,10 +23,10 @@ tokio-postgres = "0.7.18"
 # the buffer a value is written into for PostgreSQL, already resolved through
 # tokio-postgres
 bytes = "1.12.1"
-# a PostgreSQL store reached over TLS through rustls, on ring as ureq has it,
-# with the platform's trust store (ADR-0213 decision 3)
+# a PostgreSQL store reached over TLS through rustls, on aws-lc-rs as ureq
+# has it, with the platform's trust store (ADR-0213 decision 3, ADR-0302)
 tokio-postgres-rustls = "0.14.0"
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 rustls-platform-verifier = "0.7.1"
 serde = "1.0.229"
 serde_json = { version = "1.0.151", features = ["preserve_order"] }
@@ -41,8 +41,9 @@ tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "net", "s
 hyper = { version = "1.11.1", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["tokio", "server", "service"] }
 # a deployment's evaluators asked over HTTP, with rustls and the platform's
-# trust store (ADR-0175 decision 1)
-ureq = { version = "3.4.2", default-features = false, features = ["rustls", "platform-verifier"] }
+# trust store (ADR-0175 decision 1); its rustls on aws-lc-rs from 3.6.0
+# (ADR-0302)
+ureq = { version = "3.6.0", default-features = false, features = ["rustls", "platform-verifier"] }
 # malloc_trim, which gives back what glibc keeps of the memory a publish or
 # a long read freed, and statvfs, which reads the free space /health reports:
 # already resolved through tokio (ADR-0187 decision 2, ADR-0188 decision 3)
