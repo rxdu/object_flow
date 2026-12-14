@@ -2,11 +2,14 @@
 
 What each release of ObjectFlow's engine changed, for whoever runs it or builds on it. Releases follow semantic versioning (ADR-0180 decision 6), and from 1.0.0 the wire `/v1`, flow format 1 and the store's upgrade are held to ADR-0180's promise; a change that may refuse what an earlier release accepted is listed under its own heading. Each release is tagged `v<version>`, its service built from the tag with a SHA-256 checksum (`.github/workflows/release.yml`), from 0.3.0 on; 0.1.0 and 0.2.0 were never tagged.
 
-## Unreleased
+## 0.35.1, 2026-12-14
+
+A release before 1.0.0, as 0.35.0 was (ADR-0214), and a patch. It moves the service's TLS from *ring* to aws-lc-rs, with rustls 0.23.49 and ureq 3.6.0 (ADR-0302). It refuses nothing 0.35.0 accepted. It changes neither the store's own tables nor its built-ins, so its step from 0.35.0 records the release alone.
 
 ### Changed
 
 - The service's TLS, to a PostgreSQL store and to an evaluator's `https://` endpoint, runs on aws-lc-rs in place of *ring*, which rustls 0.23.48 deprecated (ADR-0302). Each connection offers the hybrid post-quantum key exchange X25519MLKEM768 first, and a server without it negotiates a classical group as before. Certificates are verified as before, against the machine's trust store. The service's binary is about 2.2 MB larger.
+- An evaluator's calls go through ureq 3.6.0, whose changelog says it holds a connection to its deadline during a proxy's `CONNECT` and while falling back from one address to the next (#132).
 
 ## 0.35.0, 2026-12-11
 

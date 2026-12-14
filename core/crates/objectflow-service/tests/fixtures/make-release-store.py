@@ -64,8 +64,10 @@ as 0.32.1 shipped them, those under release-0.32.2/ by the service published as 
 checked against its SHA-256, from the modules as 0.32.2 shipped them, those under release-0.33.0/ by the service
 published as v0.33.0, built at 59ba260 and checked against its SHA-256, from the modules as 0.33.0 shipped them,
 those under release-0.33.1/ by the service published as v0.33.1, built at 28e1776 and checked against its SHA-256, from
-the modules as 0.33.1 shipped them, and those under release-0.34.0/ by the service published as v0.34.0, built at
-0e9c8dd and checked against its SHA-256, from the modules as 0.34.0 shipped them.
+the modules as 0.33.1 shipped them, those under release-0.34.0/ by the service published as v0.34.0, built at
+0e9c8dd and checked against its SHA-256, from the modules as 0.34.0 shipped them, and those under release-0.35.0/
+by the service published as v0.35.0, built at f405747 and checked against its SHA-256, from the modules as 0.35.0
+shipped them.
 """
 import json
 import pathlib
