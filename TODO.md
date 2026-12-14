@@ -1134,9 +1134,33 @@ Filed on GitHub on 2026-10-18 by the operations platform's developer, each repro
     >
     > The fix is in 0.34.0.
 - [~] **#141, diagnostics: a refusal's subject is one undocumented string, a final state has a longest wait, and refusal counts cannot be windowed by now** *(addressed 2026-12-14 at the author's word, "address the two open issues"; decided by [ADR-0303](docs/adr/0303-diagnostics-name-their-parts-and-the-standard-metrics-are-windowed.md), a confident recommendation accepted under the author's direction of 2026-09-28)*, filed 2026-12-12 at 0.33.1. *Reproduced 2026-12-14* on the published 0.35.1, on a ticket sample naming nothing of the reporter's: `top_refusal` answered `"small, self_serviceable, human"` and `"unknown_transition, self_serviceable, human"`, naming no transition; `longest_wait` listed the final `DONE` at 10 days where `time_in_state` answered `null`; `metric` of `Ticket.refusals` with `over` was refused `no_window`, and with `a.day >= date(now) - 30 days` `malformed_filter`. *Built 2026-12-14* for the next release: each diagnostic's `dimensions`, the attempt kinds grouped by them, `longest_wait` by `.duration`, and `window on` for each standard metric whose rows carry a time (ADR-0303), with D766 and D767, found reproducing it (`docs/design/defects.md`); `CHANGELOG.md` lists the rows that change.
-  - [ ] **The reply on #141**, drafted once built, for the author to approve; posted once a release carries it.
+  - [ ] **The reply on #141**, drafted 2026-12-15 for the author to approve; to be posted once a release carries it:
+    > Thanks for the report. Reproduced on 0.35.1 with a ticket sample of our own. `top_refusal` answered subjects such as `"small, self_serviceable, human"`, naming no transition. `longest_wait` listed the final `DONE`, where `time_in_state` answered `null`. And `Ticket.refusals` was refused `no_window` with `over`, and `malformed_filter` with `a.day >= date(now) - 30 days`.
+    >
+    > All three are addressed as you first asked (ADR-0303):
+    >
+    > 1. Each diagnostic now carries `dimensions`, its subject's parts by name, as a metric row's are, each named as the standard metrics name it. `top_refusal` has `transition`, `verdict`, `clause`, `remedy` and `actor_kind`, and `would_be_refusal` and `top_flag` the same without `verdict`. A part with no value is `null`, such as the clause of an `invalid_input`. ADR-0303 decision 1 lists every kind's names. `subject` stays, for display only.
+    > 2. `longest_wait` measures each interval as `time_in_state` does. A final state, whose interval never closes, is listed with a `null` measure after every measured state, as `time_in_state` answers it.
+    > 3. Every standard metric whose rows carry a time now windows on it, so `over` reads it over a window ending now. `refusals` and `flags_raised` window on `a.day`, and `transition_counts` on `t.occurred_at`; `declaration-syntax.md` §6.11 lists each one's. A metric's filter may also call functions now, so `a.day >= date(now) - 30 days` is taken. The metrics over what is open now, such as `work_in_progress`, take no window.
+    >
+    > Two changes alter what 0.35.1 answered. The attempt kinds are now grouped by every part above, so one clause refusing two transitions is two rows. And a guard reading a standard metric is now checked as one reading a declared metric is: `over last` on one that takes no window, or a dimension it lacks, is refused at publish.
+    >
+    > The fix is in 0.36.0.
 - [~] **#142, the coverage notice names no rule an example never sees act** *(addressed 2026-12-14 at the author's word, "address the two open issues"; decided by [ADR-0304](docs/adr/0304-a-notice-names-each-rule-no-example-sees-act.md), a confident recommendation accepted under the author's direction of 2026-09-28)*, filed 2026-12-12 at 0.33.1. *Read 2026-12-14* at `a93bf5de`: `coverage` names transitions only (`check/examples.rs`, `coverage_notices`). A draft of the notice in `check-flows.py`, run over the repository's twelve examples files before the decision was fixed, named 44 rules in ten of them, after leaving out `taken_by`'s invariants, which were 32 of `reimbursement`'s 46. *Built 2026-12-14* for the next release: the notice `rule_coverage` in both checkers, held by the flow checker's plants and the core's oracle, and described in `flow-format.md` §11.5.
-  - [ ] **The reply on #142**, drafted once built, for the author to approve; posted once a release carries it.
+  - [ ] **The reply on #142**, drafted 2026-12-15 for the author to approve; to be posted once a release carries it:
+    > Thanks for the report. Read at `a93bf5de`: `coverage` names transitions only. A draft of the notice you asked for named 44 rules over the repository's own twelve examples files, in ten of them.
+    >
+    > Addressed with a notice of its own, `rule_coverage`, one for each rule, so a rule can be kept with why it stands (ADR-0304). It names each `deny` guard, `warn` guard and invariant of the examined module's types that no example in its examples file expects to act:
+    >
+    > - a `deny` guard, where no example expects `unsatisfied` naming it on a request of its transition, or `call_refused` naming `<Type>.<condition>` where its request reaches that transition;
+    > - a `warn` guard, where none expects it in `warned`;
+    > - an invariant, where none expects `invariant_violated` or `call_refused` naming it.
+    >
+    > A guard is a rule of each transition it guards, so one guarding two transitions must be seen to act on each. The notice leaves out `audit` guards, generated guards, and the invariants that `taken_by` and `not_blank` generate. It reads what the examples name and runs nothing, and like `coverage` it is reported, never required.
+    >
+    > Restated on a sample of our own: a box's `seal` is guarded `filled: deny`, and a crate's `ship` calls it. An example of `seal` expecting `unsatisfied` naming `filled`, or one of `ship` expecting `call_refused` naming `Box.filled`, sees the guard act. With neither, the notice names it.
+    >
+    > The fix is in 0.36.0.
   - [ ] **The samples' rules no example sees act**, 44 of them by `rule_coverage`: an example for each, or a word in the examples file on why it stands. Not required (ADR-0131 decision 5); to do when the samples next change.
 
 ## The guides
