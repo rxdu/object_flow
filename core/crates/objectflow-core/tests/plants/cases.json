@@ -66622,6 +66622,25 @@
   "files": [
    [
     "plant.yaml",
+    "b93d9115485e0dda"
+   ]
+  ],
+  "previous": {},
+  "findings": [],
+  "analysed": {
+   "Job": [
+    0,
+    1
+   ]
+  },
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "syntax_plants",
+  "files": [
+   [
+    "plant.yaml",
     "f774f8447984564e"
    ]
   ],
@@ -67394,6 +67413,94 @@
     "fatal",
     "check 56",
     "Job.finish binds 'colour', not a dimension of metric finished"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "syntax_plants: a guard reading a standard metric no type has",
+  "files": [
+   [
+    "plant.yaml",
+    "c35dc47d8eac72c8"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "plant.yaml",
+    19,
+    "fatal",
+    "check 19",
+    "Job.finish reads undeclared metric Job.nosuch"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "syntax_plants: a guard reading an assignment metric over a reference that is no assignee",
+  "files": [
+   [
+    "plant.yaml",
+    "113d4d17282b0158"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "plant.yaml",
+    19,
+    "fatal",
+    "check 19",
+    "Job.finish reads undeclared metric Job.open_work.title"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "syntax_plants: a guard binding what is no dimension of a standard metric",
+  "files": [
+   [
+    "plant.yaml",
+    "354b9016daf20fcc"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "plant.yaml",
+    19,
+    "fatal",
+    "check 56",
+    "Job.finish binds 'colour', not a dimension of metric Job.refusals"
+   ]
+  ],
+  "analysed": {},
+  "forms": {},
+  "could_violate": {}
+ },
+ {
+  "label": "syntax_plants: over last on a standard metric counting what is open now",
+  "files": [
+   [
+    "plant.yaml",
+    "3bec8534e3c512e6"
+   ]
+  ],
+  "previous": {},
+  "findings": [
+   [
+    "plant.yaml",
+    19,
+    "fatal",
+    "check 56",
+    "Job.finish: 'over last' on metric Job.work_in_progress, which declares no 'window on', nor combines inputs that each do"
    ]
   ],
   "analysed": {},

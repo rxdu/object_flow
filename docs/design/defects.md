@@ -777,6 +777,8 @@ Findings from every review of this design. It began as the implementation-readin
 | [D763](#d763) | A member tracked again opens no interval | Resolved |
 | [D764](#d764) | The core does not time the stored end of a one-to-one relationship | Open |
 | [D765](#d765) | An erasure admits a rule its own effect breaks | Resolved |
+| [D766](#d766) | A metric's filter refuses every function call | Resolved |
+| [D767](#d767) | The checkers check no guard's reference to a standard metric | Resolved |
 ---
 
 ## Severity 1: breaks the model or a running system
@@ -4898,3 +4900,14 @@ Brought to the author the day it was found, with a recommendation (`TODO.md`, un
 **An erasure admits a rule its own effect breaks.** An erasure admits each invariant it leaves violated (`DESIGN.md` §8), and refuses one the request's other writes break (F2). The core admitted a failing rule that named an erased attribute or a reference to the erased object, whatever broke it, and the runner's code did alike. An erasure whose effect gives its group the label "gone" was taken against the group's rule `label != "gone" and (owner is null or owner.name is null or owner.name is not null)`, and the rule admitted. 0.34.0 holds it: its published binary took that erasure. D759's fix widened it to a rule reading what was erased through any path. Found 2026-12-11 by an automated security review of D759's fix. Reproduced on the published 0.34.0, and in both engines at D759's fix.
 
 **Resolved** 2026-12-11: each engine records what its erasures take, a value, a set's elements or an interval's value. It judges each failing rule again with that put back where nothing has written it since, every other write of the request standing. A rule failing there is refused (`request.rs`, `failing_unredacted`; `flowrun.py`, `failing_unredacted`). Held by `an_erasure_puts_back_only_what_it_took` and `an_erasure_admits_each_rule_it_breaks_however_it_reads_what_was_erased`, and through both engines by the Flow Studio's `test_an_erasure_puts_back_only_what_it_took_alike` and `test_an_erasure_admits_no_rule_its_own_effect_breaks_alike`.
+
+### D766
+**A metric's filter refuses every function call.** A metric's filter reads its rows through the metric's item, and one naming anything else is refused `malformed_filter` (`wire.md`, *Filters and order*, D569). Both engines read a call's function as a name the filter names, so `date(t.occurred_at)`, `month(t.occurred_at)` and `date(now)` are each refused "a metric's filter reads its rows through the metric's item, t, and this one names something else" (`metric.rs`, `reads_only_its_rows`; `flowrun.py`, `reads_only_its_rows`). A query's filter takes the same calls: `date(created_at) >= date(now) - 30 days` answers. 0.35.1 holds it. Found 2026-12-14 reproducing issue #141, on the published service and in the runner's code.
+
+**Resolved** 2026-12-14: each engine reads a call's arguments and not its function's name, and the reference runner refuses a filter a row cannot answer `malformed_filter`, as the core does (ADR-0196 decision 7), where it answered `501`. Held by `metric.rs`'s `a_metric_filter_calls_a_function`, which fails without the fix, and by the Flow Studio's `test_a_standard_metric_is_read_over_a_window_alike` through both backends.
+
+### D767
+**The checkers check no guard's reference to a standard metric.** Check 19 refuses a guard reading a metric no module declares, and check 56 one binding a dimension the metric lacks or reading it `over last` where it declares no `window on`. Both checkers find a guard's metric by a name of one word, so `<Type>.<metric>` and `<Type>.<metric>.<reference>` are never checked (`data.rs`, `METRIC_REF`; `check-syntax-doc.py`). `metric(Ticket.nosuch)`, `metric(Ticket.refusals, nosuch := 1)` and `metric(Ticket.work_in_progress, over last 30 days)` each pass both checkers and a sandbox's load, and every request of the transition is then answered `not run`, a 501. So is `metric(Ticket.refusals, over last 30 days)`, since no standard metric declared `window on`. 0.35.1 holds it. Found 2026-12-14 reproducing issue #141, on the published service and both checkers.
+
+**Resolved** 2026-12-14: both checkers resolve `<Type>.<name>` and `<Type>.<name>.<reference>` as the engines do, a standard metric of a concrete type or an assignment one over an assignee reference, and check its dimensions and its window (ADR-0303 decision 4). Held by four plants of the flow checker's self-test, which the core's checker is held to.
+

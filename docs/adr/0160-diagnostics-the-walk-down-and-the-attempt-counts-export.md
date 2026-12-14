@@ -2,6 +2,7 @@
 
 - **Status:** Decided by the author, 2026-10-06 ("go with your recommendations on 1 to 3"). The message the author answered had posed the three as questions without recommending, so the choices in decisions 1 and 3 were formed after the approval, as the author's delegation; they are marked for the author's review. Decision 2 is the record's own: the question was raised without finding `DESIGN.md` §7 and §8 (ADR-0147), which answer it.
 - **Date:** 2026-10-06
+- **Refined by:** ADR-0303 — each row names its parts, the attempt kinds grouped by transition, and a wait measured as `.duration` measures it.
 - **Refines:** ADR-0085 (diagnostics), ADR-0094 and ADR-0106 (the `attempt_counts` export)
 - **Relates to:** ADR-0100 §3 and ADR-0147 (the erasure's walk down and the `redact` event); `DESIGN.md` §7, §8, §10; `design/declaration-syntax.md` §6.9, §6.11; `design/library-api.md` §5, §6; `design/storage-schema.md` §9
 

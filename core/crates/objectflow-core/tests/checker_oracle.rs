@@ -105,8 +105,8 @@ const COVERED_IN_EXAMPLES: &[&str] = &[
 /// so the oracle compares none of them yet: each leaves the list once a
 /// plant makes it (`TODO.md`).
 const UNPLANTED: &[&str] = &[
-    "check 2", "check 16", "check 19", "check 21", "check 26", "check 29", "check 35", "check 42",
-    "check 43", "check 47", "check 55", "check 60",
+    "check 2", "check 16", "check 21", "check 26", "check 29", "check 35", "check 42", "check 43",
+    "check 47", "check 55", "check 60",
 ];
 /// The codes `COVERED_IN_EXAMPLES` lists that no case makes.
 const UNPLANTED_IN_EXAMPLES: &[&str] = &["yaml"];

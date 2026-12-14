@@ -12,6 +12,7 @@ import re, sys, pathlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import flowexpr  # noqa: E402  the expression language's grammar, which check 54 reads a kind's invariant by (ADR-0164)
+from flowrun import ASSIGNMENT, STANDARD  # noqa: E402  the standard metrics a guard reads by its type (§6.11, D767)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SPEC = ROOT / "docs/design/declaration-syntax.md"
@@ -770,6 +771,29 @@ def data_checks(decls, by_name, text):
             return True
         inputs = [x.split("=", 1)[1].strip().split(".")[-1] for c, _l in md.clauses.get("combine", []) for x in c.split(",") if "=" in x]
         return bool(inputs) and all(n in metrics and n not in seen and windowed(metrics[n], seen + (md.name,)) for n in inputs)
+
+    def standard(ref):
+        """What a guard's `<Type>.<name>` or `<Type>.<name>.<r>` names where no metric of its module has the name: a
+        standard metric of a concrete type, an assignment one over an assignee reference, as its dimensions and
+        whether it is windowed (§6.11, ADR-0303 decision 4); None where it names none (D767)."""
+        tn, n, *r = ref.split(".")
+        t = by_name.get(tn)
+        if t is None or t.kind != "type" or t.abstract:
+            return None
+        if r:
+            reach, rel = t, None
+            while reach is not None and rel is None:
+                rel = reach.rels.get(r[0])
+                reach = by_name.get(reach.base) if reach.base else None
+            spec = ASSIGNMENT.get(n) if rel is not None and "assignee" in rel[1].split() else None
+        else:
+            spec = STANDARD.get(n)
+        if spec is None:
+            return None
+        if "input_metrics" in spec:
+            parts = [standard(f"{tn}.{x.split('.')[-1]}") for x in spec["input_metrics"].values()]
+            return set(spec["group_by"]), all(w for _d, w in parts)
+        return set(spec["dimensions"]) | {"version", "actor_kind"}, "time_dimension" in spec
     for d in decls:
         mach = by_name.get(d.machine) if d.machine else None
         states = d.states or (mach.states if mach else {})
@@ -791,15 +815,18 @@ def data_checks(decls, by_name, text):
                 if x not in states and not tracked(d, x, by_name):
                     add(58, f"{d.name}.{tn}: entered_at({x}) names neither a state nor a tracked member", ln)
             for r in reqs:
-                for mn, margs in re.findall(r"\bmetric\(\s*(\w+)\s*((?:,[^()]*)?)\)", r):
-                    md = metrics.get(mn)
-                    if md is None:
+                for mn, margs in re.findall(r"\bmetric\(\s*(\w+(?:\.\w+){0,2})\s*((?:,[^()]*)?)\)", r):
+                    # a metric of the module, bare or by its type, or else a standard one by its type (§6.11)
+                    md = metrics.get(mn.split(".")[1] if mn.count(".") == 1 else mn) if mn.count(".") < 2 else None
+                    found = standard(mn) if md is None and "." in mn else None
+                    if md is None and found is None:
                         add(19, f"{d.name}.{tn} reads undeclared metric {mn}", ln); continue
-                    if "over last" in margs and not windowed(md):
+                    if "over last" in margs and not (windowed(md) if md is not None else found[1]):
                         add(56, f"{d.name}.{tn}: 'over last' on metric {mn}, which declares no 'window on', nor combines inputs that each do", ln)
                     # every metric has the dimensions version and actor_kind unless it declares them (§6.9)
-                    dims = {x.split("=")[0].strip() for c, _l in md.clauses.get("by", []) for x in c.split(",")} \
-                           | {"version", "actor_kind"}
+                    dims = found[0] if md is None else \
+                        {x.split("=")[0].strip() for c, _l in md.clauses.get("by", []) for x in c.split(",")} \
+                        | {"version", "actor_kind"}
                     for bound in re.findall(r"(\w+)\s*:=", margs):
                         if bound not in dims:
                             add(56, f"{d.name}.{tn} binds '{bound}', not a dimension of metric {mn}", ln)

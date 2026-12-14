@@ -319,7 +319,8 @@ fn beyond_own_fields(expr: &str) -> bool {
 
 static OUTSIDE: LazyLock<Regex> =
     LazyLock::new(|| re(r"\b(subject|actor|inputs|now|this|referrers)\b|\b[a-z_]\w*\.\w"));
-static METRIC_REF: LazyLock<Regex> = LazyLock::new(|| re(r"\bmetric\(\s*(\w+)\s*((?:,[^()]*)?)\)"));
+static METRIC_REF: LazyLock<Regex> =
+    LazyLock::new(|| re(r"\bmetric\(\s*(\w+(?:\.\w+){0,2})\s*((?:,[^()]*)?)\)"));
 static TIME_IN: LazyLock<Regex> = LazyLock::new(|| re(r"\btime_in\(\s*(\w+)\s*\)"));
 static ENTERED_AT: LazyLock<Regex> = LazyLock::new(|| re(r"\bentered_at\(\s*(\w+)\s*\)"));
 static BOUND: LazyLock<Regex> = LazyLock::new(|| re(r"(\w+)\s*:="));
@@ -826,7 +827,14 @@ pub fn checks(docs: &[Value], all: &[Decl], world: &BTreeMap<&str, &Decl>, out: 
             for r in &reqs {
                 for c in METRIC_REF.captures_iter(r) {
                     let (mn, margs) = (&c[1], &c[2]);
-                    let Some(md) = by_metric.get(mn) else {
+                    // a metric of the module, bare or by its type, or else a
+                    // standard one by its type (`declaration-syntax.md` §6.11)
+                    let md = match mn.split('.').collect::<Vec<_>>()[..] {
+                        [n] | [_, n] => by_metric.get(n).copied(),
+                        _ => None,
+                    };
+                    let found = md.is_none().then(|| standard_metric(mn, world)).flatten();
+                    if md.is_none() && found.is_none() {
                         add(
                             out,
                             19,
@@ -835,8 +843,13 @@ pub fn checks(docs: &[Value], all: &[Decl], world: &BTreeMap<&str, &Decl>, out: 
                             &t.path,
                         );
                         continue;
+                    }
+                    let is_windowed = match (md, &found) {
+                        (Some(md), _) => windowed(md, &by_metric, &mut Vec::new()),
+                        (None, Some((_, w))) => *w,
+                        (None, None) => false,
                     };
-                    if margs.contains("over last") && !windowed(md, &by_metric, &mut Vec::new()) {
+                    if margs.contains("over last") && !is_windowed {
                         add(
                             out,
                             56,
@@ -847,17 +860,22 @@ pub fn checks(docs: &[Value], all: &[Decl], world: &BTreeMap<&str, &Decl>, out: 
                             &t.path,
                         );
                     }
-                    let mut dims: BTreeSet<String> = md
-                        .by
-                        .iter()
-                        .flat_map(|(b, _)| {
-                            b.split(',')
-                                .map(|x| x.split('=').next().unwrap_or_default().trim().to_string())
-                                .collect::<Vec<_>>()
-                        })
-                        .collect();
-                    dims.insert("version".into());
-                    dims.insert("actor_kind".into());
+                    let dims: BTreeSet<String> = match (md, found) {
+                        (Some(md), _) => md
+                            .by
+                            .iter()
+                            .flat_map(|(b, _)| {
+                                b.split(',')
+                                    .map(|x| {
+                                        x.split('=').next().unwrap_or_default().trim().to_string()
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                            .chain(["version".to_string(), "actor_kind".to_string()])
+                            .collect(),
+                        (None, Some((dims, _))) => dims,
+                        (None, None) => BTreeSet::new(),
+                    };
                     for b in BOUND.captures_iter(margs) {
                         if !dims.contains(&b[1]) {
                             add(
@@ -1045,6 +1063,53 @@ fn source_decl<'a>(
         .get(base)
         .map(|d| SourceDecl::Type(d))
         .or_else(|| kinds.iter().find(|k| k.name == base).map(SourceDecl::Kind))
+}
+
+/// What a guard's `<Type>.<name>` or `<Type>.<name>.<r>` names where no
+/// metric of its module has the name: a standard metric of a concrete type,
+/// or an assignment one over an assignee reference, as its dimensions and
+/// whether it is windowed (`declaration-syntax.md` §6.11, ADR-0303
+/// decision 4); none where it names none (D767).
+fn standard_metric(name: &str, world: &BTreeMap<&str, &Decl>) -> Option<(BTreeSet<String>, bool)> {
+    let (tn, n, r) = match name.split('.').collect::<Vec<_>>()[..] {
+        [tn, n] => (tn, n, None),
+        [tn, n, r] => (tn, n, Some(r)),
+        _ => return None,
+    };
+    let t = world
+        .get(tn)
+        .filter(|t| t.kind == DeclKind::Type && !t.abstract_)?;
+    let spec = match r {
+        None => crate::metric::standard(n)?,
+        Some(r) => {
+            // the reference, declared or inherited, marked the assignee
+            let (mut reach, mut rel) = (Some(*t), None);
+            while let (Some(d), None) = (reach, rel) {
+                rel = d.rels.iter().find(|x| x.name == r);
+                reach = d.base.as_deref().and_then(|b| world.get(b).copied());
+            }
+            if !rel.is_some_and(|x| flag(&x.spec, "assignee")) {
+                return None;
+            }
+            crate::metric::assignment(n)?
+        }
+    };
+    if let Some(inputs) = spec.get("input_metrics").and_then(Value::as_object) {
+        let windowed = inputs.values().all(|x| {
+            x.as_str()
+                .and_then(|x| x.rsplit('.').next())
+                .and_then(|i| standard_metric(&format!("{tn}.{i}"), world))
+                .is_some_and(|(_, w)| w)
+        });
+        return Some((strings(&spec, "group_by").into_iter().collect(), windowed));
+    }
+    let mut dims: BTreeSet<String> = spec
+        .get("dimensions")
+        .and_then(Value::as_object)
+        .map(|d| d.keys().cloned().collect())
+        .unwrap_or_default();
+    dims.extend(["version".to_string(), "actor_kind".to_string()]);
+    Some((dims, spec.get("time_dimension").is_some()))
 }
 
 /// A metric a guard may window: one that declares `window on`, splits its

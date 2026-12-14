@@ -161,7 +161,7 @@
 | [0157](0157-a-proposals-read-carries-its-last-refused-approval.md) | A proposal's read carries its last refused approval | Decided by the author |
 | [0158](0158-what-an-event-records-of-its-rules-and-how-an-export-pages.md) | What an event records of its rules, and how an export pages | Decided by the author; decision 3 withdrawn, ADR-0100 having decided it |
 | [0159](0159-a-drafts-evidence-a-refused-calls-row-and-two-reads-confirmed.md) | A draft's evidence, a refused call's attempt row, and two reads confirmed | Decided by the author |
-| [0160](0160-diagnostics-the-walk-down-and-the-attempt-counts-export.md) | What diagnostics selects, the erasure's walk down, and the attempt counts export | Decided by the author; decisions 1 and 3 formed after the approval, decision 2 the record's |
+| [0160](0160-diagnostics-the-walk-down-and-the-attempt-counts-export.md) | What diagnostics selects, the erasure's walk down, and the attempt counts export | Decided by the author; decisions 1 and 3 formed after the approval, decision 2 the record's — later refined by ADR-0303 |
 | [0161](0161-scenario-versions-query-fields-empty-labels-and-unresolved-imports.md) | Scenario versions, query fields, empty label names and unresolved imports | Decided by the author |
 | [0162](0162-an-operation-reads-what-its-rules-reach-through-the-database.md) | An operation reads what its rules reach, through the database | Decided by the author |
 | [0163](0163-caused-assertions-legacy-entries-one-name-per-store-and-label-subjects.md) | No caused assertion, legacy entries in a batch, one name per store, and a label's subject | Decided by the author |
@@ -303,4 +303,5 @@
 | [0300](0300-an-erasure-judges-a-proposal-by-the-versions-that-applied-to-it.md) | An erasure judges a proposal by the versions that applied to it | Decided under the author's direction |
 | [0301](0301-a-followers-refusal-names-the-follower.md) | A follower's refusal names the follower | Decided by the author |
 | [0302](0302-the-cores-tls-on-aws-lc-rs.md) | The core's TLS on aws-lc-rs | Decided by the author |
+| [0303](0303-diagnostics-name-their-parts-and-the-standard-metrics-are-windowed.md) | Diagnostics name their parts, a wait is measured as time in state is, and the standard metrics are windowed | Decided under the author's direction |
 | [0183](0183-production-readiness-the-authors-four-decisions-and-the-services-hardening.md) | Production readiness: the author's four decisions, and the service's hardening | Decisions 1–4 decided by the author; 5–10 built under them; SIGTERM's dependency put to the author |

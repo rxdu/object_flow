@@ -9769,6 +9769,14 @@ def syntax_plants():
         ("over last on a metric with no window", "check 56",
          p(p(METRIC, "        time_dimension: t.occurred_at\n", ""), COND, "expression: \"metric(finished, over last 30 days) > 0\"")),
         ("a guard binding what is no dimension of a metric", "check 56", p(METRIC, COND, "expression: \"metric(finished, colour := 1) > 0\"")),
+        # a guard's standard metric, named by its type, checked as a declared one is (§6.11, D767)
+        ("a guard reading a standard metric no type has", "check 19", p(METRIC, COND, "expression: \"metric(Job.nosuch) > 0\"")),
+        ("a guard reading an assignment metric over a reference that is no assignee", "check 19",
+         p(METRIC, COND, "expression: \"metric(Job.open_work.title) > 0\"")),
+        ("a guard binding what is no dimension of a standard metric", "check 56",
+         p(METRIC, COND, "expression: \"metric(Job.refusals, colour := 1) > 0\"")),
+        ("over last on a standard metric counting what is open now", "check 56",
+         p(METRIC, COND, "expression: \"metric(Job.work_in_progress, over last 30 days) > 0\"")),
         ("metric() outside a guard", "check 56", p(METRIC, "expression: count()", "expression: metric(finished)")),
         ("a metric counting an expression over its rows", "names", p(METRIC, "expression: count()", "expression: count(t)")),
         # a metric's value in a form the core computes over its rows (the audit's values M2)
@@ -9817,6 +9825,9 @@ def syntax_plants():
     for base, text in (("the plants' modules", MINI), ("parts", PARTS), ("parts whose creation names its result", named), ("a pair", PAIR),
                        ("a metric", METRIC), ("an assignee", ASSIGN), ("an evaluator", CREW),
                        ("a metric guard", METRIC_CREW),
+                       # a standard metric read over a window ending now, bound by its dimensions (ADR-0303)
+                       ("a standard metric guard", p(METRIC, COND, "expression: \"metric(Job.refusals, transition := "
+                                                                   "\\\"finish\\\", over last 30 days) < 5\"")),
                        # an evaluator's argument may read what the request wrote, which the attempt resolves (ADR-0299)
                        ("an evaluator reading what its caller's outcome wrote", p(CREW, "inputs: { n: inputs.n }", "inputs: { n: note }"))):
         found, _notes = check([("plant.yaml", text)])

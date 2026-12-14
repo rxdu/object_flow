@@ -7940,10 +7940,11 @@ types:
                 "{wrong}"
             );
         }
-        // a window the metric cannot take, a read it can, and a metric it
-        // does not declare
+        // a window the metric cannot take, since it counts what is open now
+        // (ADR-0303 decision 4), a read it can, and a metric it does not
+        // declare
         let cites = json!([
-            {"metric": "Robot.refusals", "keep": ["transition"], "over": "30 days"},
+            {"metric": "Robot.work_in_progress", "over": "30 days"},
             {"metric": "Robot.refusals", "keep": ["transition"]},
             {"metric": "nope"}
         ]);

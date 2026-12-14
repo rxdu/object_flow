@@ -1099,35 +1099,35 @@ type ServiceJob version 2 {
 
 Every concrete type has these without declaring any, an abstract base having none and declaring none, a figure over a whole family being a combined metric over its subtypes' (ADR-0148), and every assignee reference has the second table's (PRD M1, M6, ADR-0098). They are declarations like any other, given here over a type parameter `<T>` and, for assignment, a reference parameter `<r>`; the block after the tables instantiates them for `ServiceJob` and its `engineer`, and the checker runs it as it runs every example. Each is read by name — `<T>.<name>`, or `<T>.<name>.<r>` for an assignment metric — through `metric()` and the metrics tool, and printed with the type in the rule set. A declared metric is named without a type and a standard one with its type, so the two never collide.
 
-| Name | Source and filter | Dimensions | Value |
-|---|---|---|---|
-| `time_in_state` | `i in <T>.intervals` | `state = i.state`, `month = month(i.entered_at)` | `median(i.duration)` |
-| `time_in_state_p80` | as `time_in_state` | as `time_in_state` | `percentile(0.8, i.duration)` |
-| `throughput` | `t in <T>.transitions where t.completes and not t.imported and not t.migrated` | `state = t.to_state`, `week = week(t.occurred_at)`, `actor_kind = t.actor_kind` | `count()` |
-| `work_in_progress` | `o in <T> where o.open` | `state = o.state` | `count()` |
-| `oldest_open` | `o in <T> where o.open` | `state = o.state` | `max(now - o.entered_at(state))` |
-| `transition_counts` | `t in <T>.transitions where not t.imported and not t.migrated and not t.redacted` | `transition = t.transition`, `week = week(t.occurred_at)`, `version = t.declaration_version`, `actor_kind = t.actor_kind` | `count()` |
-| `refusals` | `a in <T>.attempt_counts where a.enforced` | `transition = a.transition`, `clause = a.clause`, `remedy = a.remedy`, `week = week(a.day)`, `version = a.declaration_version`, `actor_kind = a.actor_kind` | `sum(a.count)` |
-| `flags_raised` | `a in <T>.attempt_counts where a.flagged` | `transition = a.transition`, `clause = a.clause`, `remedy = a.remedy`, `week = week(a.day)`, `version = a.declaration_version`, `actor_kind = a.actor_kind` | `sum(a.count)` |
-| `refusal_rate` | `combine refused = <T>.refusals, applied = <T>.transition_counts` | `transition`, `clause`, `week`, `version`, `actor_kind` | `refused * 1.000 / (refused + applied)` |
-| `override_counts` | `t in <T>.transitions where t.overrides and not t.imported` | `state = t.to_state`, `reason = t.reason`, `week = week(t.occurred_at)` | `count()` |
-| `rework` | `t in <T>.transitions where t.returns and not t.imported and not t.migrated` | `state = t.to_state`, `week = week(t.occurred_at)` | `count()` |
+| Name | Source and filter | Dimensions | Window on | Value |
+|---|---|---|---|---|
+| `time_in_state` | `i in <T>.intervals` | `state = i.state`, `month = month(i.entered_at)` | `i.entered_at` | `median(i.duration)` |
+| `time_in_state_p80` | as `time_in_state` | as `time_in_state` | as `time_in_state` | `percentile(0.8, i.duration)` |
+| `throughput` | `t in <T>.transitions where t.completes and not t.imported and not t.migrated` | `state = t.to_state`, `week = week(t.occurred_at)`, `actor_kind = t.actor_kind` | `t.occurred_at` | `count()` |
+| `work_in_progress` | `o in <T> where o.open` | `state = o.state` | none | `count()` |
+| `oldest_open` | `o in <T> where o.open` | `state = o.state` | none | `max(now - o.entered_at(state))` |
+| `transition_counts` | `t in <T>.transitions where not t.imported and not t.migrated and not t.redacted` | `transition = t.transition`, `week = week(t.occurred_at)`, `version = t.declaration_version`, `actor_kind = t.actor_kind` | `t.occurred_at` | `count()` |
+| `refusals` | `a in <T>.attempt_counts where a.enforced` | `transition = a.transition`, `clause = a.clause`, `remedy = a.remedy`, `week = week(a.day)`, `version = a.declaration_version`, `actor_kind = a.actor_kind` | `a.day` | `sum(a.count)` |
+| `flags_raised` | `a in <T>.attempt_counts where a.flagged` | `transition = a.transition`, `clause = a.clause`, `remedy = a.remedy`, `week = week(a.day)`, `version = a.declaration_version`, `actor_kind = a.actor_kind` | `a.day` | `sum(a.count)` |
+| `refusal_rate` | `combine refused = <T>.refusals, applied = <T>.transition_counts` | `transition`, `clause`, `week`, `version`, `actor_kind` | its inputs' | `refused * 1.000 / (refused + applied)` |
+| `override_counts` | `t in <T>.transitions where t.overrides and not t.imported` | `state = t.to_state`, `reason = t.reason`, `week = week(t.occurred_at)` | `t.occurred_at` | `count()` |
+| `rework` | `t in <T>.transitions where t.returns and not t.imported and not t.migrated` | `state = t.to_state`, `week = week(t.occurred_at)` | `t.occurred_at` | `count()` |
 
-| Name | Source and filter | Dimensions | Value |
-|---|---|---|---|
-| `open_work` | `o in <T> where o.open` | `assignee = o.<r>` | `count()` |
-| `time_unassigned` | `i in <T>.intervals(<r>) where i.value is null` | `month = month(i.entered_at)` | `median(i.duration)` |
-| `time_to_first_assignment` | `o in <T> where any(i in o.intervals(<r>) where i.value is not null)` | `month = month(o.created_at)` | `median(min(i in o.intervals(<r>) where i.value is not null: i.entered_at) - o.created_at)` |
-| `time_with_assignee` | `i in <T>.intervals(<r>) where i.value is not null` | `assignee = i.value` | `sum(i.duration)` |
-| `cycle_time_by_assignee` | `t in <T>.transitions where t.completes and not t.imported and not t.migrated` | `assignee = t.held(<r>)`, `state = t.to_state`, `month = month(t.occurred_at)` | `median(t.occurred_at - t.object.created_at)` |
-| `time_in_state_by_holder` | `i in <T>.intervals` | `state = i.state`, `assignee = i.held(<r>)` | `median(i.duration)` |
-| `handoffs` | `o in <T> where any(i in o.intervals(<r>) where i.value is not null)` | `month = month(o.created_at)` | `avg(count(i in o.intervals(<r>) where i.value is not null) - 1)` |
-| `reassigned_back` | `o in <T>` | `month = month(o.created_at)` | `count(where count(distinct i in o.intervals(<r>) where i.value is not null: i.value) < count(i in o.intervals(<r>) where i.value is not null))` |
-| `acted_by_non_assignee` | `t in <T>.transitions where t.held(<r>) is not null and not t.imported and not t.migrated and not t.redacted` | `transition = t.transition` | `count(where t.actor_id != t.held(<r>).actor_id) * 1.000 / count()` |
-| `handoffs_by_object` | `o in <T>` | `object = o.id` | `sum(count(i in o.intervals(<r>) where i.value is not null) - 1)`; flag `changed_hands_more_than_once when value > 1` |
-| `returns_by_object` | `o in <T>` | `object = o.id` | `sum(count(i in o.intervals(<r>) where i.value is not null) - count(distinct i in o.intervals(<r>) where i.value is not null: i.value))`; flag `returned_to_earlier when value > 0` |
+| Name | Source and filter | Dimensions | Window on | Value |
+|---|---|---|---|---|
+| `open_work` | `o in <T> where o.open` | `assignee = o.<r>` | none | `count()` |
+| `time_unassigned` | `i in <T>.intervals(<r>) where i.value is null` | `month = month(i.entered_at)` | `i.entered_at` | `median(i.duration)` |
+| `time_to_first_assignment` | `o in <T> where any(i in o.intervals(<r>) where i.value is not null)` | `month = month(o.created_at)` | `o.created_at` | `median(min(i in o.intervals(<r>) where i.value is not null: i.entered_at) - o.created_at)` |
+| `time_with_assignee` | `i in <T>.intervals(<r>) where i.value is not null` | `assignee = i.value` | `i.entered_at` | `sum(i.duration)` |
+| `cycle_time_by_assignee` | `t in <T>.transitions where t.completes and not t.imported and not t.migrated` | `assignee = t.held(<r>)`, `state = t.to_state`, `month = month(t.occurred_at)` | `t.occurred_at` | `median(t.occurred_at - t.object.created_at)` |
+| `time_in_state_by_holder` | `i in <T>.intervals` | `state = i.state`, `assignee = i.held(<r>)` | `i.entered_at` | `median(i.duration)` |
+| `handoffs` | `o in <T> where any(i in o.intervals(<r>) where i.value is not null)` | `month = month(o.created_at)` | `o.created_at` | `avg(count(i in o.intervals(<r>) where i.value is not null) - 1)` |
+| `reassigned_back` | `o in <T>` | `month = month(o.created_at)` | `o.created_at` | `count(where count(distinct i in o.intervals(<r>) where i.value is not null: i.value) < count(i in o.intervals(<r>) where i.value is not null))` |
+| `acted_by_non_assignee` | `t in <T>.transitions where t.held(<r>) is not null and not t.imported and not t.migrated and not t.redacted` | `transition = t.transition` | `t.occurred_at` | `count(where t.actor_id != t.held(<r>).actor_id) * 1.000 / count()` |
+| `handoffs_by_object` | `o in <T>` | `object = o.id` | none | `sum(count(i in o.intervals(<r>) where i.value is not null) - 1)`; flag `changed_hands_more_than_once when value > 1` |
+| `returns_by_object` | `o in <T>` | `object = o.id` | none | `sum(count(i in o.intervals(<r>) where i.value is not null) - count(distinct i in o.intervals(<r>) where i.value is not null: i.value))`; flag `returned_to_earlier when value > 0` |
 
-**Every standard metric has the dimensions `version` and `actor_kind`**, as every metric does (§6.9), written out here, which a reader drops with `keep` to aggregate over them, since a reader keeps the dimensions a metric declares by default (ADR-0299); a combined one has them only where its `by` names them, as `refusal_rate` does (§6.9; PRD M3, M4, ADR-0101, ADR-0106). **None counts the import's events, a publish's migrations or an erasure's redactions of other objects**, which are the port, the publish and the erasure, not the flow: a ported object's history enters through its legacy intervals, marked as such. The one exception is `override_counts`, which counts a migration that records a publish's `admit` and a redaction that records an erasure's admission, since each admission is an override (ADR-0105). `throughput` and `cycle_time_by_assignee` keep the state entered, so a cancellation and a finish are counted apart and a reader chooses which closed states are success (ADR-0106). `handoffs_by_object` and `returns_by_object` name the objects, so `metric()` returns the jobs that changed hands more than once or went back to an earlier assignee, with the flag saying which (PRD UC-18). `acted_by_non_assignee` reads `.actor_id` against the assignee's `actor` identity, which check 59 guarantees the target type marks.
+**Every standard metric has the dimensions `version` and `actor_kind`**, as every metric does (§6.9), written out here, which a reader drops with `keep` to aggregate over them, since a reader keeps the dimensions a metric declares by default (ADR-0299); a combined one has them only where its `by` names them, as `refusal_rate` does (§6.9; PRD M3, M4, ADR-0101, ADR-0106). **None counts the import's events, a publish's migrations or an erasure's redactions of other objects**, which are the port, the publish and the erasure, not the flow: a ported object's history enters through its legacy intervals, marked as such. The one exception is `override_counts`, which counts a migration that records a publish's `admit` and a redaction that records an erasure's admission, since each admission is an override (ADR-0105). `throughput` and `cycle_time_by_assignee` keep the state entered, so a cancellation and a finish are counted apart and a reader chooses which closed states are success (ADR-0106). `handoffs_by_object` and `returns_by_object` name the objects, so `metric()` returns the jobs that changed hands more than once or went back to an earlier assignee, with the flag saying which (PRD UC-18). `acted_by_non_assignee` reads `.actor_id` against the assignee's `actor` identity, which check 59 guarantees the target type marks. **A standard metric whose rows carry a time windows on it**, so `over last` and a reader's `over` take the rows of a window ending now: the time its month or week dimension buckets, or else its row's own time (ADR-0303 decision 4). `work_in_progress`, `oldest_open`, `open_work`, `handoffs_by_object` and `returns_by_object` count what is open now, declare none, and `over last` on one is a publish error (check 56); `refusal_rate` is windowed through its inputs.
 
 The same definitions for `ServiceJob` and its `engineer`, named here without the `ServiceJob.` prefix and, for the assignment metrics, the `.engineer` suffix:
 
@@ -1135,18 +1135,21 @@ The same definitions for `ServiceJob` and its `engineer`, named here without the
 metric time_in_state version 1 {
   from      i in ServiceJob.intervals
   by        state = i.state, month = month(i.entered_at), version = i.declaration_version, actor_kind = i.entered_by_kind
+  window on i.entered_at
   value     median(i.duration)
 }
 
 metric time_in_state_p80 version 1 {
   from      i in ServiceJob.intervals
   by        state = i.state, month = month(i.entered_at), version = i.declaration_version, actor_kind = i.entered_by_kind
+  window on i.entered_at
   value     percentile(0.8, i.duration)
 }
 
 metric throughput version 1 {
   from      t in ServiceJob.transitions where t.completes and not t.imported and not t.migrated
   by        state = t.to_state, week = week(t.occurred_at), version = t.declaration_version, actor_kind = t.actor_kind
+  window on t.occurred_at
   value     count()
 }
 
@@ -1165,18 +1168,21 @@ metric oldest_open version 1 {
 metric transition_counts version 1 {
   from      t in ServiceJob.transitions where not t.imported and not t.migrated and not t.redacted
   by        transition = t.transition, week = week(t.occurred_at), version = t.declaration_version, actor_kind = t.actor_kind
+  window on t.occurred_at
   value     count()
 }
 
 metric refusals version 1 {
   from      a in ServiceJob.attempt_counts where a.enforced
   by        transition = a.transition, clause = a.clause, remedy = a.remedy, week = week(a.day), version = a.declaration_version, actor_kind = a.actor_kind
+  window on a.day
   value     sum(a.count)
 }
 
 metric flags_raised version 1 {
   from      a in ServiceJob.attempt_counts where a.flagged
   by        transition = a.transition, clause = a.clause, remedy = a.remedy, week = week(a.day), version = a.declaration_version, actor_kind = a.actor_kind
+  window on a.day
   value     sum(a.count)
 }
 
@@ -1189,12 +1195,14 @@ metric refusal_rate version 1 {
 metric override_counts version 1 {
   from      t in ServiceJob.transitions where t.overrides and not t.imported
   by        state = t.to_state, reason = t.reason, week = week(t.occurred_at), version = t.declaration_version, actor_kind = t.actor_kind
+  window on t.occurred_at
   value     count()
 }
 
 metric rework version 1 {
   from      t in ServiceJob.transitions where t.returns and not t.imported and not t.migrated
   by        state = t.to_state, week = week(t.occurred_at), version = t.declaration_version, actor_kind = t.actor_kind
+  window on t.occurred_at
   value     count()
 }
 
@@ -1207,42 +1215,49 @@ metric open_work version 1 {
 metric time_unassigned version 1 {
   from      i in ServiceJob.intervals(engineer) where i.value is null
   by        month = month(i.entered_at), version = i.declaration_version, actor_kind = i.entered_by_kind
+  window on i.entered_at
   value     median(i.duration)
 }
 
 metric time_to_first_assignment version 1 {
   from      o in ServiceJob where any(i in o.intervals(engineer) where i.value is not null)
   by        month = month(o.created_at), version = o.declaration_version, actor_kind = o.created_by_kind
+  window on o.created_at
   value     median(min(i in o.intervals(engineer) where i.value is not null: i.entered_at) - o.created_at)
 }
 
 metric time_with_assignee version 1 {
   from      i in ServiceJob.intervals(engineer) where i.value is not null
   by        assignee = i.value, version = i.declaration_version, actor_kind = i.entered_by_kind
+  window on i.entered_at
   value     sum(i.duration)
 }
 
 metric cycle_time_by_assignee version 1 {
   from      t in ServiceJob.transitions where t.completes and not t.imported and not t.migrated
   by        assignee = t.held(engineer), state = t.to_state, month = month(t.occurred_at), version = t.declaration_version, actor_kind = t.actor_kind
+  window on t.occurred_at
   value     median(t.occurred_at - t.object.created_at)
 }
 
 metric time_in_state_by_holder version 1 {
   from      i in ServiceJob.intervals
   by        state = i.state, assignee = i.held(engineer), version = i.declaration_version, actor_kind = i.entered_by_kind
+  window on i.entered_at
   value     median(i.duration)
 }
 
 metric handoffs version 1 {
   from      o in ServiceJob where any(i in o.intervals(engineer) where i.value is not null)
   by        month = month(o.created_at), version = o.declaration_version, actor_kind = o.created_by_kind
+  window on o.created_at
   value     avg(count(i in o.intervals(engineer) where i.value is not null) - 1)
 }
 
 metric reassigned_back version 1 {
   from      o in ServiceJob
   by        month = month(o.created_at), version = o.declaration_version, actor_kind = o.created_by_kind
+  window on o.created_at
   value     count(where count(distinct i in o.intervals(engineer) where i.value is not null: i.value)
                   < count(i in o.intervals(engineer) where i.value is not null))
 }
@@ -1251,6 +1266,7 @@ metric acted_by_non_assignee version 1 {
   from      t in ServiceJob.transitions where t.held(engineer) is not null and not t.imported and not t.migrated
                                          and not t.redacted
   by        transition = t.transition, version = t.declaration_version, actor_kind = t.actor_kind
+  window on t.occurred_at
   value     count(where t.actor_id != t.held(engineer).actor_id) * 1.000 / count()
 }
 

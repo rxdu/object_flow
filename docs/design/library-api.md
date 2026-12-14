@@ -506,8 +506,12 @@ class Diagnostic:
     """One place a flow and reality disagree (ADR-0085)."""
 
     kind: str                             # e.g. "unused_transition", "top_refusal", "reassignment_loop"
-    subject: str                          # the transition, state, clause, label or assignee it concerns
-    measure: Any                          # the count, duration or rate that put it on the list
+    subject: str                          # its dimensions' values in order, joined by ", ",
+                                          # an absent one left out, for display (ADR-0303)
+    dimensions: Mapping[str, Any]         # what it concerns, part by part, named as the
+                                          # standard metrics name each part (ADR-0303)
+    measure: Any                          # the count, duration or rate that put it on the list,
+                                          # absent for a state with no measured wait (ADR-0303)
     names_actor: bool = False             # the subject names an actor, as a marked dimension
                                           # does, so an upper layer can keep it behind its door (D451)
 
@@ -854,7 +858,7 @@ class Store(Protocol):
 Twenty operations: the seventeen of §10, the write path of §6, and the operational calls that are not object operations, `acknowledge` and `publish`. `import_batch` and `maintain` are the only other ways anything writes the database (ADR-0100). The checker holds this list against §10 rather than trusting it.
 
 - `get` of a proposal carries, among its attributes, `last_verdict`: the verdict, clause and remedy of the latest approval its request refused, and when, read from that approval's attempt row and absent until one is refused; it is computed on read and never stored, since the refusal records no event on the proposal (ADR-0044, ADR-0157).
-- `metric` returns a `MetricPage`, and `diagnostics` a short fixed list, each computed over every row its source and filter select (ADR-0114); the list's kinds, in ADR-0160's order, each rows in descending measure and then by subject.
+- `metric` returns a `MetricPage`, and `diagnostics` a short fixed list, each computed over every row its source and filter select (ADR-0114); the list's kinds, in ADR-0160's order, each rows in descending measure and then by subject, a row with no measure last. ADR-0303 decision 1 names each kind's dimensions. `top_refusal`, `would_be_refusal` and `top_flag` group their attempts by them, and `longest_wait` measures a wait as `.duration` does.
 - `import_batch` writes a port through the built-in assertion, and only into a type declared `mirror` and the observations and labels on a mirror's objects; it never rewrites a personal value an erasure removed, redacts the legacy entries and intervals it attaches to an erased object as the erasure would have, and marks every event it writes `imported` (ADR-0100, ADR-0101). It applies its disposition file by class, the only way it admits, and a batch it cannot place is refused whole, written as nothing, its report's `refusal` naming the first object and why; it names no object it wrote, so a caller finds one by `lookup` with the source `legacy` and the legacy key qualified by its family's root type (ADR-0154). Its event opens each current interval at the time `entered` gives, so a stay is not split at the port; a refresh does the same for what changed since the last import; and no legacy interval may overlap a silent span, as `publish-and-import.md` §4 bounds one (ADR-0106). A legacy interval pages in the export by the cursor of the import event that wrote its object. `maintain` refuses a prune inside the store's attempt or idempotency retention, changes no governed state or history, and is never needed for correctness (ADR-0100, ADR-0101, ADR-0103). The idempotency retention must cover the longest period over which any caller repeats a key, a scheduler's periodic sweep and an at-least-once reader's re-delivery included, since a repeat after the prune is a new request.
 - A draft's `evidence` is a list of `EvidenceRef`s (§5), each the arguments of the read it names: `{metric, bind?, keep?, over?, filter?}`, or `{diagnostics, over}` with the window as `over`; `submit` and `refresh` keep each read's page as it answered, rows, flags, `complete` and as-of time, or its refusal (ADR-0097, ADR-0159).
 - `available`'s page names, on each object's item, the guards it did not evaluate for that object (ADR-0048, ADR-0159).

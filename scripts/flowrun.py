@@ -117,6 +117,11 @@ class Unbound(ValueError):
     (ADR-0218 decision 3)."""
 
 
+class Unanswerable(ValueError):
+    """A reader's filter a row of the metric cannot answer, refused malformed_filter, never a 501 whose fault carries
+    what the row held (ADR-0196 decision 7)."""
+
+
 class SameIds(dict):
     """The aliases a wire value is read with: an object's id names itself."""
 
@@ -570,12 +575,12 @@ def tracked_members(kinds, enums, tn):
 # runner does not keep, and an example that reads one is reported as not run.
 STANDARD = {
     "time_in_state": {"source": "intervals", "item": "i", "dimensions": {"state": "i.state", "month": "month(i.entered_at)"},
-                      "expression": "median(i.duration)"},
+                      "time_dimension": "i.entered_at", "expression": "median(i.duration)"},
     "time_in_state_p80": {"source": "intervals", "item": "i", "dimensions": {"state": "i.state", "month": "month(i.entered_at)"},
-                          "expression": "percentile(0.8, i.duration)"},
+                          "time_dimension": "i.entered_at", "expression": "percentile(0.8, i.duration)"},
     "throughput": {"source": "transitions", "item": "t", "filter": "t.completes and not t.imported and not t.migrated",
                    "dimensions": {"state": "t.to_state", "week": "week(t.occurred_at)", "actor_kind": "t.actor_kind"},
-                   "expression": "count()"},
+                   "time_dimension": "t.occurred_at", "expression": "count()"},
     "work_in_progress": {"source": "objects", "item": "o", "filter": "o.open", "dimensions": {"state": "o.state"},
                          "expression": "count()"},
     "oldest_open": {"source": "objects", "item": "o", "filter": "o.open", "dimensions": {"state": "o.state"},
@@ -583,47 +588,47 @@ STANDARD = {
     "transition_counts": {"source": "transitions", "item": "t", "filter": "not t.imported and not t.migrated and not t.redacted",
                           "dimensions": {"transition": "t.transition", "week": "week(t.occurred_at)",
                                          "version": "t.declaration_version", "actor_kind": "t.actor_kind"},
-                          "expression": "count()"},
+                          "time_dimension": "t.occurred_at", "expression": "count()"},
     "refusals": {"source": "attempt_counts", "item": "a", "filter": "a.enforced",
                  "dimensions": {"transition": "a.transition", "clause": "a.clause", "remedy": "a.remedy",
                                 "week": "week(a.day)", "version": "a.declaration_version", "actor_kind": "a.actor_kind"},
-                 "expression": "sum(a.count)"},
+                 "time_dimension": "a.day", "expression": "sum(a.count)"},
     "flags_raised": {"source": "attempt_counts", "item": "a", "filter": "a.flagged",
                      "dimensions": {"transition": "a.transition", "clause": "a.clause", "remedy": "a.remedy",
                                     "week": "week(a.day)", "version": "a.declaration_version", "actor_kind": "a.actor_kind"},
-                     "expression": "sum(a.count)"},
+                     "time_dimension": "a.day", "expression": "sum(a.count)"},
     "refusal_rate": {"input_metrics": {"refused": "<T>.refusals", "applied": "<T>.transition_counts"},
                      "group_by": ["transition", "clause", "week", "version", "actor_kind"], "expression": "refused * 1.000 / (refused + applied)"},
     "override_counts": {"source": "transitions", "item": "t", "filter": "t.overrides and not t.imported",
                         "dimensions": {"state": "t.to_state", "reason": "t.reason", "week": "week(t.occurred_at)"},
-                        "expression": "count()"},
+                        "time_dimension": "t.occurred_at", "expression": "count()"},
     "rework": {"source": "transitions", "item": "t", "filter": "t.returns and not t.imported and not t.migrated",
-               "dimensions": {"state": "t.to_state", "week": "week(t.occurred_at)"}, "expression": "count()"},
+               "dimensions": {"state": "t.to_state", "week": "week(t.occurred_at)"}, "time_dimension": "t.occurred_at", "expression": "count()"},
 }
 ASSIGNMENT = {
     "open_work": {"source": "objects", "item": "o", "filter": "o.open", "dimensions": {"assignee": "o.<r>"}, "expression": "count()"},
     "time_unassigned": {"source": "intervals(<r>)", "item": "i", "filter": "i.value is null",
-                        "dimensions": {"month": "month(i.entered_at)"}, "expression": "median(i.duration)"},
+                        "dimensions": {"month": "month(i.entered_at)"}, "time_dimension": "i.entered_at", "expression": "median(i.duration)"},
     "time_to_first_assignment": {"source": "objects", "item": "o", "filter": "any(i in o.intervals(<r>) where i.value is not null)",
                                  "dimensions": {"month": "month(o.created_at)"},
-                                 "expression": "median(min(i in o.intervals(<r>) where i.value is not null: i.entered_at) - o.created_at)"},
+                                 "time_dimension": "o.created_at", "expression": "median(min(i in o.intervals(<r>) where i.value is not null: i.entered_at) - o.created_at)"},
     "time_with_assignee": {"source": "intervals(<r>)", "item": "i", "filter": "i.value is not null",
-                           "dimensions": {"assignee": "i.value"}, "expression": "sum(i.duration)"},
+                           "dimensions": {"assignee": "i.value"}, "time_dimension": "i.entered_at", "expression": "sum(i.duration)"},
     "cycle_time_by_assignee": {"source": "transitions", "item": "t", "filter": "t.completes and not t.imported and not t.migrated",
                                "dimensions": {"assignee": "t.held(<r>)", "state": "t.to_state", "month": "month(t.occurred_at)"},
-                               "expression": "median(t.occurred_at - t.object.created_at)"},
+                               "time_dimension": "t.occurred_at", "expression": "median(t.occurred_at - t.object.created_at)"},
     "time_in_state_by_holder": {"source": "intervals", "item": "i", "dimensions": {"state": "i.state", "assignee": "i.held(<r>)"},
-                                "expression": "median(i.duration)"},
+                                "time_dimension": "i.entered_at", "expression": "median(i.duration)"},
     "handoffs": {"source": "objects", "item": "o", "filter": "any(i in o.intervals(<r>) where i.value is not null)",
                  "dimensions": {"month": "month(o.created_at)"},
-                 "expression": "avg(count(i in o.intervals(<r>) where i.value is not null) - 1)"},
+                 "time_dimension": "o.created_at", "expression": "avg(count(i in o.intervals(<r>) where i.value is not null) - 1)"},
     "reassigned_back": {"source": "objects", "item": "o", "dimensions": {"month": "month(o.created_at)"},
-                        "expression": "count(where count(distinct i in o.intervals(<r>) where i.value is not null: i.value) "
+                        "time_dimension": "o.created_at", "expression": "count(where count(distinct i in o.intervals(<r>) where i.value is not null: i.value) "
                                       "< count(i in o.intervals(<r>) where i.value is not null))"},
     "acted_by_non_assignee": {"source": "transitions", "item": "t",
                               "filter": "t.held(<r>) is not null and not t.imported and not t.migrated and not t.redacted",
                               "dimensions": {"transition": "t.transition"},
-                              "expression": "count(where t.actor_id != t.held(<r>).actor_id) * 1.000 / count()"},
+                              "time_dimension": "t.occurred_at", "expression": "count(where t.actor_id != t.held(<r>).actor_id) * 1.000 / count()"},
     "handoffs_by_object": {"source": "objects", "item": "o", "dimensions": {"object": "o.id"},
                            "expression": "sum(count(i in o.intervals(<r>) where i.value is not null) - 1)"},
     "returns_by_object": {"source": "objects", "item": "o", "dimensions": {"object": "o.id"},
@@ -1714,8 +1719,13 @@ class Evaluator:
             env = {item: r}
             if where is not None and truth(row.value(where, env)) is not True:
                 continue                    # a filter that is unknown selects nothing (§8.2)
-            if theirs is not None and truth(row.value(theirs, env)) is not True:
-                continue                    # a reader's filter narrows the rows likewise (ADR-0114)
+            if theirs is not None:
+                try:
+                    selects = truth(row.value(theirs, env))
+                except NotRunnable as e:
+                    raise Unanswerable(str(e)) from e   # the reader's malformed filter (ADR-0196 decision 7)
+                if selects is not True:
+                    continue                # a reader's filter narrows the rows likewise (ADR-0114)
             if stamp is not None:
                 at = instant(row.value(stamp, env))
                 if at is ABSENT or not s.now - window <= at <= s.now:
@@ -1957,7 +1967,10 @@ class Evaluator:
             return refused("malformed_filter")      # parameters, and no filter to name them (ADR-0218)
         if filt is not None and self.reads_personal(owner, spec, filt):
             return refused("personal")
-        groups, kind = self.grouped(owner, spec, module, bind, keep, over, filt)
+        try:
+            groups, kind = self.grouped(owner, spec, module, bind, keep, over, filt)
+        except Unanswerable:
+            return refused("malformed_filter")
         rows = [{"dimensions": dict(zip(keep, key)), "value": rounded(v, kind), "gaps": list(gaps), "time_basis": "UTC calendar"}
                 for key, (v, gaps) in sorted(groups.items(), key=lambda kv: self.page_order(keep, kv[0]))]
         flags = []
@@ -5051,6 +5064,10 @@ def reads_only_its_rows(e, bound, kinds, enums):
         return True
     if e[0] == "name":
         return e[1] in bound or e[1] in ("now", "ActorKind") + ACTOR_KINDS or e[1] in kinds or e[1] in enums
+    if e[0] == "call" and e[1][0] == "name":
+        # a function is named by its call, not read: its arguments are, and a function no row can answer is refused
+        # as the row meets it (D766)
+        return all(reads_only_its_rows(a, bound, kinds, enums) for a in e[2])
     if e[0] == "agg" and isinstance(e[3], str):
         bound = bound | {e[3]}
     return all(reads_only_its_rows(p, bound, kinds, enums) for p in e[1:] if isinstance(p, tuple)) and \

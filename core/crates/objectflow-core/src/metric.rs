@@ -156,15 +156,15 @@ fn finished_states(world: &World<'_>, owner: &str) -> Vec<String> {
 
 /// The standard metrics every type has (`declaration-syntax.md` §6.11), as
 /// `flow-format.md` §4.9 writes a formula, over a type `<T>`.
-fn standard(name: &str) -> Option<Json> {
+pub(crate) fn standard(name: &str) -> Option<Json> {
     Some(match name {
         "time_in_state" => json!({"source": "intervals", "item": "i",
-            "dimensions": {"state": "i.state", "month": "month(i.entered_at)"}, "expression": "median(i.duration)"}),
+            "dimensions": {"state": "i.state", "month": "month(i.entered_at)"}, "time_dimension": "i.entered_at", "expression": "median(i.duration)"}),
         "time_in_state_p80" => json!({"source": "intervals", "item": "i",
-            "dimensions": {"state": "i.state", "month": "month(i.entered_at)"}, "expression": "percentile(0.8, i.duration)"}),
+            "dimensions": {"state": "i.state", "month": "month(i.entered_at)"}, "time_dimension": "i.entered_at", "expression": "percentile(0.8, i.duration)"}),
         "throughput" => {
             json!({"source": "transitions", "item": "t", "filter": "t.completes and not t.imported and not t.migrated",
-            "dimensions": {"state": "t.to_state", "week": "week(t.occurred_at)", "actor_kind": "t.actor_kind"}, "expression": "count()"})
+            "dimensions": {"state": "t.to_state", "week": "week(t.occurred_at)", "actor_kind": "t.actor_kind"}, "time_dimension": "t.occurred_at", "expression": "count()"})
         }
         "work_in_progress" => json!({"source": "objects", "item": "o", "filter": "o.open",
             "dimensions": {"state": "o.state"}, "expression": "count()"}),
@@ -174,26 +174,26 @@ fn standard(name: &str) -> Option<Json> {
             "filter": "not t.imported and not t.migrated and not t.redacted",
             "dimensions": {"transition": "t.transition", "week": "week(t.occurred_at)",
                            "version": "t.declaration_version", "actor_kind": "t.actor_kind"},
-            "expression": "count()"}),
+            "time_dimension": "t.occurred_at", "expression": "count()"}),
         "refusals" => json!({"source": "attempt_counts", "item": "a", "filter": "a.enforced",
             "dimensions": {"transition": "a.transition", "clause": "a.clause", "remedy": "a.remedy",
                            "week": "week(a.day)", "version": "a.declaration_version", "actor_kind": "a.actor_kind"},
-            "expression": "sum(a.count)"}),
+            "time_dimension": "a.day", "expression": "sum(a.count)"}),
         "flags_raised" => json!({"source": "attempt_counts", "item": "a", "filter": "a.flagged",
             "dimensions": {"transition": "a.transition", "clause": "a.clause", "remedy": "a.remedy",
                            "week": "week(a.day)", "version": "a.declaration_version", "actor_kind": "a.actor_kind"},
-            "expression": "sum(a.count)"}),
+            "time_dimension": "a.day", "expression": "sum(a.count)"}),
         "refusal_rate" => {
             json!({"input_metrics": {"refused": "<T>.refusals", "applied": "<T>.transition_counts"},
             "group_by": ["transition", "clause", "week", "version", "actor_kind"], "expression": "refused * 1.000 / (refused + applied)"})
         }
         "override_counts" => {
             json!({"source": "transitions", "item": "t", "filter": "t.overrides and not t.imported",
-            "dimensions": {"state": "t.to_state", "reason": "t.reason", "week": "week(t.occurred_at)"}, "expression": "count()"})
+            "dimensions": {"state": "t.to_state", "reason": "t.reason", "week": "week(t.occurred_at)"}, "time_dimension": "t.occurred_at", "expression": "count()"})
         }
         "rework" => {
             json!({"source": "transitions", "item": "t", "filter": "t.returns and not t.imported and not t.migrated",
-            "dimensions": {"state": "t.to_state", "week": "week(t.occurred_at)"}, "expression": "count()"})
+            "dimensions": {"state": "t.to_state", "week": "week(t.occurred_at)"}, "time_dimension": "t.occurred_at", "expression": "count()"})
         }
         _ => return None,
     })
@@ -201,41 +201,41 @@ fn standard(name: &str) -> Option<Json> {
 
 /// The standard assignment metrics, over a type `<T>` and its assignee
 /// reference `<r>` (`declaration-syntax.md` §6.11).
-fn assignment(name: &str) -> Option<Json> {
+pub(crate) fn assignment(name: &str) -> Option<Json> {
     Some(match name {
         "open_work" => json!({"source": "objects", "item": "o", "filter": "o.open",
             "dimensions": {"assignee": "o.<r>"}, "expression": "count()"}),
         "time_unassigned" => {
             json!({"source": "intervals(<r>)", "item": "i", "filter": "i.value is null",
-            "dimensions": {"month": "month(i.entered_at)"}, "expression": "median(i.duration)"})
+            "dimensions": {"month": "month(i.entered_at)"}, "time_dimension": "i.entered_at", "expression": "median(i.duration)"})
         }
         "time_to_first_assignment" => json!({"source": "objects", "item": "o",
             "filter": "any(i in o.intervals(<r>) where i.value is not null)",
             "dimensions": {"month": "month(o.created_at)"},
-            "expression": "median(min(i in o.intervals(<r>) where i.value is not null: i.entered_at) - o.created_at)"}),
+            "time_dimension": "o.created_at", "expression": "median(min(i in o.intervals(<r>) where i.value is not null: i.entered_at) - o.created_at)"}),
         "time_with_assignee" => {
             json!({"source": "intervals(<r>)", "item": "i", "filter": "i.value is not null",
-            "dimensions": {"assignee": "i.value"}, "expression": "sum(i.duration)"})
+            "dimensions": {"assignee": "i.value"}, "time_dimension": "i.entered_at", "expression": "sum(i.duration)"})
         }
         "cycle_time_by_assignee" => json!({"source": "transitions", "item": "t",
             "filter": "t.completes and not t.imported and not t.migrated",
             "dimensions": {"assignee": "t.held(<r>)", "state": "t.to_state", "month": "month(t.occurred_at)"},
-            "expression": "median(t.occurred_at - t.object.created_at)"}),
+            "time_dimension": "t.occurred_at", "expression": "median(t.occurred_at - t.object.created_at)"}),
         "time_in_state_by_holder" => json!({"source": "intervals", "item": "i",
-            "dimensions": {"state": "i.state", "assignee": "i.held(<r>)"}, "expression": "median(i.duration)"}),
+            "dimensions": {"state": "i.state", "assignee": "i.held(<r>)"}, "time_dimension": "i.entered_at", "expression": "median(i.duration)"}),
         "handoffs" => {
             json!({"source": "objects", "item": "o", "filter": "any(i in o.intervals(<r>) where i.value is not null)",
             "dimensions": {"month": "month(o.created_at)"},
-            "expression": "avg(count(i in o.intervals(<r>) where i.value is not null) - 1)"})
+            "time_dimension": "o.created_at", "expression": "avg(count(i in o.intervals(<r>) where i.value is not null) - 1)"})
         }
         "reassigned_back" => {
             json!({"source": "objects", "item": "o", "dimensions": {"month": "month(o.created_at)"},
-            "expression": "count(where count(distinct i in o.intervals(<r>) where i.value is not null: i.value) < count(i in o.intervals(<r>) where i.value is not null))"})
+            "time_dimension": "o.created_at", "expression": "count(where count(distinct i in o.intervals(<r>) where i.value is not null: i.value) < count(i in o.intervals(<r>) where i.value is not null))"})
         }
         "acted_by_non_assignee" => json!({"source": "transitions", "item": "t",
             "filter": "t.held(<r>) is not null and not t.imported and not t.migrated and not t.redacted",
             "dimensions": {"transition": "t.transition"},
-            "expression": "count(where t.actor_id != t.held(<r>).actor_id) * 1.000 / count()"}),
+            "time_dimension": "t.occurred_at", "expression": "count(where t.actor_id != t.held(<r>).actor_id) * 1.000 / count()"}),
         "handoffs_by_object" => {
             json!({"source": "objects", "item": "o", "dimensions": {"object": "o.id"},
             "expression": "sum(count(i in o.intervals(<r>) where i.value is not null) - 1)"})
@@ -1938,6 +1938,12 @@ fn reads_only_its_rows(lib: &Library, item: &str, e: &Expr) -> bool {
                         .contains(&n.as_str())
                     || lib.types.contains_key(n)
                     || lib.enumerations.contains_key(n)
+            }
+            // a function is named by its call, not read: its arguments
+            // are, and a function no row can answer is refused as the row
+            // meets it (D766)
+            Expr::Call(f, args) if matches!(**f, Expr::Name(_)) => {
+                args.iter().all(|a| within(lib, bound, a))
             }
             // an aggregation binds its own item over what it ranges
             Expr::Agg { var: Some(v), .. } => {
@@ -4015,6 +4021,115 @@ metrics:
                 malformed,
                 "{}",
                 &filter[..filter.len().min(60)]
+            );
+        }
+    }
+
+    /// A metric's filter calls the language's functions on its rows'
+    /// fields: a function is named by its call, not read as a name the
+    /// filter starts from (D766). One no row answers is refused
+    /// `malformed_filter` as a row meets it, and a call asking an evaluator
+    /// starts from a name the filter does not bind.
+    #[test]
+    fn a_metric_filter_calls_a_function() {
+        let lib = Library::load(&[("jobs.yaml".into(), JOBS.into())]).unwrap();
+        let mut s = Store::sandbox(lib, 40 * 86_400).unwrap();
+        job(&mut s, json!({}));
+        let read = |filter: &str| {
+            let p = page_of(&s, "Job.jobs_opened", &[], Some(&[]), None, Some(filter));
+            p.refused.map_or_else(
+                || {
+                    json!(
+                        p.rows
+                            .iter()
+                            .map(|r| crate::wire::encode(&r.value))
+                            .collect::<Vec<_>>()
+                    )
+                },
+                |r| json!(r),
+            )
+        };
+        assert_eq!(
+            read("date(o.created_at) >= date(now) - 30 days"),
+            json!([1])
+        );
+        assert_eq!(read("date(o.created_at) < date(now) - 30 days"), json!([0]));
+        assert_eq!(read("month(o.created_at) == \"1970-02\""), json!([1]));
+        assert_eq!(read("length(o.id) > 0 and trim(o.id) == o.id"), json!([1]));
+        assert_eq!(read("nosuch(o.created_at) == 1"), json!("malformed_filter"));
+        assert_eq!(read("Rates.rate(o.id) > 0"), json!("malformed_filter"));
+        assert_eq!(
+            read("date(somewhere) == date(now)"),
+            json!("malformed_filter")
+        );
+    }
+
+    /// A standard metric whose rows carry a time declares `window on` it,
+    /// so a read's `over` takes the rows of the window ending now; one
+    /// counting what is open now declares none and is refused `no_window`,
+    /// and a combined one is windowed through its inputs (ADR-0303
+    /// decision 4).
+    #[test]
+    fn a_standard_metric_is_read_over_a_window() {
+        let lib = Library::load(&[("jobs.yaml".into(), JOBS.into())]).unwrap();
+        let mut s = Store::sandbox(lib, 0).unwrap();
+        let old = job(&mut s, json!({}));
+        take(&mut s, "start", &old);
+        s.now += 40 * DAY;
+        let new = job(&mut s, json!({}));
+        take(&mut s, "start", &new);
+        let page = |name: &str, over: Option<i64>| {
+            let p = page_of(&s, name, &[], Some(&[]), over, None);
+            p.refused.map_or_else(
+                || {
+                    json!(
+                        p.rows
+                            .iter()
+                            .map(|r| crate::wire::encode(&r.value))
+                            .collect::<Vec<_>>()
+                    )
+                },
+                |r| json!(r),
+            )
+        };
+        assert_eq!(page("Job.transition_counts", None), json!([4]));
+        assert_eq!(page("Job.transition_counts", Some(30 * DAY)), json!([2]));
+        for name in [
+            "time_in_state",
+            "time_in_state_p80",
+            "throughput",
+            "transition_counts",
+            "refusals",
+            "flags_raised",
+            "refusal_rate",
+            "override_counts",
+            "rework",
+            "time_unassigned.engineer",
+            "time_to_first_assignment.engineer",
+            "time_with_assignee.engineer",
+            "cycle_time_by_assignee.engineer",
+            "time_in_state_by_holder.engineer",
+            "handoffs.engineer",
+            "reassigned_back.engineer",
+            "acted_by_non_assignee.engineer",
+        ] {
+            assert_ne!(
+                page(&format!("Job.{name}"), Some(30 * DAY)),
+                json!("no_window"),
+                "{name}"
+            );
+        }
+        for name in [
+            "work_in_progress",
+            "oldest_open",
+            "open_work.engineer",
+            "handoffs_by_object.engineer",
+            "returns_by_object.engineer",
+        ] {
+            assert_eq!(
+                page(&format!("Job.{name}"), Some(30 * DAY)),
+                json!("no_window"),
+                "{name}"
             );
         }
     }

@@ -4421,9 +4421,11 @@ def test_what_a_read_answers_a_request_can_send_alike(tee):
     # decision 2)
     got = tee.post("/v1/get", {"id": far})
     assert (got.get("refused"), got.get("object_id")) == ("value_in_range", far), got
-    # a window back from now is positive
-    # a positive one is read, here refused as a value, since the metric takes none
-    assert tee.post("/v1/metric", {"actor": OP, "name": "Till.refusals", "over": "5 days"})["refused"] == "no_window"
+    # a window back from now is positive: a positive one is read, and refused
+    # as a value where the metric counts what is open now (ADR-0303)
+    assert tee.post("/v1/metric", {"actor": OP, "name": "Till.refusals", "over": "5 days"})["refused"] is None
+    assert tee.post("/v1/metric", {"actor": OP, "name": "Till.work_in_progress",
+                                   "over": "5 days"})["refused"] == "no_window"
     alike(tee)
     for base in (tee.core, tee.runner):
         for over in ("-5 days", "0 s"):

@@ -2,6 +2,23 @@
 
 What each release of ObjectFlow's engine changed, for whoever runs it or builds on it. Releases follow semantic versioning (ADR-0180 decision 6), and from 1.0.0 the wire `/v1`, flow format 1 and the store's upgrade are held to ADR-0180's promise; a change that may refuse what an earlier release accepted is listed under its own heading. Each release is tagged `v<version>`, its service built from the tag with a SHA-256 checksum (`.github/workflows/release.yml`), from 0.3.0 on; 0.1.0 and 0.2.0 were never tagged.
 
+## Unreleased
+
+### Changed, and may refuse what 0.35.1 accepted
+
+- A diagnostic's `top_refusal`, `would_be_refusal` and `top_flag` rows are grouped by transition, and a `top_refusal` row by its verdict too, so one clause refusing two transitions gives two rows. Their `subject` names the transition first: `"start, unsatisfied, small, self_serviceable, human"` where 0.35.1 gave `"small, self_serviceable, human"` (ADR-0303 decision 2, #141).
+- `longest_wait` measures a wait as an interval's `.duration` does, as `time_in_state` reads it. The span of a closed or terminal state an object is in now waits for nothing, so such a state has no measure, `null`, and comes last, where 0.35.1 measured it to now (ADR-0303 decision 3, #141).
+- Check 19 and check 56 check a guard's standard metric, `metric(<Type>.<name>)` or `metric(<Type>.<name>.<reference>)`, as they check a declared one: a name no standard metric has, an assignment metric over a reference that is no assignee, a dimension the metric lacks, and `over last` on one that counts what is open now. 0.35.1 loaded each, and answered every request of the transition `not run` (D767).
+
+### Added
+
+- Each diagnostic has `dimensions`, what it concerns part by part, named as the standard metrics name each part: `transition`, `state`, `label`, `assignee`, `verdict`, `clause`, `remedy`, `actor_kind` (ADR-0303 decision 1, #141).
+- Every standard metric whose rows carry a time declares `window on` it, so a reader's `over` and a guard's `over last` take the rows of a window ending now, as `refusals` over the last 30 days. `work_in_progress`, `oldest_open`, `open_work`, `handoffs_by_object` and `returns_by_object` count what is open now and still declare none (ADR-0303 decision 4, #141).
+
+### Fixed
+
+- A metric's filter calls the language's functions on its rows, as `date(t.occurred_at) >= date(now) - 30 days`, where both engines refused every call `malformed_filter`. A function no row answers is refused `malformed_filter` as a row meets it, and the reference runner now refuses so where it answered `501` (D766).
+
 ## 0.35.1, 2026-12-14
 
 A release before 1.0.0, as 0.35.0 was (ADR-0214), and a patch. It moves the service's TLS from *ring* to aws-lc-rs, with rustls 0.23.49 and ureq 3.6.0 (ADR-0302). It refuses nothing 0.35.0 accepted. It changes neither the store's own tables nor its built-ins, so its step from 0.35.0 records the release alone.

@@ -161,6 +161,54 @@ def test_a_metrics_parameters_are_read_alike(tee):
     assert tee.found[before:] == [], tee.found[before:]
 
 
+def test_a_standard_metric_is_read_over_a_window_alike(tee):
+    """A standard metric whose rows carry a time is read over a window
+    ending now, and one over what is open now is refused `no_window`
+    (ADR-0303 decision 4); and a metric's filter calls a function, one no
+    row answers refused (D766). Each answer is compared by the tee."""
+    tee.module = "bookings (windows)"
+    before = len(tee.found)
+    op = {"id": "operator"}
+    tee.post("/sandbox/load",
+             {"files": [{"name": "bookings.yaml", "text": BOOKINGS}]})
+    tee.post("/sandbox/clock", {"set": "2026-10-01T09:00:00Z"})
+    old = tee.post("/v1/request",
+                   {"actor": op, "type": "Booking", "transition": "book",
+                    "inputs": {"day": "2026-10-01"}})["object_id"]
+    tee.post("/v1/request", {"actor": op, "object_id": old, "transition": "end"})
+    tee.post("/v1/request", {"actor": op, "object_id": old, "transition": "end"})
+    tee.post("/sandbox/clock", {"set": "2026-11-09T09:00:00Z"})
+    new = tee.post("/v1/request",
+                   {"actor": op, "type": "Booking", "transition": "book",
+                    "inputs": {"day": "2026-11-09"}})["object_id"]
+    tee.post("/v1/request", {"actor": op, "object_id": new, "transition": "end"})
+
+    def read(name, **body):
+        page = tee.post("/v1/metric",
+                        {"actor": op, "name": f"Booking.{name}", "keep": [],
+                         **body})
+        return page["refused"] or [r["value"] for r in page["rows"]]
+
+    # the window holds what this month did, and not October's booking
+    for name in ("throughput", "transition_counts", "time_in_state",
+                 "refusals", "flags_raised", "override_counts", "rework"):
+        assert read(name, over="30 days") != "no_window", name
+    assert read("transition_counts") == [4]
+    assert read("transition_counts", over="30 days") == [2]
+    assert read("refusals") == [1]
+    assert read("refusals", over="30 days") == [0]
+    for name in ("work_in_progress", "oldest_open"):
+        assert read(name, over="30 days") == "no_window", name
+    # the same window as a filter, a function called on each row's time
+    assert read("transition_counts",
+                filter="date(t.occurred_at) >= date(now) - 30 days") == [2]
+    assert read("transition_counts",
+                filter='month(t.occurred_at) == "2026-10"') == [2]
+    assert read("transition_counts",
+                filter="nosuch(t.occurred_at) == 1") == "malformed_filter"
+    assert tee.found[before:] == [], tee.found[before:]
+
+
 
 NOTES = """module: notes
 categories: [live, closed]
