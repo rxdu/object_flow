@@ -7401,7 +7401,7 @@ def example_errors(doc, kinds, modules):
     can give, with the clause and remedy the rules declare (flow-format.md §11, ADR-0136)."""
     mod = doc["examples_for"]
     if mod not in modules:
-        return [(("examples_for",), "names", f"examples for {mod}, which is not among the modules checked")], {}, set()
+        return [(("examples_for",), "names", f"examples for {mod}, which is not among the modules checked")], {}, set(), set()
     kinds = dict(kinds)
     for m in modules.values():
         kinds.update(observation_kinds(m.get("types") or {}))
@@ -7412,8 +7412,9 @@ def example_errors(doc, kinds, modules):
     sequences = {n for m in modules.values() for n in (m.get("sequences") or {})}
     setups = doc.get("setups") or {}
     # each transition an example requests under test, by the examples that do, and each a setup's or an example's
-    # step takes or an expectation's `cascaded` names, which the coverage notice tells apart (ADR-0173 decision 6)
-    out, envs, requested, exercised = [], {}, {}, set()
+    # step takes or an expectation's `cascaded` names, which the coverage notice tells apart (ADR-0173 decision 6);
+    # and each rule an expectation names acting, a guard refusing or warning and an invariant violated (ADR-0304)
+    out, envs, requested, exercised, seen = [], {}, {}, set(), set()
     keys = [k for k in doc if k in EXAMPLES_ORDER]
     if keys != [k for k in EXAMPLES_ORDER if k in doc]:
         out.append(((keys[0],), "order", f"an examples file declares, in this order, {', '.join(EXAMPLES_ORDER)}"))
@@ -7805,6 +7806,8 @@ def example_errors(doc, kinds, modules):
                     out.append((here + ("warned",), "names", f"{cn} is not a guard {tn}.{xn} warns by"))
                 elif ct and cn not in ((kinds.get(ct) or {}).get("conditions") or {}):
                     out.append((here + ("warned",), "names", f"{c} names no condition of a type a module checked declares"))
+                else:
+                    seen.update(acting(kinds, tn, xn, c, "warn"))
             continue
         for k in ("state", "values", "cascaded", "warned", "occurred_at"):
             if k in want:
@@ -7838,6 +7841,7 @@ def example_errors(doc, kinds, modules):
                 return {f"{fn}.{an}_followed" for fn, _ft, an, _i, c in followed_by(kinds).get((k, t), []) if "where" in c}
             bare = "." not in clause
             if bare and cn in (x.get("guards") or {}):
+                seen.update(acting(kinds, tn, xn, clause, "deny"))
                 declared = conds.get(cn, {}).get("remedy")
                 if declared and declared != remedy and not asks(conds.get(cn)):
                     out.append((here + ("remedy",), "names", f"{tn}.{cn} declares the remedy {declared}, not {remedy}"))
@@ -7871,6 +7875,8 @@ def example_errors(doc, kinds, modules):
                                                    for v in (t.get("attributes") or {}).values()) else set()
             if cn not in (t.get("invariants") or {}) and cn not in generated:
                 out.append((here + ("clause",), "names", f"{clause} is not an invariant of {ct}"))
+            else:
+                seen.add(("invariant", ct, None, cn))
         elif verdict == "call_refused" and "clause" in want:
             # the refused call's clause, qualified by the type the call or creation reached (DESIGN.md §5.5)
             ct, _, cn = want["clause"].partition(".")
@@ -7879,9 +7885,66 @@ def example_errors(doc, kinds, modules):
             if not cn or (cn not in known and not cn.endswith(("_provided", "_invariant", "_unique", "_followed"))):
                 out.append((here + ("clause",), "names", f"{want['clause']} is not a condition, invariant or generated guard "
                                                          "of a type, written <Type>.<clause>"))
+            else:
+                seen.update(acting(kinds, tn, xn, want["clause"], "deny"))
+                if cn in (t.get("invariants") or {}):
+                    seen.add(("invariant", ct, None, cn))
         elif "clause" in want or ("remedy" in want and verdict != "call_refused"):
             out.append((here, "names", f"a request refused as {verdict} names no clause or remedy"))
-    return out, requested, exercised
+    return out, requested, exercised, seen
+
+
+def acting(kinds, tn, xn, clause, mode):
+    """The guards an expectation of a request of tn.xn names acting, each as (mode, type, transition, condition): the
+    transition's own guard of that mode, written bare, and a qualified one, <Type>.<condition>, of each transition of
+    that type the request reaches by a call, a creation, a cascade or a follow, or of every transition of the type
+    guarded so where it reaches a call whose target cannot be known (ADR-0304)."""
+    def mode_of(k, t):
+        return ((((kinds.get(k) or {}).get("transitions") or {}).get(t) or {}).get("guards") or {})
+    if "." not in clause:
+        return {(mode, tn, xn, clause)} if mode_of(tn, xn).get(clause) == mode else set()
+    ct, _, cn = clause.partition(".")
+    reached, blind = beyond(kinds, tn, xn)
+    pairs = [(ct, t) for t in ((kinds.get(ct) or {}).get("transitions") or {})] if blind else \
+        [(k, t) for k, t in reached if k == ct]
+    return {(mode, k, t, cn) for k, t in pairs if mode_of(k, t).get(cn) == mode}
+
+
+def unseen(mdoc, kinds, seen):
+    """The rules of the examined module's types that no example's expectation names acting, in order: each deny guard
+    no example sees refuse, each warn guard none sees warn, and each invariant a type declares none sees violated;
+    reported, never required (ADR-0304, ADR-0131 decision 5). An audit guard is left out, since no expectation names
+    its would-be refusal, and so is a generated guard, and an invariant a marking generates, `taken_by`'s or
+    `not_blank`'s, which the engine declares; a value's invariant, which the module writes, counts on each attribute
+    holding the value."""
+    out = []
+    for tn in mdoc.get("types") or {}:
+        t = kinds.get(tn) or {}
+        if t.get("abstract"):
+            continue
+        for xn, x in (t.get("transitions") or {}).items():
+            for cn, mode in (x.get("guards") or {}).items():
+                if mode in ("deny", "warn") and (mode, tn, xn, cn) not in seen:
+                    out.append((mode, tn, xn, cn))
+        # an invariant a marking generates, taken_by's or not_blank's, is the engine's rule, not one the module writes
+        out += [("invariant", tn, None, i) for i, spec in (t.get("invariants") or {}).items()
+                if ("invariant", tn, None, i) not in seen and not (isinstance(spec, dict) and (TAKEN in spec or NOT_BLANK in spec))]
+    return out
+
+
+def rule_coverage_notices(left, unread):
+    """The rule coverage notice, one for each rule no example sees act, naming the examples it counts nothing of,
+    those starting at the version before (flow-format.md §11.5, ADR-0304, ADR-0233)."""
+    tail = ("" if not unread else f"; {unread[0]} starts at the version before and counts nothing, since this check "
+            f"does not run it" if len(unread) == 1 else f"; {', '.join(unread)} start at the version before and count "
+            f"nothing, since this check does not run them")
+    said = {"deny": lambda tn, xn, cn: f"no example sees {tn}.{xn} refused by its guard {cn}: none expects unsatisfied "
+                                       f"naming {cn}, or call_refused naming {tn}.{cn} where its request reaches {tn}.{xn}",
+            "warn": lambda tn, xn, cn: f"no example sees {tn}.{xn} warn by its guard {cn}: none expects warned naming "
+                                       f"{cn}, or {tn}.{cn} where its request reaches {tn}.{xn}",
+            "invariant": lambda tn, _xn, cn: f"no example sees {tn}'s invariant {cn} violated: none expects "
+                                             f"invariant_violated naming it, or call_refused naming {tn}.{cn}"}
+    return [said[mode](tn, xn, cn) + tail for mode, tn, xn, cn in left]
 
 
 def uncovered(mdoc, kinds, requested, exercised):
@@ -8163,7 +8226,7 @@ def check(files, previous=None, analysed=None, examples=None, read=None, forms=N
     for f, idx, doc in example_files:
         errors = examples_schema_errors(doc)
         if not errors:
-            errors, requested, exercised = example_errors(doc, library, modules)
+            errors, requested, exercised, seen = example_errors(doc, library, modules)
             if examples is not None:
                 for (tn, xn), names in requested.items():
                     examples.setdefault(f"{tn}.{xn}", []).extend(names)
@@ -8172,6 +8235,9 @@ def check(files, previous=None, analysed=None, examples=None, read=None, forms=N
                 notes += [(f, line_of(idx, ("examples",)), "notice", "coverage", m)
                           for m in coverage_notices(doc["examples_for"], untaken, untested,
                                                     starting_before(doc))]
+                notes += [(f, line_of(idx, ("examples",)), "notice", "rule_coverage", m)
+                          for m in rule_coverage_notices(unseen(modules[doc["examples_for"]], library, seen),
+                                                         starting_before(doc))]
         found += [(f, line_of(idx, p), "fatal", c, m) for p, c, m in errors]
     if not found and len(loaded) + len(example_files) == len(files):
         converted = [to_text(doc, library) for _f, _t, _i, doc in loaded]
@@ -9902,6 +9968,131 @@ def examples_self_test(people, service, examples):
         hit = [x for x in found if x[3] == code and words in x[4]]
         ok &= bool(hit)
         print(f"  planted {name}: {'caught by ' + code + ', at ' + hit[0][0] + ':' + str(hit[0][1]) + ' ' + hit[0][4][:70] if hit else 'MISSED ' + str(found[:1])}")
+    return ok
+
+
+RULES = (
+    'module: rules\n'
+    'categories: [live, closed]\n'
+    'types:\n'
+    '  Box:\n'
+    '    description: A box, filled and sealed.\n'
+    '    tracking: record\n'
+    '    attributes:\n'
+    '      size: { type: int }\n'
+    '    states:\n'
+    '      OPEN: { category: live, description: Open. }\n'
+    '      SEALED: { category: closed, final: true, description: Sealed. }\n'
+    '    invariants:\n'
+    '      small: { description: A box holds at most 100., expression: "size <= 100" }\n'
+    '    conditions:\n'
+    '      filled: { description: The box holds something., expression: "size > 0", remedy: dependent }\n'
+    '      modest: { description: The box holds at most 50., expression: "size <= 50", remedy: dependent }\n'
+    '      tidy: { description: The box holds a round number., expression: "size != 7", remedy: dependent }\n'
+    '    transitions:\n'
+    '      make: { kind: initial, to: OPEN, required_inputs: [size] }\n'
+    '      grow: { kind: internal, from: [OPEN], required_inputs: [size] }\n'
+    '      seal: { kind: external, from: [OPEN], to: SEALED, guards: { filled: deny, modest: warn, tidy: audit } }\n'
+    '  Crate:\n'
+    '    description: A crate holding one box.\n'
+    '    tracking: record\n'
+    '    attributes:\n'
+    '      box: { reference: Box }\n'
+    '    states:\n'
+    '      PACKING: { category: live, description: Packing. }\n'
+    '      SHIPPED: { category: closed, final: true, description: Shipped. }\n'
+    '    transitions:\n'
+    '      pack: { kind: initial, to: PACKING, required_inputs: [box] }\n'
+    '      ship: { kind: external, from: [PACKING], to: SHIPPED, effect: [ { call: { target: box, transition: seal } } ] }\n'
+    '      refill:\n'
+    '        kind: internal\n'
+    '        from: [PACKING]\n'
+    '        inputs: { n: { type: int } }\n'
+    '        effect: [ { call: { target: box, transition: grow, inputs: { size: inputs.n } } } ]\n'
+)
+# each rule of RULES seen act two ways, bare and past a call (ADR-0304)
+RULES_EXAMPLES = {
+    "head": (
+        'examples_for: rules\n\n'
+        'setups:\n'
+        '  an_empty_box:\n'
+        '    description: An empty box in a crate.\n'
+        '    steps:\n'
+        '      - request: { type: Box, transition: make, as: box, inputs: { size: 0 } }\n'
+        '      - request: { type: Crate, transition: pack, as: crate, inputs: { box: box } }\n'
+        '  a_big_box:\n'
+        '    description: A box of 60 in a crate.\n'
+        '    steps:\n'
+        '      - request: { type: Box, transition: make, as: box, inputs: { size: 60 } }\n'
+        '      - request: { type: Crate, transition: pack, as: crate, inputs: { box: box } }\n\n'
+        'examples:\n'),
+    "refused": (
+        '  an_empty_box_is_not_sealed:\n'
+        '    description: An empty box is refused its seal.\n'
+        '    given: an_empty_box\n'
+        '    request: { object: box, transition: seal }\n'
+        '    expect: { verdict: unsatisfied, clause: filled, remedy: dependent }\n'),
+    "refused_past": (
+        '  an_empty_box_is_not_shipped:\n'
+        '    description: A crate holding an empty box is refused its shipping, which seals the box.\n'
+        '    given: an_empty_box\n'
+        '    request: { object: crate, transition: ship }\n'
+        '    expect: { verdict: call_refused, clause: Box.filled, remedy: dependent }\n'),
+    "warned": (
+        '  a_big_box_is_sealed_with_a_warning:\n'
+        '    description: A big box is sealed, warned of its size.\n'
+        '    given: a_big_box\n'
+        '    request: { object: box, transition: seal }\n'
+        '    expect: { verdict: applied, state: SEALED, warned: [modest] }\n'),
+    "warned_past": (
+        '  a_big_box_is_shipped_with_a_warning:\n'
+        '    description: A crate holding a big box is shipped, warned of the size of the box.\n'
+        '    given: a_big_box\n'
+        '    request: { object: crate, transition: ship }\n'
+        '    expect: { verdict: applied, state: SHIPPED, warned: [Box.modest] }\n'),
+    "violated": (
+        '  a_box_does_not_grow_past_100:\n'
+        '    description: A box is refused a size past 100.\n'
+        '    given: a_big_box\n'
+        '    request: { object: box, transition: grow, inputs: { size: 200 } }\n'
+        '    expect: { verdict: invariant_violated, clause: small, remedy: self_serviceable }\n'),
+    "violated_past": (
+        '  a_crate_does_not_refill_its_box_past_100:\n'
+        '    description: A crate is refused a refill that would grow its box past 100.\n'
+        '    given: a_big_box\n'
+        '    request: { object: crate, transition: refill, inputs: { n: 200 } }\n'
+        '    expect: { verdict: invariant_violated, clause: Box.small, remedy: self_serviceable }\n'),
+}
+
+
+def rule_coverage_plants():
+    """The rule coverage notice (ADR-0304): a module whose every deny guard, warn guard and invariant an example sees
+    act, bare and past a call, has none, and an audit guard is never named. Each way seen alone keeps the notice away,
+    and with both ways gone it names the rule; a guard a second transition uses is a rule of its own."""
+    ok = True
+    def run(drop=(), module=RULES):
+        text = RULES_EXAMPLES["head"] + "\n".join(v for k, v in RULES_EXAMPLES.items() if k != "head" and k not in drop)
+        found, notes = check([("rules.yaml", module), ("rules.examples.yaml", text)])
+        return found, sorted(n[4] for n in notes if n[3] == "rule_coverage")
+    said = {"refused": "no example sees Box.seal refused by its guard filled",
+            "warned": "no example sees Box.seal warn by its guard modest",
+            "violated": "no example sees Box's invariant small violated"}
+    found, left = run()
+    clean = not found and not left
+    ok &= clean
+    print(f"  rule coverage: every rule seen act names none: {'yes' if clean else 'NO: ' + str(found[:1] or left)}")
+    for way, rule in said.items():
+        for drop, expected in (((way,), []), ((way + "_past",), []), ((way, way + "_past"), [rule])):
+            found, left = run(drop)
+            hit = not found and [m.split(":")[0] for m in left] == expected
+            ok &= hit
+            print(f"  rule coverage, without {' and '.join(drop)}: {'names ' + str(expected or 'none') if hit else 'NOT: ' + str(found[:1] or left)}")
+    second = RULES.replace("      grow: { kind: internal,",
+                           "      close: { kind: external, from: [OPEN], to: SEALED, guards: { filled: deny } }\n      grow: { kind: internal,")
+    found, left = run(module=second)
+    hit = not found and [m.split(":")[0] for m in left] == ["no example sees Box.close refused by its guard filled"]
+    ok &= hit
+    print(f"  rule coverage: a guard a second transition uses is a rule of its own: {'yes' if hit else 'NOT: ' + str(found[:1] or left)}")
     return ok
 
 
@@ -16425,6 +16616,7 @@ def main():
     ok &= examples_self_test(people, (EXAMPLES / "service.yaml").read_text(), (EXAMPLES / "service.examples.yaml").read_text())
     ok &= inventory_plants(people)
     ok &= example_rule_plants()
+    ok &= rule_coverage_plants()
     ok &= unknown_plants(people)
     ok &= reference_plants(people)
     ok &= split_plants(people)

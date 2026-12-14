@@ -8,7 +8,7 @@ Draft, 2026-10-05. How the Rust core checks a flow description before it publish
 |---|---|---|---|
 | 1, 2: the strict load and the schemas | each file as written | `yaml`, `schema`, `syntax` | C1, done |
 | 3: imports, names and relationships, migrations, notices | each module through its view, machines and bases merged in | `imports`, `names`, `order`, `required`, `migration`, `metric`, `audit`, `warn`, `self_serviceable`, `unknown`, `before` | C1, done |
-| the names an examples file uses | each examples file against its module | `names`, `order`, `coverage` | C4, done |
+| the names an examples file uses | each examples file against its module | `names`, `order`, `coverage`, `rule_coverage` | C4, done |
 | 4: the sixty-four checks | every module converted to the internal form, one text | `check <n>` | C2, done |
 | 5: contradictions within one type | each type of the view | `contradiction`, `neverpasses` | C3, done |
 | 6: the examples | each examples file, run | `example`, `notrun` | C4, done |

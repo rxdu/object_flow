@@ -12,6 +12,7 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 
 ### Added
 
+- The flow checker's notice `rule_coverage` names each deny guard, warn guard and invariant of a module that no example in its examples file expects to act, one notice for each, since an example that never sees a rule act proves nothing of it. It refuses nothing (ADR-0304, #142).
 - Each diagnostic has `dimensions`, what it concerns part by part, named as the standard metrics name each part: `transition`, `state`, `label`, `assignee`, `verdict`, `clause`, `remedy`, `actor_kind` (ADR-0303 decision 1, #141).
 - Every standard metric whose rows carry a time declares `window on` it, so a reader's `over` and a guard's `over last` take the rows of a window ending now, as `refusals` over the last 30 days. `work_in_progress`, `oldest_open`, `open_work`, `handoffs_by_object` and `returns_by_object` count what is open now and still declare none (ADR-0303 decision 4, #141).
 

@@ -96,9 +96,17 @@ const COVERED: &[&str] = &[
     "check 43",
 ];
 /// In an examples file, its load, its shape, what its setups and examples
-/// name, with the transitions no example requests, and each example run (C4).
+/// name, with the transitions no example requests and the rules none sees
+/// act (ADR-0304), and each example run (C4).
 const COVERED_IN_EXAMPLES: &[&str] = &[
-    "yaml", "schema", "names", "order", "coverage", "example", "notrun",
+    "yaml",
+    "schema",
+    "names",
+    "order",
+    "coverage",
+    "rule_coverage",
+    "example",
+    "notrun",
 ];
 
 /// The codes `COVERED` lists that no case makes, a plant or a design module,
@@ -185,8 +193,23 @@ fn every_covered_code_is_made_by_a_case_or_named_unplanted() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The service checks a description on a request's thread, whose stack is
+/// 16 MiB (`objectflow-service`'s `WORKER_STACK`), so the cases run on one as
+/// large: a chain of derived attributes at the depth bound took all but
+/// 16 KiB of a debug test thread's 2 MiB, measured 2026-12-14.
 #[test]
 fn the_core_finds_what_the_flow_checker_finds() {
+    let ran = std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(compare_every_case)
+        .expect("a thread for the cases")
+        .join();
+    if let Err(panic) = ran {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+fn compare_every_case() {
     let dir = plants();
     let cases = cases();
     let blob = |key: &str| {

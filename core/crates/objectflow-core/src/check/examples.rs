@@ -31,6 +31,15 @@ pub type Requested = BTreeMap<(String, String), Vec<String>>;
 /// from those requested under test (ADR-0173 decision 6).
 pub type Exercised = BTreeSet<(String, String)>;
 
+/// A rule of a type: a guard, as its mode (`deny` or `warn`), its type, its
+/// transition and its condition, or an invariant, as `invariant`, its type,
+/// no transition and its name (ADR-0304).
+pub type Rule = (String, String, Option<String>, String);
+
+/// Each rule an examples file's expectations name acting: a guard refusing
+/// or warning, an invariant violated (ADR-0304).
+pub type Seen = BTreeSet<Rule>;
+
 const EXAMPLES_ORDER: &[&str] = &["examples_for", "setups", "examples"];
 const GENERATED_GUARDS: &[&str] = &[
     "actor_known",
@@ -196,6 +205,7 @@ struct Checker {
     machines: BTreeSet<String>,
     sequences: BTreeSet<String>,
     exercised: RefCell<Exercised>,
+    seen: Seen,
     out: Found,
 }
 
@@ -883,13 +893,14 @@ const PUBLISHED: &str = " published";
 /// import may refresh it (ADR-0176 decision 4).
 const IMPORTED: &str = " imported ";
 
-/// An examples file's findings, the transitions its examples request, and
-/// those its steps take or its expectations' `cascaded` name.
+/// An examples file's findings, the transitions its examples request, those
+/// its steps take or its expectations' `cascaded` name, and the rules its
+/// expectations name acting.
 pub fn example_errors(
     doc: &Value,
     library: &Obj,
     modules: &BTreeMap<String, Value>,
-) -> (Found, Requested, Exercised) {
+) -> (Found, Requested, Exercised, Seen) {
     let module = str_or(doc, "examples_for", "");
     if !modules.contains_key(&module) {
         return (
@@ -900,6 +911,7 @@ pub fn example_errors(
             )],
             Requested::new(),
             Exercised::new(),
+            Seen::new(),
         );
     }
     // an observation kind is recorded by its generated creation, `record`
@@ -946,6 +958,7 @@ pub fn example_errors(
         machines,
         sequences,
         exercised: RefCell::new(Exercised::new()),
+        seen: Seen::new(),
         out: Found::new(),
     };
     let setups = obj(doc, "setups").clone();
@@ -1234,7 +1247,55 @@ pub fn example_errors(
         );
     }
     let exercised = c.exercised.take();
-    (c.out, requested, exercised)
+    (c.out, requested, exercised, c.seen)
+}
+
+/// The guards an expectation of a request of `tn.xn` names acting: the
+/// transition's own guard of that mode, written bare, and a qualified one,
+/// `<Type>.<condition>`, of each transition of that type the request reaches
+/// by a call, a creation, a cascade or a follow, or of every transition of
+/// the type guarded so where it reaches a call whose target cannot be known
+/// (ADR-0304).
+fn acting(kinds: &Obj, tn: &str, xn: &str, clause: &str, mode: &str) -> Vec<Rule> {
+    let guarded = |k: &str, t: &str, cn: &str| {
+        kinds
+            .get(k)
+            .and_then(|v| v.get("transitions"))
+            .and_then(|v| v.get(t))
+            .is_some_and(|x| obj(x, "guards").get(cn).map(py_str).as_deref() == Some(mode))
+    };
+    let rule = |k: &str, t: &str, cn: &str| {
+        (
+            mode.to_string(),
+            k.to_string(),
+            Some(t.to_string()),
+            cn.to_string(),
+        )
+    };
+    let Some((ct, cn)) = clause.split_once('.') else {
+        return if guarded(tn, xn, clause) {
+            vec![rule(tn, xn, clause)]
+        } else {
+            Vec::new()
+        };
+    };
+    let (reached, blind) = beyond(kinds, tn, xn);
+    let pairs: Pairs = if blind {
+        kinds
+            .get(ct)
+            .map(|t| keys(t, "transitions"))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| (ct.to_string(), t))
+            .collect()
+    } else {
+        reached.into_iter().filter(|(k, _)| k == ct).collect()
+    };
+    pairs
+        .iter()
+        .filter(|(k, t)| guarded(k, t, cn))
+        .map(|(k, t)| rule(k, t, cn))
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1366,6 +1427,7 @@ fn expect_errors(
                         "names",
                         format!("{cn} is not a guard {tn}.{xn} warns by"),
                     ));
+                    continue;
                 }
             } else if !c
                 .kinds
@@ -1377,7 +1439,10 @@ fn expect_errors(
                     "names",
                     format!("{w} names no condition of a type a module checked declares"),
                 ));
+                continue;
             }
+            let acts = acting(&c.kinds, tn, xn, &w, "warn");
+            c.seen.extend(acts);
         }
         return;
     }
@@ -1465,6 +1530,8 @@ fn expect_errors(
             };
             let bare = !clause.contains('.');
             if bare && obj(x, "guards").contains_key(&cn) {
+                let acts = acting(kinds, tn, xn, &clause, "deny");
+                c.seen.extend(acts);
                 let declared = conds
                     .get(&cn)
                     .map(|c| str_or(c, "remedy", ""))
@@ -1559,6 +1626,8 @@ fn expect_errors(
                     "names",
                     format!("{clause} is not an invariant of {ct}"),
                 ));
+            } else {
+                c.seen.insert(("invariant".to_string(), ct, None, cn));
             }
         }
         "call_refused" if want.get("clause").is_some() => {
@@ -1580,6 +1649,18 @@ fn expect_errors(
                     "names",
                     format!("{clause} is not a condition, invariant or generated guard of a type, written <Type>.<clause>"),
                 ));
+            } else {
+                let invariant = obj(t, "invariants").contains_key(cn);
+                let acts = acting(&c.kinds, tn, xn, &clause, "deny");
+                c.seen.extend(acts);
+                if invariant {
+                    c.seen.insert((
+                        "invariant".to_string(),
+                        ct.to_string(),
+                        None,
+                        cn.to_string(),
+                    ));
+                }
             }
         }
         _ if want.get("clause").is_some()
@@ -1646,6 +1727,82 @@ pub fn starting_before(doc: &Value) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// The rules of the examined module's types that no example's expectation
+/// names acting, in order: each deny guard no example sees refuse, each warn
+/// guard none sees warn, and each invariant a type declares none sees
+/// violated; reported, never required (ADR-0304, ADR-0131 decision 5). An
+/// audit guard is left out, since no expectation names its would-be
+/// refusal, and so is a generated guard, and an invariant a marking
+/// generates, `taken_by`'s or `not_blank`'s, which the engine declares; a
+/// value's invariant, which the module writes, counts on each attribute
+/// holding the value.
+fn unseen(mdoc: &Value, kinds: &Obj, seen: &Seen) -> Vec<Rule> {
+    let mut out = Vec::new();
+    for tn in keys(mdoc, "types") {
+        let Some(t) = kinds.get(&tn) else { continue };
+        if flag(t, "abstract") {
+            continue;
+        }
+        for (xn, x) in obj(t, "transitions") {
+            for (cn, mode) in obj(x, "guards") {
+                let mode = py_str(mode);
+                let rule = (mode.clone(), tn.clone(), Some(xn.clone()), cn.clone());
+                if matches!(mode.as_str(), "deny" | "warn") && !seen.contains(&rule) {
+                    out.push(rule);
+                }
+            }
+        }
+        for (i, spec) in obj(t, "invariants") {
+            let rule = ("invariant".to_string(), tn.clone(), None, i.clone());
+            let marked = spec.get(super::view::TAKEN).is_some()
+                || spec.get(super::view::NOT_BLANK).is_some();
+            if !seen.contains(&rule) && !marked {
+                out.push(rule);
+            }
+        }
+    }
+    out
+}
+
+/// The rule coverage notice's messages for an examples file of a module,
+/// one for each rule its examples do not see act (ADR-0304).
+pub fn rule_coverage(mdoc: &Value, kinds: &Obj, seen: &Seen, unread: &[String]) -> Vec<String> {
+    rule_coverage_notices(&unseen(mdoc, kinds, seen), unread)
+}
+
+/// The rule coverage notice, one for each rule no example sees act, naming
+/// the examples it counts nothing of, those starting at the version before
+/// (`flow-format.md` §11.5, ADR-0304, ADR-0233).
+fn rule_coverage_notices(left: &[Rule], unread: &[String]) -> Vec<String> {
+    let tail = match unread {
+        [] => String::new(),
+        [one] => format!(
+            "; {one} starts at the version before and counts nothing, since this check does not run it"
+        ),
+        many => format!(
+            "; {} start at the version before and count nothing, since this check does not run them",
+            many.join(", ")
+        ),
+    };
+    left.iter()
+        .map(|(mode, tn, xn, cn)| {
+            let xn = xn.as_deref().unwrap_or_default();
+            let said = match mode.as_str() {
+                "deny" => format!(
+                    "no example sees {tn}.{xn} refused by its guard {cn}: none expects unsatisfied naming {cn}, or call_refused naming {tn}.{cn} where its request reaches {tn}.{xn}"
+                ),
+                "warn" => format!(
+                    "no example sees {tn}.{xn} warn by its guard {cn}: none expects warned naming {cn}, or {tn}.{cn} where its request reaches {tn}.{xn}"
+                ),
+                _ => format!(
+                    "no example sees {tn}'s invariant {cn} violated: none expects invariant_violated naming it, or call_refused naming {tn}.{cn}"
+                ),
+            };
+            format!("{said}{tail}")
+        })
+        .collect()
 }
 
 /// The coverage notice's two parts, each where it names a transition, and

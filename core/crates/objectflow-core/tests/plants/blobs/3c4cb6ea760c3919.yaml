@@ -1,0 +1,38 @@
+module: rules
+categories: [live, closed]
+types:
+  Box:
+    description: A box, filled and sealed.
+    tracking: record
+    attributes:
+      size: { type: int }
+    states:
+      OPEN: { category: live, description: Open. }
+      SEALED: { category: closed, final: true, description: Sealed. }
+    invariants:
+      small: { description: A box holds at most 100., expression: "size <= 100" }
+    conditions:
+      filled: { description: The box holds something., expression: "size > 0", remedy: dependent }
+      modest: { description: The box holds at most 50., expression: "size <= 50", remedy: dependent }
+      tidy: { description: The box holds a round number., expression: "size != 7", remedy: dependent }
+    transitions:
+      make: { kind: initial, to: OPEN, required_inputs: [size] }
+      close: { kind: external, from: [OPEN], to: SEALED, guards: { filled: deny } }
+      grow: { kind: internal, from: [OPEN], required_inputs: [size] }
+      seal: { kind: external, from: [OPEN], to: SEALED, guards: { filled: deny, modest: warn, tidy: audit } }
+  Crate:
+    description: A crate holding one box.
+    tracking: record
+    attributes:
+      box: { reference: Box }
+    states:
+      PACKING: { category: live, description: Packing. }
+      SHIPPED: { category: closed, final: true, description: Shipped. }
+    transitions:
+      pack: { kind: initial, to: PACKING, required_inputs: [box] }
+      ship: { kind: external, from: [PACKING], to: SHIPPED, effect: [ { call: { target: box, transition: seal } } ] }
+      refill:
+        kind: internal
+        from: [PACKING]
+        inputs: { n: { type: int } }
+        effect: [ { call: { target: box, transition: grow, inputs: { size: inputs.n } } } ]

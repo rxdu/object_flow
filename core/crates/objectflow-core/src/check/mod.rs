@@ -880,7 +880,8 @@ pub fn checked_as(
                 .map(|(path, message)| (path, "schema".to_string(), message))
                 .collect();
         if errors.is_empty() {
-            let (named, requested, exercised) = examples::example_errors(doc, &library, &by_name);
+            let (named, requested, exercised, seen) =
+                examples::example_errors(doc, &library, &by_name);
             for ((tn, xn), names) in &requested {
                 out.examples
                     .entry(format!("{tn}.{xn}"))
@@ -898,6 +899,17 @@ pub fn checked_as(
                         line: node.line_at(&[crate::yaml::Seg::Key("examples".into())]),
                         severity: Severity::Notice,
                         code: "coverage".into(),
+                        message,
+                    });
+                }
+                // each rule no example sees act (ADR-0304)
+                for message in examples::rule_coverage(&by_name[&module], &library, &seen, &unread)
+                {
+                    found.push(Finding {
+                        file: file.clone(),
+                        line: node.line_at(&[crate::yaml::Seg::Key("examples".into())]),
+                        severity: Severity::Notice,
+                        code: "rule_coverage".into(),
                         message,
                     });
                 }

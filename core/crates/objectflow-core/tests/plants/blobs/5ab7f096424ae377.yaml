@@ -1,0 +1,44 @@
+examples_for: rules
+
+setups:
+  an_empty_box:
+    description: An empty box in a crate.
+    steps:
+      - request: { type: Box, transition: make, as: box, inputs: { size: 0 } }
+      - request: { type: Crate, transition: pack, as: crate, inputs: { box: box } }
+  a_big_box:
+    description: A box of 60 in a crate.
+    steps:
+      - request: { type: Box, transition: make, as: box, inputs: { size: 60 } }
+      - request: { type: Crate, transition: pack, as: crate, inputs: { box: box } }
+
+examples:
+  an_empty_box_is_not_sealed:
+    description: An empty box is refused its seal.
+    given: an_empty_box
+    request: { object: box, transition: seal }
+    expect: { verdict: unsatisfied, clause: filled, remedy: dependent }
+
+  an_empty_box_is_not_shipped:
+    description: A crate holding an empty box is refused its shipping, which seals the box.
+    given: an_empty_box
+    request: { object: crate, transition: ship }
+    expect: { verdict: call_refused, clause: Box.filled, remedy: dependent }
+
+  a_big_box_is_sealed_with_a_warning:
+    description: A big box is sealed, warned of its size.
+    given: a_big_box
+    request: { object: box, transition: seal }
+    expect: { verdict: applied, state: SEALED, warned: [modest] }
+
+  a_big_box_is_shipped_with_a_warning:
+    description: A crate holding a big box is shipped, warned of the size of the box.
+    given: a_big_box
+    request: { object: crate, transition: ship }
+    expect: { verdict: applied, state: SHIPPED, warned: [Box.modest] }
+
+  a_crate_does_not_refill_its_box_past_100:
+    description: A crate is refused a refill that would grow its box past 100.
+    given: a_big_box
+    request: { object: crate, transition: refill, inputs: { n: 200 } }
+    expect: { verdict: invariant_violated, clause: Box.small, remedy: self_serviceable }

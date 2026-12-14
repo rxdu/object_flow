@@ -301,4 +301,4 @@ A refusal names its clause and one of five remedies, the one a caller acts on: `
 | 5. logic | `contradiction` |
 | 6. examples | `example` |
 
-Notices, which refuse nothing: `hides_member`, `audit`, `warn`, `self_serviceable`, `reason_kept`, `unwritten`, `imports`, `metric`, `coverage`, `neverpasses`, `before`, `unknown`, `absent`, `undecided`, `notrun`, `migration`, `veto`, `agent_open`, `taken_by_dropped`, `unbounded_reach`, `publishing_open`, `personal_dropped`, `rule_changed`.
+Notices, which refuse nothing: `hides_member`, `audit`, `warn`, `self_serviceable`, `reason_kept`, `unwritten`, `imports`, `metric`, `coverage`, `rule_coverage`, `neverpasses`, `before`, `unknown`, `absent`, `undecided`, `notrun`, `migration`, `veto`, `agent_open`, `taken_by_dropped`, `unbounded_reach`, `publishing_open`, `personal_dropped`, `rule_changed`.
