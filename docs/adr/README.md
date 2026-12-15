@@ -178,7 +178,7 @@
 | [0174](0174-a-deployments-service-its-first-slice.md) | A deployment's service, its first slice | Accepted (ADR-0182); decision 7 replaced by ADR-0175 — superseded in part by ADR-0213 |
 | [0175](0175-the-evaluators-http-transport.md) | The evaluators' HTTP transport | Accepted (ADR-0182) — superseded in part by ADR-0302 |
 | [0176](0176-the-second-procurement-reviews-questions-decided.md) | The second procurement review's questions, decided | Decided by the author |
-| [0177](0177-an-engine-releases-upgrade-as-built.md) | An engine release's upgrade, as built | Accepted (ADR-0182) |
+| [0177](0177-an-engine-releases-upgrade-as-built.md) | An engine release's upgrade, as built | Accepted (ADR-0182) — later refined by ADR-0180, ADR-0246, ADR-0305 |
 | [0178](0178-more-than-one-request-at-a-time.md) | More than one request at a time | Accepted (ADR-0182) |
 | [0179](0179-what-an-application-acts-on-a-refusals-detail-and-pages.md) | What an application acts on: a refusal's detail, and pages | Accepted (ADR-0182) |
 | [0180](0180-what-a-release-promises.md) | What a release promises | Accepted (ADR-0182), binding from release 1.0.0 |
@@ -305,4 +305,5 @@
 | [0302](0302-the-cores-tls-on-aws-lc-rs.md) | The core's TLS on aws-lc-rs | Decided by the author |
 | [0303](0303-diagnostics-name-their-parts-and-the-standard-metrics-are-windowed.md) | Diagnostics name their parts, a wait is measured as time in state is, and the standard metrics are windowed | Decided under the author's direction |
 | [0304](0304-a-notice-names-each-rule-no-example-sees-act.md) | A notice names each rule no example sees act | Decided under the author's direction |
+| [0305](0305-a-standard-metrics-change-that-only-lets-a-guard-answer-re-records-no-flow.md) | A standard metric's change that only lets a guard answer re-records no flow | Accepted by the author; decision 3 under the author's direction |
 | [0183](0183-production-readiness-the-authors-four-decisions-and-the-services-hardening.md) | Production readiness: the author's four decisions, and the service's hardening | Decisions 1–4 decided by the author; 5–10 built under them; SIGTERM's dependency put to the author |

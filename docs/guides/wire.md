@@ -258,8 +258,8 @@ A service started on a store an earlier release made answers every operation but
 POST /v1/upgrade
 {"actor": {"id": "operator"}, "dry_run": true}
 
-{"from": "objectflow-core 0.35.0", "to": "objectflow-core 0.35.1", "dry_run": true, "upgraded": false,
- "steps": [{"release": "objectflow-core 0.35.1", "changes": "nothing in the store's own tables or its built-ins, which are 0.35.0's: the step records the release alone"}],
+{"from": "objectflow-core 0.35.1", "to": "objectflow-core 0.36.0", "dry_run": true, "upgraded": false,
+ "steps": [{"release": "objectflow-core 0.36.0", "changes": "sixteen standard metrics window on their time, so a guard reading one over a window decides where 0.35.1 answered not_run, and nothing in the store's own tables: the step records the release alone and re-records no flow (ADR-0305)"}],
  "restored": null}
 ```
 

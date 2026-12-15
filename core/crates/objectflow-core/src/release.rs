@@ -362,7 +362,7 @@ pub const RELEASES: &[Release] = &[
         name: "objectflow-core 0.35.0",
         from: &["objectflow-core 0.34.0"],
         fingerprint: "sha256:d0f96b39a4fa49d8caee7600745e7235fc1694f79ca2a72063cde808a4a4d74e",
-        changes: "nothing in the store's own tables or its built-ins, which are 0.34.0's: the step records the release alone",
+        changes: "four standard metrics gain the version dimension their table gives them (D719), and nothing in the store's own tables: the step records the release alone and re-records no flow (ADR-0305)",
         builtins_changed: false,
         migrate: |_, _| Ok(()),
     },
@@ -371,6 +371,17 @@ pub const RELEASES: &[Release] = &[
         from: &["objectflow-core 0.35.0"],
         fingerprint: "sha256:d0f96b39a4fa49d8caee7600745e7235fc1694f79ca2a72063cde808a4a4d74e",
         changes: "nothing in the store's own tables or its built-ins, which are 0.35.0's: the step records the release alone",
+        builtins_changed: false,
+        migrate: |_, _| Ok(()),
+    },
+    // a guard reading a standard metric over a window answered not_run
+    // on 0.35.1 and decides on 0.36.0, so no flow is re-recorded; the
+    // fingerprint moves, now digesting each definition (ADR-0305)
+    Release {
+        name: "objectflow-core 0.36.0",
+        from: &["objectflow-core 0.35.1"],
+        fingerprint: "sha256:9a91a3606490f9b72e2245189fd728f76f4f2bf2878604aa214c4c7ebfbf273b",
+        changes: "sixteen standard metrics window on their time, so a guard reading one over a window decides where 0.35.1 answered not_run, and nothing in the store's own tables: the step records the release alone and re-records no flow (ADR-0305)",
         builtins_changed: false,
         migrate: |_, _| Ok(()),
     },

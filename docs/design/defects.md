@@ -779,6 +779,7 @@ Findings from every review of this design. It began as the implementation-readin
 | [D765](#d765) | An erasure admits a rule its own effect breaks | Resolved |
 | [D766](#d766) | A metric's filter refuses every function call | Resolved |
 | [D767](#d767) | The checkers check no guard's reference to a standard metric | Resolved |
+| [D768](#d768) | 0.35.0's upgrade step says its built-ins are unchanged, though four standard metrics changed | Resolved |
 ---
 
 ## Severity 1: breaks the model or a running system
@@ -4911,3 +4912,7 @@ Brought to the author the day it was found, with a recommendation (`TODO.md`, un
 
 **Resolved** 2026-12-14: both checkers resolve `<Type>.<name>` and `<Type>.<name>.<reference>` as the engines do, a standard metric of a concrete type or an assignment one over an assignee reference, and check its dimensions and its window (ADR-0303 decision 4). Held by four plants of the flow checker's self-test, which the core's checker is held to.
 
+### D768
+**0.35.0's upgrade step says its built-ins are unchanged, though four standard metrics changed.** D719 gave `transition_counts`, `refusals`, `flags_raised` and `refusal_rate` a `version` dimension in 0.35.0. That release's step in the registry reads "nothing in the store's own tables or its built-ins" (`release.rs`, `RELEASES`), and its `CHANGELOG.md` entry says no built-in changed. The test holding the registry's last fingerprint to the core's did not fail, since the fingerprint digested each standard metric's name and not its definition (`store.rs`, `release_fingerprint`). So a release could change a standard metric with no step saying so, as 0.36.0's windows (ADR-0303 decision 4) would have. Found 2026-12-15 preparing 0.36.0's step, reading `storage-schema.md` §12 step 3 beside the registry.
+
+**Resolved** 2026-12-15 by ADR-0305, at the author's direction the same day ("go with your recommendation"): the fingerprint digests each standard and assignment metric's definition beside its name, and 0.35.0's step names D719's change. The registry test fails with one assignment metric's filter changed, the fingerprint moving from the registry's. `CHANGELOG.md`'s 0.35.0 entry carries a one-line correction.

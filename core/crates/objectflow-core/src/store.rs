@@ -274,8 +274,16 @@ pub fn release_fingerprint() -> String {
             }
         }
     }
+    // each standard metric's definition beside its name, the assignment
+    // ones' too, so a release changing one is a new release whose step
+    // says what it changes (ADR-0305 decision 3)
     for m in crate::metric::STANDARD_NAMES {
-        h.update(format!("metric {m}\n").as_bytes());
+        let spec = crate::metric::standard(m).unwrap_or_default();
+        h.update(format!("metric {m} {spec}\n").as_bytes());
+    }
+    for m in crate::metric::ASSIGNMENT_NAMES {
+        let spec = crate::metric::assignment(m).unwrap_or_default();
+        h.update(format!("assignment metric {m} {spec}\n").as_bytes());
     }
     // a declared type's table, for an attribute of every type a store
     // holds, and a value of each as its column holds it, so a release that

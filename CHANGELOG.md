@@ -2,7 +2,9 @@
 
 What each release of ObjectFlow's engine changed, for whoever runs it or builds on it. Releases follow semantic versioning (ADR-0180 decision 6), and from 1.0.0 the wire `/v1`, flow format 1 and the store's upgrade are held to ADR-0180's promise; a change that may refuse what an earlier release accepted is listed under its own heading. Each release is tagged `v<version>`, its service built from the tag with a SHA-256 checksum (`.github/workflows/release.yml`), from 0.3.0 on; 0.1.0 and 0.2.0 were never tagged.
 
-## Unreleased
+## 0.36.0, 2026-12-15
+
+A release before 1.0.0, as 0.35.1 was (ADR-0214), and a minor, since it refuses what 0.35.1 accepted, listed below. It carries ADR-0303, by which a diagnostic names its parts, a wait is measured as time in state is, and the standard metrics are windowed (#141), with D766 and D767; ADR-0304, the flow checker's notice `rule_coverage` (#142); and ADR-0305, with D768. It changes none of the store's own tables. It changes sixteen standard metrics, so a guard reading one over a window decides where 0.35.1 answered `not_run`. Its step from 0.35.1 records the release alone and re-records no flow (ADR-0305).
 
 ### Changed, and may refuse what 0.35.1 accepted
 
@@ -19,6 +21,7 @@ What each release of ObjectFlow's engine changed, for whoever runs it or builds 
 ### Fixed
 
 - A metric's filter calls the language's functions on its rows, as `date(t.occurred_at) >= date(now) - 30 days`, where both engines refused every call `malformed_filter`. A function no row answers is refused `malformed_filter` as a row meets it, and the reference runner now refuses so where it answered `501` (D766).
+- The store's fingerprint, which a test holds to the registry of releases, digests each standard metric's definition beside its name. A release changing one now names the change in its upgrade step, and 0.35.0's step names its four (D768, ADR-0305).
 
 ## 0.35.1, 2026-12-14
 
@@ -32,6 +35,8 @@ A release before 1.0.0, as 0.35.0 was (ADR-0214), and a patch. It moves the serv
 ## 0.35.0, 2026-12-11
 
 A release before 1.0.0, as 0.34.0 was (ADR-0214), and a minor, since it refuses what 0.34.0 accepted, listed below. It carries ADR-0299, which answered the third cold reading's open questions (D516), with the defects found answering them (D713 to D744); ADR-0301, by which a part's or a follower's refusal names that object (D737, D752); the two YAML loaders reading alike (D710 to D712); what an erasure and a publish's redaction leave of a person's value, and which rules an erasure admits (D745 to D751, D753 to D757, D759, D760, D765); and what a publish makes of an attribute or a set a version adds or drops (D758, D761 to D763). It changes neither the store's own tables nor its built-ins, so its step from 0.34.0 records the release alone.
+
+*Corrected 2026-12-15: this release changed four standard metrics, which gained a `version` dimension (D719), so its built-ins did change. Its step re-records no flow (D768, ADR-0305).*
 
 ### Changed, and may refuse what 0.34.0 accepted
 
