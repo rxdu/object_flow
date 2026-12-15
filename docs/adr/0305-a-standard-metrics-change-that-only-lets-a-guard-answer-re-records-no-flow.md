@@ -1,6 +1,6 @@
 # ADR-0305: A standard metric's change that only lets a guard answer re-records no flow
 
-- **Status:** **Accepted** by the author, 2026-12-15 ("go with your recommendation"), on the recommendation put the same day while cutting 0.36.0: decisions 1, 2 and 4 as put. Decision 3, D768's fix found writing this record, is accepted in advance under the author's direction of 2026-09-28 as a confident recommendation.
+- **Status:** **Accepted** by the author, 2026-12-15 ("go with your recommendation"), on the recommendation put the same day while cutting 0.36.0: decisions 1, 2 and 4 as put. Decision 3, D768's fix found writing this record, was accepted in advance under the author's direction of 2026-09-28 as a confident recommendation, and confirmed by the author the same day ("keep the fingerprint fix").
 - **Date:** 2026-12-15
 - **Refines:** ADR-0177 decision 6 (step 3 of `storage-schema.md` §12, not built)
 - **Relates to:** `storage-schema.md` §12; `DESIGN.md` §5.9; ADR-0303 decision 4 (the standard metrics' windows); ADR-0147 and ADR-0105 (the built-ins change only through a reported, recorded act); D719; D768

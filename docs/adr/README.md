@@ -305,5 +305,5 @@
 | [0302](0302-the-cores-tls-on-aws-lc-rs.md) | The core's TLS on aws-lc-rs | Decided by the author |
 | [0303](0303-diagnostics-name-their-parts-and-the-standard-metrics-are-windowed.md) | Diagnostics name their parts, a wait is measured as time in state is, and the standard metrics are windowed | Decided under the author's direction |
 | [0304](0304-a-notice-names-each-rule-no-example-sees-act.md) | A notice names each rule no example sees act | Decided under the author's direction |
-| [0305](0305-a-standard-metrics-change-that-only-lets-a-guard-answer-re-records-no-flow.md) | A standard metric's change that only lets a guard answer re-records no flow | Accepted by the author; decision 3 under the author's direction |
+| [0305](0305-a-standard-metrics-change-that-only-lets-a-guard-answer-re-records-no-flow.md) | A standard metric's change that only lets a guard answer re-records no flow | Accepted by the author |
 | [0183](0183-production-readiness-the-authors-four-decisions-and-the-services-hardening.md) | Production readiness: the author's four decisions, and the service's hardening | Decisions 1–4 decided by the author; 5–10 built under them; SIGTERM's dependency put to the author |
